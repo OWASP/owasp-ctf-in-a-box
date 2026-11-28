@@ -138,8 +138,10 @@ commit_change() {
   "config": { "Labels": { "org.opencontainers.image.revision": "aaa" } }
 }'
   scorer_json_is_platform_map "$map"
-  ! scorer_json_is_platform_map "$one"
-  ! scorer_json_is_platform_map ""
+  run scorer_json_is_platform_map "$one"
+  [ "$status" -ne 0 ]
+  run scorer_json_is_platform_map ""
+  [ "$status" -ne 0 ]
   [ "$(printf '%s\n' "$one" | scorer_label_revision)" = aaa ]
 }
 

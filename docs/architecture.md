@@ -1459,8 +1459,20 @@ build.
   copy rather than duplicating it; `security-headers.test.ts` fails if the two
   disagree. HSTS is sent unconditionally: browsers ignore it over plain HTTP,
   and `next.config` headers are fixed at build time, so they cannot follow the
-  runtime `EVENT_URL`. The CSP carries `frame-ancestors` only. A full policy
-  would have to allow Next's inline scripts, so it is a separate change.
+  runtime `EVENT_URL`. The enforced CSP carries `frame-ancestors` only.
+- **A full nonce-based CSP runs in Report-Only mode.** `src/proxy.ts` runs on
+  every page, makes a fresh nonce, and sends
+  `Content-Security-Policy-Report-Only` (built in `src/lib/csp.ts`:
+  `script-src 'nonce-…' 'strict-dynamic'`, `object-src 'none'`,
+  `base-uri`/`form-action 'self'` and the rest). It forwards the same policy on
+  the request, because Next takes the nonce for its own scripts from the
+  request's CSP header, and it drops any `Content-Security-Policy` header the
+  client sent, which Next would otherwise read first. A nonce needs every page
+  rendered per request; every page already is (`/` must not be prerendered,
+  see the build check in CI). `csp-proxy.test.ts` runs Next's own nonce
+  extractor over the forwarded headers, and `scripts/acceptance-app.sh` checks
+  that the built page's scripts carry the header's nonce. Switching to
+  enforcement is in `docs/hosting.md`.
 - **Module content is locked until launch (#464, ADR 59).** Before the
   event's scoring start has passed, every module page redirects a non-admin
   to `/` before it loads any content, and the module APIs answer

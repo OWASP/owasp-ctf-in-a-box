@@ -66,6 +66,25 @@ docker run -d --name web-acceptance -p 3100:3000 \
 
 HOME_HTML=$(wait_for_html http://localhost:3100/)
 
+# The Report-Only CSP is only worth anything if Next stamps the header's nonce
+# on its own scripts. That happens in the built server's render, which no
+# vitest suite reaches, so it is checked here against the production image.
+echo "--- every script on / carries the Report-Only CSP's per-request nonce; the enforced CSP is unchanged"
+CSP_HEADERS=$(curl -s -D - -o "${TMPDIR:-/tmp}/aa-csp-body.html" http://localhost:3100/)
+if ! grep -qi "^content-security-policy: frame-ancestors 'none'" <<< "$CSP_HEADERS"; then
+  echo "FAIL: / is missing the enforced 'Content-Security-Policy: frame-ancestors 'none'' header"; exit 1
+fi
+CSP_NONCE=$(grep -i "^content-security-policy-report-only:" <<< "$CSP_HEADERS" | sed -E "s/.*'nonce-([A-Za-z0-9+\/=_-]+)'.*/\1/" | tr -d '\r')
+if [ -z "$CSP_NONCE" ]; then
+  echo "FAIL: / has no Content-Security-Policy-Report-Only header with a nonce"; exit 1
+fi
+CSP_SCRIPTS=$(grep -o "<script" "${TMPDIR:-/tmp}/aa-csp-body.html" | wc -l | tr -d ' ')
+CSP_STAMPED=$(grep -o "<script[^>]*>" "${TMPDIR:-/tmp}/aa-csp-body.html" | grep -cF "nonce=\"$CSP_NONCE\"" || true)
+rm -f "${TMPDIR:-/tmp}/aa-csp-body.html"
+if [ "$CSP_SCRIPTS" -eq 0 ] || [ "$CSP_STAMPED" -lt "$CSP_SCRIPTS" ]; then
+  echo "FAIL: only $CSP_STAMPED of $CSP_SCRIPTS <script> tags on / carry the header's nonce $CSP_NONCE"; exit 1
+fi
+
 # web-acceptance has NO Redis at all. Since #464 the module pages are behind
 # the launch lock, which fails CLOSED on an unreadable settings read — so a box
 # whose datastore is down must redirect a visitor away from /challenges rather

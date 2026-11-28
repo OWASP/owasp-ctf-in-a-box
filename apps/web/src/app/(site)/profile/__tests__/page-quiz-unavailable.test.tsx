@@ -121,6 +121,15 @@ describe("/profile with the quiz unavailable", () => {
     expect(html).toContain("Event progress is unavailable right now.");
   });
 
+  it("contains a failed quiz totals read the same way", async () => {
+    listQuestions.mockResolvedValue([{ id: "q1", prompt: "Q?", type: "single", choices: [], points: 10, order: 0 }]);
+    getQuizTotals.mockRejectedValue(new Error("quiz totals read failed: NOAUTH"));
+    const html = renderToStaticMarkup(await ProfilePage());
+    expect(html).toContain("/ 6 patched");
+    expect(html).toContain("Progress is unavailable right now.");
+    expect(html).not.toContain("pts available");
+  });
+
   it("contains a failed viewer read the same way", async () => {
     listQuestions.mockResolvedValue([{ id: "q1", prompt: "Q?", type: "single", choices: [], points: 10, order: 0 }]);
     getViewerQuiz.mockRejectedValue(new Error("quiz viewer read failed: NOAUTH"));

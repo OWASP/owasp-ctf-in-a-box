@@ -175,7 +175,10 @@ export default async function ProfilePage({
       getLeaderboardSource().then((source) => source.getUser(playerId)),
       getViewerTeam(playerId),
       getViewerHints(playerId),
-      quizEnabled ? getQuizTotals() : Promise.resolve(new Map<string, QuizTotal>()),
+      // A failed counter read leaves the quiz unavailable and its points out
+      // of the total, as the public board does with the same failure
+      // (module-contributions), so the two still agree.
+      quizEnabled ? getQuizTotals().catch(quizReadFailed) : Promise.resolve(new Map<string, QuizTotal>()),
       quizEnabled ? listQuestions().catch(quizReadFailed) : Promise.resolve([] as Question[]),
       classicEnabled ? getClassicTotals() : Promise.resolve(new Map<string, ClassicTotal>()),
       // Visible challenges only: a hidden one (disabled, or not yet released)
@@ -230,7 +233,7 @@ export default async function ProfilePage({
   // withHintPenalties (subtract, floor at 0) followed by
   // withModuleContributions (add quiz and classic points on top) — so the
   // profile matches the contestant's public row.
-  const quizTotal = quizTotals.get(playerId);
+  const quizTotal = quizTotals?.get(playerId);
   const quizPoints = quizTotal?.points ?? 0;
   const classicTotal = classicTotals.get(playerId);
   const classicPoints = classicTotal?.points ?? 0;
@@ -252,7 +255,7 @@ export default async function ProfilePage({
   // empty: its block, item list, stat tile, "still winnable" share and the
   // header's all-module ceiling are all withheld, so no figure divides by a
   // catalogue this page could not read.
-  const quizUnavailable = quizEnabled && (quizQuestions === null || viewerQuiz === null);
+  const quizUnavailable = quizEnabled && (quizTotals === null || quizQuestions === null || viewerQuiz === null);
   const quizMaxPoints = (quizQuestions ?? []).reduce((sum, q) => sum + (Number(q.points) || 0), 0);
   // Only the apps the event actually enabled — same filter the per-app grid
   // used before this task, kept so a target an organizer turned off never

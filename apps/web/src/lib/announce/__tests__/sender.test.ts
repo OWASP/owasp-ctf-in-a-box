@@ -563,6 +563,25 @@ describe("milestone expiry", () => {
     expect(mocks.outboxComplete).not.toHaveBeenCalledWith("m", expect.anything(), expect.anything());
   });
 
+  it("reads the clock again after a skip, so a slow skip cannot let a later milestone through", async () => {
+    vi.setSystemTime(9_500);
+    mocks.outboxPending.mockResolvedValue([
+      { id: "a", entry: { ...entry("milestone"), expiresAt: 9_600 } },
+      { id: "b", entry: { ...entry("milestone"), expiresAt: 10_000 } },
+    ]);
+    mocks.outboxClaim.mockImplementation(async () => {
+      vi.setSystemTime(9_700);
+      return "lease-token";
+    });
+    mocks.outboxSkip.mockImplementation(async () => {
+      vi.setSystemTime(10_500);
+    });
+    await flush();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("a");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("b");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("the retry sweep re-checks expiry after the claim too", async () => {
     vi.setSystemTime(9_000);
     mocks.outboxRetryable.mockResolvedValue([{ id: "m", entry: { ...entry("milestone", "failed", 1), expiresAt: 10_000 } }]);

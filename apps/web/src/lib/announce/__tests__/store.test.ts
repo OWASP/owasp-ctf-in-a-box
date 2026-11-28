@@ -763,7 +763,29 @@ describe("outbox", () => {
     // The prune reads HGETALL first and only then issues the HDELs, in a
     // second pipeline; assert on the one that carries them.
     const prune = mocks.upstashPipeline.mock.calls.map((call) => call[0]).find((cmds) => cmds.some((c) => c[0] === "HDEL")) ?? [];
-    expect(prune.filter((c) => c[0] === "HDEL").flatMap((c) => c.slice(2))).toEqual(["old-sent", "skipped", "garbage"]);
+    expect(
+      prune
+        .filter((c) => c[0] === "HDEL")
+        .flatMap((c) => c.slice(2))
+        .sort(),
+    ).toEqual(["garbage", "old-sent", "skipped"]);
+  });
+
+  it("keeps the latest pause entry whatever its status, and prunes older pauses as usual", async () => {
+    const old = new Date(Date.now() - 48 * 3_600_000).toISOString();
+    const flat = [
+      "pause-old",
+      JSON.stringify({ kind: "pause", payload: {}, at: old, seq: 1, n: 0, status: "skipped" }),
+      "pause-latest",
+      JSON.stringify({ kind: "pause", payload: {}, at: old, seq: 5, n: 0, status: "skipped" }),
+      "resume-skipped",
+      JSON.stringify({ kind: "resume", payload: {}, at: old, seq: 6, n: 0, status: "skipped" }),
+    ];
+    mocks.upstashPipeline.mockImplementation(async (commands) => commands.map((cmd) => (cmd[0] === "HGETALL" ? { result: flat } : { result: 1 })));
+    await outboxPrune();
+    const prune = mocks.upstashPipeline.mock.calls.map((call) => call[0]).find((cmds) => cmds.some((c) => c[0] === "HDEL")) ?? [];
+    const dropped = prune.filter((c) => c[0] === "HDEL").flatMap((c) => c.slice(2));
+    expect(dropped.sort()).toEqual(["pause-old", "resume-skipped"]);
   });
 });
 

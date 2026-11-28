@@ -1276,17 +1276,24 @@ export async function outboxPrune(retentionMs: number = 24 * 3_600_000, nowMs: n
     if (res.error) throw new Error(res.error);
     const flat = Array.isArray(res.result) ? (res.result as string[]) : [];
     const drop: string[] = [];
+    const parsed: { id: string; entry: OutboxEntry }[] = [];
     for (let i = 0; i < flat.length; i += 2) {
       const id = flat[i];
       const raw = flat[i + 1];
       if (typeof id !== "string" || typeof raw !== "string") continue;
-      let entry: OutboxEntry;
       try {
-        entry = JSON.parse(raw) as OutboxEntry;
+        parsed.push({ id, entry: JSON.parse(raw) as OutboxEntry });
       } catch {
         drop.push(id);
-        continue;
       }
+    }
+    // The latest pause entry stays whatever its status: it is the evidence
+    // forgetUnpostedPause reads to tell a posted pause from a cancelled one,
+    // and a save retried after a failed marker clear must still find it.
+    const pauses = parsed.filter(({ entry }) => entry.kind === "pause").sort(compareOutboxOrder);
+    const latestPauseId = pauses.length > 0 ? pauses[pauses.length - 1].id : null;
+    for (const { id, entry } of parsed) {
+      if (id === latestPauseId) continue;
       const atMs = Date.parse(entry.at);
       if (!Number.isFinite(atMs)) {
         drop.push(id);

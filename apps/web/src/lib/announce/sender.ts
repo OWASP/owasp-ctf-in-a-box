@@ -92,13 +92,17 @@ export async function enqueueLedgerAnnouncement(
  *  claimed: the candidate check ran before the claims, and a slow claim can
  *  carry a milestone past the close. outboxSkip also deletes the lease. */
 async function withoutExpired<T extends { item: { id: string; entry: OutboxEntry } }>(batch: T[]): Promise<T[]> {
-  const nowMs = Date.now();
-  const kept: T[] = [];
-  for (const claimed of batch) {
-    if (entryExpired(claimed.item.entry, nowMs)) await outboxSkip(claimed.item.id);
-    else kept.push(claimed);
+  // Each skip awaits Redis, so the clock is read again after any skip: the
+  // pass that returns is one that skipped nothing, with no wait before the
+  // POST.
+  let kept = batch;
+  for (;;) {
+    const nowMs = Date.now();
+    const expired = kept.filter((claimed) => entryExpired(claimed.item.entry, nowMs));
+    if (expired.length === 0) return kept;
+    for (const claimed of expired) await outboxSkip(claimed.item.id);
+    kept = kept.filter((claimed) => !expired.includes(claimed));
   }
-  return kept;
 }
 
 /** Arms the coalescing flush (one per replica; unref'd so it cannot hold a

@@ -76,6 +76,16 @@ scorer_revision_check() {
   return 0
 }
 
+# True when imagetools' {{json .Image}} printed a platform map
+# ({"linux/amd64": {...}, ...}) rather than one image config: its top-level
+# keys are platforms, and a config's top-level keys never contain a slash.
+scorer_json_is_platform_map() {
+  case "$(printf '%s\n' "$1" | sed -n 2p)" in
+    *'/'*'": {'*) return 0 ;;
+  esac
+  return 1
+}
+
 # A digest-pinned reference (repo@sha256:...) is not a valid --tag, so the
 # hint builds a tag in that repository and says SCORE_IMAGE must follow it.
 # The build-rev script stamps HEAD only while scorer/ matches it.

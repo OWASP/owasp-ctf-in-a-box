@@ -1029,15 +1029,17 @@ else
   # Read from the mirror just pushed, so the label is the one on the image the
   # machine will run. Warn-only (scripts/lib/scorer-revision.sh), and an
   # inspect that fails says so instead of reading as "no label".
-  # A multi-platform index has one config per platform, so read the amd64
-  # one Fly runs; `index` errors on a single-image manifest, hence the switch.
+  # .Image is a platform map for a multi-platform image and one config
+  # otherwise (a single manifest, or an index with one runnable platform), and
+  # `index` errors on the latter. Read the amd64 entry Fly runs, else the lone
+  # config; a map read by the fallback is dropped, so a label is never taken
+  # from another platform.
   scorer_json=""
   for _ in 1 2; do
-    scorer_raw="$(docker buildx imagetools inspect --raw "$SCORER_IMAGE" 2>/dev/null || true)"
-    [ -n "$scorer_raw" ] || continue
-    scorer_fmt='{{json .Image}}'
-    case "$scorer_raw" in *'"manifests"'*) scorer_fmt='{{json (index .Image "linux/amd64")}}' ;; esac
-    scorer_json="$(docker buildx imagetools inspect "$SCORER_IMAGE" --format "$scorer_fmt" 2>/dev/null || true)"
+    scorer_json="$(docker buildx imagetools inspect "$SCORER_IMAGE" --format '{{json (index .Image "linux/amd64")}}' 2>/dev/null || true)"
+    [ -n "$scorer_json" ] && break
+    scorer_json="$(docker buildx imagetools inspect "$SCORER_IMAGE" --format '{{json .Image}}' 2>/dev/null || true)"
+    if scorer_json_is_platform_map "$scorer_json"; then scorer_json=""; fi
     [ -n "$scorer_json" ] && break
   done
   if [ -z "$scorer_json" ]; then

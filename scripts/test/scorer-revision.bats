@@ -115,6 +115,34 @@ commit_change() {
   [ -z "$("$REPO/scripts/scorer-build-rev.sh" 2>/dev/null)" ]
 }
 
+@test "build-rev sees an untracked file even when git status hides them" {
+  cd "$T"
+  git config status.showUntrackedFiles no
+  echo new > scorer/new-check.js
+  [ -z "$("$REPO/scripts/scorer-build-rev.sh" 2>/dev/null)" ]
+}
+
+@test "a platform map from imagetools is told apart from one image config" {
+  map='{
+  "linux/amd64": {
+    "config": { "Labels": { "org.opencontainers.image.revision": "aaa" } }
+  },
+  "linux/arm64": {
+    "config": { "Labels": { "org.opencontainers.image.revision": "bbb" } }
+  }
+}'
+  one='{
+  "created": "2026-11-28T00:00:00Z",
+  "architecture": "amd64",
+  "os": "linux",
+  "config": { "Labels": { "org.opencontainers.image.revision": "aaa" } }
+}'
+  scorer_json_is_platform_map "$map"
+  ! scorer_json_is_platform_map "$one"
+  ! scorer_json_is_platform_map ""
+  [ "$(printf '%s\n' "$one" | scorer_label_revision)" = aaa ]
+}
+
 @test "build-rev ignores the gitignored private rubric" {
   cd "$T"
   printf 'scorer/rubric/\n' > .gitignore
@@ -191,4 +219,5 @@ commit_change() {
 
 @test "the Fly deploy reads the amd64 config of a multi-platform index" {
   grep -qF '{{json (index .Image "linux/amd64")}}' "$REPO/deploy/fly/deploy.sh"
+  grep -qF 'scorer_json_is_platform_map "$scorer_json"' "$REPO/deploy/fly/deploy.sh"
 }

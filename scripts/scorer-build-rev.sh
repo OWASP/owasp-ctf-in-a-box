@@ -18,7 +18,7 @@ if ! root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   echo "scorer-build-rev: not a git checkout — building with no revision label." >&2
   exit 0
 fi
-if ! status="$(git -C "$root" status --porcelain -- scorer/ 2>/dev/null)"; then
+if ! status="$(git -C "$root" status --porcelain --untracked-files=all -- scorer/ 2>/dev/null)"; then
   echo "scorer-build-rev: could not read scorer/'s git status — building with no revision label." >&2
   exit 0
 fi

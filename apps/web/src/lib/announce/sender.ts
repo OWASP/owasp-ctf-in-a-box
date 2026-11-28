@@ -88,6 +88,19 @@ export async function enqueueLedgerAnnouncement(
   return true;
 }
 
+/** Drops claimed entries whose expiry passed while the batch was being
+ *  claimed: the candidate check ran before the claims, and a slow claim can
+ *  carry a milestone past the close. outboxSkip also deletes the lease. */
+async function withoutExpired<T extends { item: { id: string; entry: OutboxEntry } }>(batch: T[]): Promise<T[]> {
+  const nowMs = Date.now();
+  const kept: T[] = [];
+  for (const claimed of batch) {
+    if (entryExpired(claimed.item.entry, nowMs)) await outboxSkip(claimed.item.id);
+    else kept.push(claimed);
+  }
+  return kept;
+}
+
 /** Arms the coalescing flush (one per replica; unref'd so it cannot hold a
  *  serverless instance open). */
 function scheduleFlush(): void {
@@ -176,11 +189,12 @@ export async function flush(): Promise<void> {
 
     for (let i = 0; i < candidates.length; i += PACK_EMBEDS) {
       const candidateBatch = candidates.slice(i, i + PACK_EMBEDS);
-      const batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
+      let batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
       for (const item of candidateBatch) {
         const token = await outboxClaim(item.id, item.entry);
         if (token) batch.push({ item, token });
       }
+      batch = await withoutExpired(batch);
       if (batch.length === 0) continue;
       const embeds = batch.flatMap(({ item }) => {
         const payload = item.entry.payload as DiscordMessage | null;
@@ -258,11 +272,12 @@ export async function flushRetries(): Promise<void> {
     }
     for (let i = 0; i < candidates.length; i += PACK_EMBEDS) {
       const candidateBatch = candidates.slice(i, i + PACK_EMBEDS);
-      const batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
+      let batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
       for (const item of candidateBatch) {
         const token = await outboxClaim(item.id, item.entry);
         if (token) batch.push({ item, token });
       }
+      batch = await withoutExpired(batch);
       if (batch.length === 0) continue;
       const embeds = batch.flatMap(({ item }) => {
         const payload = item.entry.payload as DiscordMessage | null;

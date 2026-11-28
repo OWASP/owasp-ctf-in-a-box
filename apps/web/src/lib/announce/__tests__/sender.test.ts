@@ -545,6 +545,36 @@ describe("milestone expiry", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("re-checks expiry after the claim, so a slow claim cannot carry a milestone past the close", async () => {
+    vi.setSystemTime(9_000);
+    mocks.outboxPending.mockResolvedValue([
+      { id: "m", entry: { ...entry("milestone"), expiresAt: 10_000 } },
+      { id: "f", entry: entry("first-blood") },
+    ]);
+    mocks.outboxClaim.mockImplementation(async () => {
+      vi.setSystemTime(10_000);
+      return "lease-token";
+    });
+    await flush();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.embeds).toHaveLength(1);
+    expect(mocks.outboxComplete).not.toHaveBeenCalledWith("m", expect.anything(), expect.anything());
+  });
+
+  it("the retry sweep re-checks expiry after the claim too", async () => {
+    vi.setSystemTime(9_000);
+    mocks.outboxRetryable.mockResolvedValue([{ id: "m", entry: { ...entry("milestone", "failed", 1), expiresAt: 10_000 } }]);
+    mocks.outboxClaim.mockImplementation(async () => {
+      vi.setSystemTime(10_000);
+      return "lease-token";
+    });
+    await flushRetries();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("a milestone still inside its window posts", async () => {
     vi.setSystemTime(9_999);
     mocks.outboxPending.mockResolvedValue([{ id: "m", entry: { ...entry("milestone"), expiresAt: 10_000 } }]);

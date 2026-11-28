@@ -5,19 +5,25 @@
 // (embedding it for every row would bloat a no-store page nobody has
 // expanded), so this fetches from /api/board/items on mount — i.e. on
 // expand — and renders the same ModuleItemList the profile blocks use.
-// Renders nothing until the data lands and nothing at all on failure: this
-// is detail, never a gate.
+// Renders nothing until the data lands and nothing at all when a request
+// fails: this is detail, never a gate. A quiz read the route reports as
+// failed is the one exception, a single "unavailable" line beside the flags.
 
 import { useEffect, useState } from "react";
 import ModuleItemList, { type ModuleItem } from "@/components/module-item-list";
 
-type ItemsResponse = {
+export type ItemsResponse = {
   quiz: ModuleItem[] | null;
   classic: ModuleItem[] | null;
   /** How many story steps hidden from the viewer the queried players solved —
    *  one count, nothing per position (ADR 60). */
   classicHiddenSolved?: number;
+  /** Set only when the route's quiz read failed, which also leaves `quiz`
+   *  null: the client says "unavailable" instead of treating it as off. */
+  quizUnavailable?: true;
 };
+
+type ItemLists = Omit<ItemsResponse, "quizUnavailable"> & { quizUnavailable: boolean };
 
 /** The route unions at most 8 players per request (its anti-scrape cap), but
  *  an organizer can raise the team size well past that — chunk the roster
@@ -25,9 +31,13 @@ type ItemsResponse = {
  *  400 away. */
 const CHUNK = 8;
 
-function mergeItems(parts: (ModuleItem[] | null)[]): ModuleItem[] | null {
-  const lists = parts.filter((p): p is ModuleItem[] => p !== null);
-  if (lists.length === 0) return null;
+/** The union of every chunk's list, or null unless EVERY chunk sent one. A
+ *  module's liveness is the same for every chunk, so a null among lists is a
+ *  failed read, and a union without that chunk's members would mark items
+ *  they completed as open. */
+export function mergeItems(parts: readonly (ModuleItem[] | null)[]): ModuleItem[] | null {
+  if (parts.length === 0 || parts.some((p) => p === null)) return null;
+  const lists = parts as readonly ModuleItem[][];
   const merged = new Map<string, ModuleItem>();
   for (const list of lists) {
     for (const item of list) {
@@ -37,6 +47,19 @@ function mergeItems(parts: (ModuleItem[] | null)[]): ModuleItem[] | null {
     }
   }
   return [...merged.values()];
+}
+
+/** Every chunk's response folded into one: the quiz is unavailable when any
+ *  chunk said so, or when chunks disagree about having a quiz list at all. */
+export function mergeResponses(parts: readonly ItemsResponse[]): ItemLists {
+  const quizParts = parts.map((p) => p.quiz);
+  const quiz = mergeItems(quizParts);
+  return {
+    quiz,
+    quizUnavailable: quiz === null && (parts.some((p) => p.quizUnavailable) || quizParts.some((p) => p !== null)),
+    classic: mergeItems(parts.map((p) => p.classic)),
+    classicHiddenSolved: mergeHiddenSolved(parts.map((p) => p.classicHiddenSolved)),
+  };
 }
 
 /** A roster over the route's 8-player cap arrives in chunks, each counting the
@@ -79,7 +102,7 @@ export default function BoardItemLists({
   /** The row's gross Jeopardy points, for the hidden-steps total. */
   classicPoints?: number;
 }) {
-  const [data, setData] = useState<ItemsResponse | null>(null);
+  const [data, setData] = useState<ItemLists | null>(null);
   const key = players.join(",");
 
   useEffect(() => {
@@ -98,11 +121,7 @@ export default function BoardItemLists({
       if (cancelled) return;
       const ok = parts.filter((p): p is ItemsResponse => p !== null);
       if (ok.length === 0 || ok.length !== chunks.length) return;
-      setData({
-        quiz: mergeItems(ok.map((p) => p.quiz)),
-        classic: mergeItems(ok.map((p) => p.classic)),
-        classicHiddenSolved: mergeHiddenSolved(ok.map((p) => p.classicHiddenSolved)),
-      });
+      setData(mergeResponses(ok));
     });
     return () => {
       cancelled = true;
@@ -112,10 +131,11 @@ export default function BoardItemLists({
   if (!data) return null;
   const quiz = data.quiz ?? [];
   const classic = data.classic ?? [];
-  if (quiz.length === 0 && classic.length === 0) return null;
+  if (quiz.length === 0 && classic.length === 0 && !data.quizUnavailable) return null;
 
   return (
     <div className="mt-3 flex flex-col gap-2">
+      {data.quizUnavailable && <p className="text-xs text-muted">Quiz progress is unavailable right now.</p>}
       {quiz.length > 0 && (
         <ModuleItemList items={quiz} noun={quiz.length === 1 ? "question" : "questions"} doneLabel="Answered" />
       )}

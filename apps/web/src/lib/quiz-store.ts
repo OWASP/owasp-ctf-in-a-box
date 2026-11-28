@@ -228,6 +228,10 @@ function parseQuestion(raw: string): Question | null {
  *  the leaderboard) may call. */
 export async function listQuestions(): Promise<Question[]> {
   const [res] = await upstashPipeline([["HGETALL", QUESTIONS_KEY]]);
+  // A failed read throws rather than reading as an empty catalogue: display
+  // callers contain it and say "unavailable", and no caller may mistake it
+  // for "no questions".
+  if (res.error) throw new Error(`quiz question read failed: ${res.error}`);
   const flat = Array.isArray(res.result) ? (res.result as string[]) : [];
   const questions: Question[] = [];
   for (let i = 0; i < flat.length; i += 2) {
@@ -267,6 +271,11 @@ export async function listQuestionsForAdmin(): Promise<AdminQuestion[]> {
     ["HGETALL", QUESTIONS_KEY],
     ["HGETALL", KEY_KEY],
   ]);
+  // Throws on either failure: an edit form or an export built from a
+  // half-read bank would write the gap back as missing questions or as
+  // questions with nothing marked correct.
+  const failed = questionsRes.error ?? keyRes.error;
+  if (failed) throw new Error(`quiz admin question read failed: ${failed}`);
 
   const keyFlat = Array.isArray(keyRes.result) ? (keyRes.result as string[]) : [];
   const correctById = new Map<string, string[]>();

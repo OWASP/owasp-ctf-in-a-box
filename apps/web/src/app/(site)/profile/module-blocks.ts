@@ -34,7 +34,10 @@ export type ProfileModuleInput = {
    *  `challengeCount` above. */
   enabledMaxPoints: number;
   secureDev: boolean;
-  quiz?: { total?: QuizTotal; questions: Question[]; maxPoints: number; viewer: ViewerQuiz };
+  /** `unavailable` marks a failed catalogue or viewer read: `questions` and
+   *  `viewer` are then empty placeholders, and every builder below leaves the
+   *  quiz out rather than dividing by them. */
+  quiz?: { total?: QuizTotal; questions: Question[]; maxPoints: number; viewer: ViewerQuiz; unavailable?: true };
   classic?: {
     total?: ClassicTotal;
     challenges: Challenge[];
@@ -109,7 +112,7 @@ export function buildModuleProgress(input: ProfileModuleInput): Partial<Record<M
     };
   }
   const quiz = input.quiz?.total;
-  if (quiz && quiz.answered > 0) {
+  if (quiz && quiz.answered > 0 && !input.quiz?.unavailable) {
     blocks.quiz = {
       points: quiz.points,
       completed: quiz.answered,
@@ -226,7 +229,7 @@ export function moduleRow(progress: ModuleProgress, input: ProfileModuleInput): 
  *  render one flat bucket. secure-development has its own per-target rows via
  *  AppBreakdown and returns nothing here. */
 export function moduleItemsFor(id: ModuleId, input: ProfileModuleInput): { items: ProgressItem[]; doneWord: string } | null {
-  if (id === "quiz" && input.quiz && input.quiz.questions.length > 0) {
+  if (id === "quiz" && input.quiz && !input.quiz.unavailable && input.quiz.questions.length > 0) {
     const { questions, viewer } = input.quiz;
     return {
       doneWord: "answered",
@@ -291,7 +294,7 @@ export function remainingFor(modules: readonly ResolvedModule[], input: ProfileM
           max: secureDevCeiling(input, input.profile?.points ?? 0),
         }
       : undefined,
-    quiz: input.quiz ? { earned: input.quiz.total?.points ?? 0, max: quiz.max } : undefined,
+    quiz: input.quiz && !input.quiz.unavailable ? { earned: input.quiz.total?.points ?? 0, max: quiz.max } : undefined,
     classic: input.classic ? { earned: input.classic.total?.points ?? 0, max: classic.max } : undefined,
   };
   return modules
@@ -307,8 +310,12 @@ export function remainingFor(modules: readonly ResolvedModule[], input: ProfileM
  *  through the same `secureDevCeiling`, so a profile whose `maxPoints` sits
  *  below the live catalogue total — or is 0 because the scorer has never
  *  ingested a score for this login — cannot make this header disagree with
- *  what `moduleRow` and `remainingFor` show underneath it. */
-export function maxPointsAcrossModules(input: ProfileModuleInput, securePoints: number): number {
+ *  what `moduleRow` and `remainingFor` show underneath it. Null while the
+ *  quiz is unavailable. */
+export function maxPointsAcrossModules(input: ProfileModuleInput, securePoints: number): number | null {
+  // Unknown, not smaller: a quiz term built from an unread catalogue would
+  // understate the ceiling and overfill the header bar.
+  if (input.quiz?.unavailable) return null;
   const quiz = unionDenominators(input.quiz?.questions ?? [], input.quiz?.viewer.answered ?? {});
   const classic = input.classic?.reachableTotal != null
     ? { total: input.classic.reachableTotal, max: input.classic.maxPoints }

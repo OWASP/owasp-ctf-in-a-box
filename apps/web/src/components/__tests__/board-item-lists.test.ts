@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { hiddenSummary, mergeHiddenSolved } from "../board-item-lists";
+import { hiddenSummary, mergeHiddenSolved, mergeItems, mergeResponses } from "../board-item-lists";
 
 const visible = (id: string, earned: number) => ({ id, label: id, points: earned, done: true, earnedPoints: earned });
 const hidden = (n: number) => ({ id: `locked:op:${n}`, label: `??? — step ${n} of 8`, points: 0, done: false, hidden: true as const });
@@ -49,5 +49,51 @@ describe("mergeHiddenSolved", () => {
   it("reads a missing count as 0", () => {
     expect(mergeHiddenSolved([undefined, 1])).toBe(1);
     expect(mergeHiddenSolved([])).toBe(0);
+  });
+});
+
+// A big team's row arrives in chunks. A chunk whose quiz read failed sends
+// `quiz: null`; unioning only the other chunks would mark the questions that
+// chunk's members answered as open.
+describe("mergeItems", () => {
+  const item = (id: string, done: boolean) => ({ id, label: id, points: 10, done });
+
+  it("unions every chunk's list, done winning", () => {
+    expect(mergeItems([[item("q1", false), item("q2", true)], [item("q1", true)]])).toEqual([item("q1", true), item("q2", true)]);
+  });
+
+  it("is null when any chunk failed, never a partial union", () => {
+    expect(mergeItems([[item("q1", false)], null])).toBeNull();
+    expect(mergeItems([null, [item("q1", true)]])).toBeNull();
+  });
+
+  it("is null for a module that is off in every chunk", () => {
+    expect(mergeItems([null, null])).toBeNull();
+  });
+});
+
+describe("mergeResponses", () => {
+  const item = (id: string, done: boolean) => ({ id, label: id, points: 10, done });
+  const flag = { id: "c1", label: "c1", points: 50, done: true };
+
+  it("marks the quiz unavailable when a chunk reports a failed read, keeping classic", () => {
+    const merged = mergeResponses([
+      { quiz: [item("q1", false)], classic: [flag] },
+      { quiz: null, classic: [flag], quizUnavailable: true },
+    ]);
+    expect(merged.quiz).toBeNull();
+    expect(merged.quizUnavailable).toBe(true);
+    expect(merged.classic).toEqual([flag]);
+  });
+
+  it("marks the quiz unavailable when chunks disagree about having one", () => {
+    const merged = mergeResponses([{ quiz: [item("q1", true)], classic: null }, { quiz: null, classic: null }]);
+    expect(merged.quizUnavailable).toBe(true);
+  });
+
+  it("does not call an off quiz unavailable", () => {
+    const merged = mergeResponses([{ quiz: null, classic: [flag] }, { quiz: null, classic: [flag] }]);
+    expect(merged.quiz).toBeNull();
+    expect(merged.quizUnavailable).toBe(false);
   });
 });

@@ -488,7 +488,7 @@ describe("milestones tick", () => {
       expect.anything(),
       "ctf:announce:milestone",
       [expect.stringContaining("1800000")],
-      captured,
+      { ...captured, expiresAt: Date.parse("2026-10-14T12:20:00Z") },
     );
   });
 
@@ -508,7 +508,7 @@ describe("milestones tick", () => {
       expect.anything(),
       "ctf:announce:milestone",
       [expect.any(String)],
-      { webhookGeneration: 5, kindEpoch: 3 },
+      { webhookGeneration: 5, kindEpoch: 3, expiresAt: Date.parse("2026-10-14T12:20:00Z") },
     );
   });
 

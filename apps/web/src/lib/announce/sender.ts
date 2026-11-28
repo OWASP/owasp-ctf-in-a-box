@@ -28,7 +28,7 @@ import { describeDiscordFailure } from "@/lib/announce/discord-failure";
 import { errorLabel } from "@/lib/error-label";
 import type { AnnouncementKind } from "@/lib/discord-config";
 import type { DiscordMessage } from "./messages";
-import { compareOutboxOrder } from "./order";
+import { compareOutboxOrder, entryExpired } from "./order";
 import {
   announceCooldownMs,
   bumpStatus,
@@ -70,7 +70,7 @@ export async function enqueueLedgerAnnouncement(
   message: DiscordMessage,
   ledgerKey: string,
   fields: readonly string[],
-  captured: { webhookGeneration: number; kindEpoch: number },
+  captured: { webhookGeneration: number; kindEpoch: number; expiresAt?: number },
 ): Promise<boolean> {
   const id = newOutboxId(kind);
   const written = await claimLedgerFieldsAndEnqueue(
@@ -81,6 +81,7 @@ export async function enqueueLedgerAnnouncement(
     captured.kindEpoch,
     id,
     message,
+    ...(captured.expiresAt === undefined ? [] : [captured.expiresAt]),
   );
   if (!written) return false;
   scheduleFlush();
@@ -160,7 +161,8 @@ export async function flush(): Promise<void> {
       if (item.entry.webhookGeneration > generation) continue;
       if (
         item.entry.webhookGeneration !== generation ||
-        item.entry.kindEpoch !== config.kindEpochs[item.entry.kind]
+        item.entry.kindEpoch !== config.kindEpochs[item.entry.kind] ||
+        entryExpired(item.entry, Date.now())
       ) {
         await outboxSkip(item.id);
         continue;
@@ -242,7 +244,8 @@ export async function flushRetries(): Promise<void> {
       if (item.entry.webhookGeneration > generation) continue;
       if (
         item.entry.webhookGeneration !== generation ||
-        item.entry.kindEpoch !== config.kindEpochs[item.entry.kind]
+        item.entry.kindEpoch !== config.kindEpochs[item.entry.kind] ||
+        entryExpired(item.entry, Date.now())
       ) {
         await outboxSkip(item.id);
         continue;

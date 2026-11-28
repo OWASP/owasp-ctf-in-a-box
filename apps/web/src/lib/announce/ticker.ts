@@ -383,7 +383,9 @@ async function tickMilestones(config: DiscordFullConfig, settings: AdminSettings
       }),
       ANNOUNCE_MILESTONE_KEY,
       crossed.map((m) => markKey(endsAtMs, m)),
-      { webhookGeneration: config.webhookGeneration, kindEpoch: config.kindEpochs.milestone },
+      // The time left is fixed now; a retry that outlives the close would
+      // count down to a window that has already shut (entryExpired).
+      { webhookGeneration: config.webhookGeneration, kindEpoch: config.kindEpochs.milestone, expiresAt: endsAtMs },
     );
   } catch (err) {
     console.error("[announce] milestone tick failed:", errorLabel(err));

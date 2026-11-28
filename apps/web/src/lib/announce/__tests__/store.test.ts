@@ -57,6 +57,7 @@ import {
   updateAnnounceConfig,
   WEBHOOK_CLEAR_SCRIPT,
   WEBHOOK_TARGET_SCRIPT,
+  type OutboxEntry,
 } from "@/lib/announce/store";
 import {
   ANNOUNCE_COOLDOWN_KEY,
@@ -885,5 +886,113 @@ describe("status", () => {
     const s = await readStatus();
     expect(s.pending).toBeNull();
     expect(s.lastError).toBe("x");
+  });
+});
+
+describe("an unposted pause owes no resume", () => {
+  // A small Redis stand-in for the lifecycle pack, its revision and the
+  // outbox, so the switch-off path runs its real reads, skips and CAS.
+  type Fake = { pack: string | null; rev: number; outbox: Map<string, OutboxEntry>; casCalls: number; loseCas: boolean };
+  let fake: Fake;
+
+  const pauseEntry = (seq: number, status: OutboxEntry["status"]): OutboxEntry => ({
+    kind: "pause",
+    payload: {},
+    at: "2026-11-28T12:00:00.000Z",
+    seq,
+    n: status === "failed" ? 1 : 0,
+    status,
+    webhookGeneration: 0,
+    kindEpoch: 0,
+  });
+
+  beforeEach(() => {
+    fake = { pack: "v2|L1P1C0A1", rev: 7, outbox: new Map(), casCalls: 0, loseCas: false };
+    mocks.upstashPipeline.mockImplementation(async (commands) =>
+      commands.map((cmd) => {
+        if (cmd[0] === "GET" && cmd[1] === ANNOUNCE_LIFECYCLE_KEY) return { result: fake.pack };
+        if (cmd[0] === "GET" && cmd[1] === ANNOUNCE_LIFECYCLE_REV_KEY) return { result: String(fake.rev) };
+        if (cmd[0] === "HGETALL" && cmd[1] === ANNOUNCE_OUTBOX_KEY) {
+          return { result: [...fake.outbox].flatMap(([id, e]) => [id, JSON.stringify(e)]) };
+        }
+        if (cmd[0] === "EVAL" && cmd[1] === OUTBOX_SKIP_SCRIPT) {
+          const id = String(cmd[5]);
+          const e = fake.outbox.get(id);
+          if (e && (e.status === "pending" || e.status === "failed")) fake.outbox.set(id, { ...e, status: "skipped" });
+          return { result: 1 };
+        }
+        return { result: cmd[0] === "GET" ? null : [] };
+      }),
+    );
+    mocks.upstashEval.mockImplementation(async (script: string, _keys: string[], args: (string | number)[]) => {
+      if (script === STATE_CAS_SCRIPT) {
+        fake.casCalls += 1;
+        const [expected, next, rev] = args.map(String);
+        if (fake.loseCas) {
+          // Another observer advanced the pack between our read and our swap.
+          fake.rev += 1;
+          return [0, 0, fake.pack ?? ""];
+        }
+        if (rev !== String(fake.rev) || expected !== (fake.pack ?? "")) return [0, 0, fake.pack ?? ""];
+        fake.pack = next;
+        fake.rev += 1;
+        return [1, 1, expected];
+      }
+      return 0;
+    });
+  });
+
+  it("turning the pause switch off clears the marker of a pause it cancelled before posting", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.outbox.get("p1")?.status).toBe("skipped");
+    expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("the clear is revision-fenced: it swaps against the revision it read", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    const cas = mocks.upstashEval.mock.calls.find(([script]) => script === STATE_CAS_SCRIPT);
+    expect(cas?.[2]).toEqual(["v2|L1P1C0A1", "v2|L1P1C0A0", "7"]);
+  });
+
+  it("keeps the marker when the pause was posted, so its resume still goes out", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "sent"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("judges by the latest pause, not an older one that was posted", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "sent"));
+    fake.outbox.set("p2", pauseEntry(9, "failed"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("a retried save still clears it after an earlier attempt already cancelled the pause", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "skipped"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("refuses the switch write when the clear cannot converge", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    fake.loseCas = true;
+    await expect(updateAnnounceConfig(ADMIN, { pause: false })).rejects.toThrow(/did not converge/);
+    expect(mocks.upstashEval.mock.calls.some(([script]) => script === CONFIG_PATCH_SCRIPT)).toBe(false);
+  });
+
+  it("turning another stream off leaves the pause marker alone", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { milestones: false });
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("clearing the webhook clears the marker of the pause it cancelled", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await setAnnounceWebhook(ADMIN, null);
+    expect(fake.pack).toBe("v2|L1P1C0A0");
   });
 });

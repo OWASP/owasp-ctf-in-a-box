@@ -272,6 +272,7 @@ export async function updateAnnounceConfig(actor: AuditActor, patch: DiscordConf
   // opted out of. Do it before the write so a cancellation failure leaves the
   // switch ON and the entries deliverable rather than silently stranded.
   if (disabledKinds.length > 0) await cancelOutboxEntriesFor(disabledKinds);
+  if (disabledKinds.includes("pause")) await forgetUnpostedPause();
   if (writes.length > 0) {
     const epochFields = disabledKinds.map((kind) => KIND_EPOCH_FIELDS[kind]);
     await upstashEval(CONFIG_PATCH_SCRIPT, [DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY], [
@@ -325,6 +326,7 @@ export async function setAnnounceWebhook(actor: AuditActor, raw: unknown): Promi
     // Cancel before the atomic clear so a failed cancellation leaves the old
     // webhook in place instead of clearing it with retryable entries queued.
     await cancelOutboxEntriesFor(ANNOUNCEMENT_KINDS);
+    await forgetUnpostedPause();
     await upstashEval(WEBHOOK_CLEAR_SCRIPT, [DISCORD_WEBHOOK_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY], []);
     await writeAdminAudit(actor, "announce-webhook", { state: "cleared" });
     return { webhookConfigured: false };
@@ -446,6 +448,7 @@ export async function claimLedgerFieldsAndEnqueue(
   kindEpoch: number,
   id: string,
   payload: unknown,
+  expiresAt?: number,
 ): Promise<boolean> {
   if (fields.length === 0) return false;
   const entry: OutboxEntry = {
@@ -454,6 +457,7 @@ export async function claimLedgerFieldsAndEnqueue(
     at: new Date().toISOString(),
     n: 0,
     status: "pending",
+    ...(typeof expiresAt === "number" ? { expiresAt } : {}),
     webhookGeneration,
     kindEpoch,
   };
@@ -859,6 +863,11 @@ export type OutboxEntry = {
    *  ANNOUNCE_RETRY_DELAYS_MS. Absent on entries that never failed, and on
    *  ones written before it existed, which are due at once. */
   triedAt?: number;
+  /** Epoch ms after which the entry is no longer true and must not post. Set
+   *  on a milestone (the scoring close it counts down to): its "time left" is
+   *  fixed at enqueue, and a retry backoff can carry it past the close.
+   *  Absent means the entry never goes stale. */
+  expiresAt?: number;
   webhookGeneration: number;
   kindEpoch: number;
 };
@@ -1227,6 +1236,35 @@ async function cancelOutboxEntriesFor(kinds: readonly AnnouncementKind[]): Promi
   for (const res of results) {
     if (res.error) throw new Error(`outbox cancel failed: ${res.error}`);
   }
+}
+
+/** Clears the lifecycle state's `announced` bit when the pause it records was
+ *  never posted: the latest pause entry in the outbox is not `sent` (a switch
+ *  or webhook cancellation skipped it, or it ran out of attempts). That bit
+ *  is what makes the next unfreeze post a resume, and a resume for a hold the
+ *  channel never heard of is an orphan. A posted pause keeps the bit, so the
+ *  resume it owes still goes out.
+ *
+ *  Decided from the outbox rather than from what this save cancelled, so a
+ *  save that failed after cancelling and is retried still clears it. The
+ *  write is a revision-fenced CAS (STATE_CAS_SCRIPT): a tick that observed a
+ *  newer edge since the read wins, and this re-reads against it. A failed
+ *  read or a CAS that never converges THROWS, so the switch write that
+ *  called it does not land with the stale bit in place. */
+async function forgetUnpostedPause(): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const observed = await readStatePackStrictWithRev(ANNOUNCE_LIFECYCLE_KEY);
+    const expected = observed.pack ?? "";
+    const prev = decodeLifecycleState(expected);
+    if (!prev?.announced) return;
+    const pauses = await parseOutboxEntries((e) => e.kind === "pause");
+    const latest = pauses[pauses.length - 1];
+    if (!latest || latest.entry.status === "sent") return;
+    const next = encodeLifecycleState({ ...prev, announced: false });
+    const cas = await stateCompareSet(ANNOUNCE_LIFECYCLE_KEY, expected, next, [], observed.rev);
+    if (cas.code !== 0) return;
+  }
+  throw new Error("lifecycle pause marker clear did not converge");
 }
 
 /** Drops entries the sweeps should stop touching: sent ones older than the

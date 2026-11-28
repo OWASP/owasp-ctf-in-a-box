@@ -508,3 +508,48 @@ describe("postToDiscord", () => {
     expect(await postToDiscord(URL, { embeds: [] })).toEqual({ ok: false, retryAfterMs: 1_000 });
   });
 });
+
+describe("milestone expiry", () => {
+  it("passes a milestone's expiry through to the ledger enqueue", async () => {
+    await enqueueLedgerAnnouncement("milestone", message, "ctf:announce:milestone", ["f"], {
+      webhookGeneration: 0,
+      kindEpoch: 0,
+      expiresAt: 5_000,
+    });
+    expect(mocks.claimLedgerFieldsAndEnqueue).toHaveBeenCalledWith(
+      "ctf:announce:milestone",
+      ["f"],
+      0,
+      "milestone",
+      0,
+      "123-1-abcdef12-milestone",
+      message,
+      5_000,
+    );
+  });
+
+  it("flush skips a milestone that reaches delivery after the close instead of posting it", async () => {
+    vi.setSystemTime(10_000);
+    mocks.outboxPending.mockResolvedValue([{ id: "m", entry: { ...entry("milestone"), expiresAt: 10_000 } }]);
+    await flush();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m");
+    expect(mocks.outboxClaim).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("the retry sweep skips a milestone whose backoff carried it past the close", async () => {
+    vi.setSystemTime(10_000);
+    mocks.outboxRetryable.mockResolvedValue([{ id: "m", entry: { ...entry("milestone", "failed", 1), expiresAt: 9_000 } }]);
+    await flushRetries();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("a milestone still inside its window posts", async () => {
+    vi.setSystemTime(9_999);
+    mocks.outboxPending.mockResolvedValue([{ id: "m", entry: { ...entry("milestone"), expiresAt: 10_000 } }]);
+    await flush();
+    expect(mocks.outboxSkip).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

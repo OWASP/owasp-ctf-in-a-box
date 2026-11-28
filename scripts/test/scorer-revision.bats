@@ -62,6 +62,29 @@ commit_change() {
   echo "$output" | grep -qF "is older than the scorer code"
 }
 
+@test "an untracked scorer/ file counts: the image cannot contain it" {
+  echo new > "$T/scorer/new-check.js"
+  run scorer_revision_check "$OLD" "$T" ghcr.io/org/score:latest
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "1 file(s) under scorer/ differ"
+}
+
+@test "an ignored scorer/ path (the private rubric) is not a reason to warn" {
+  printf 'scorer/rubric/\n' > "$T/.gitignore"
+  git -C "$T" add .gitignore
+  git -C "$T" commit -qm ignore --no-gpg-sign
+  mkdir -p "$T/scorer/rubric"
+  echo private > "$T/scorer/rubric/app.yaml"
+  run scorer_revision_check "$(git -C "$T" rev-parse HEAD)" "$T" ghcr.io/org/score:latest
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "the rebuild hint reminds a private-rubric build to keep RUBRIC_DIR" {
+  run scorer_revision_rebuild_hint ghcr.io/org/score:latest
+  echo "$output" | grep -qF -- "--build-arg RUBRIC_DIR=rubric"
+}
+
 @test "a short label revision is compared the same as a full one" {
   commit_change scorer/serve.js two
   run scorer_revision_check "${OLD:0:12}" "$T" ghcr.io/org/score:latest

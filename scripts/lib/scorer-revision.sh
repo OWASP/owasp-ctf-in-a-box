@@ -34,7 +34,7 @@ scorer_label_revision() {
 # The comparison is against the WORKING TREE, not just HEAD, so uncommitted
 # scorer/ edits count as changes the image cannot contain.
 scorer_revision_check() {
-  local image_rev="$1" root="$2" image="$3" head files
+  local image_rev="$1" root="$2" image="$3" head changed untracked files
 
   if [ -z "$image_rev" ]; then
     echo "WARN: $image carries no $SCORER_REVISION_LABEL label, so nothing"
@@ -58,11 +58,16 @@ scorer_revision_check() {
     return 0
   fi
 
-  if git -C "$root" diff --quiet "$image_rev" -- scorer/ 2>/dev/null; then
+  # Untracked, non-ignored files count too: the Dockerfile COPYs scorer/src
+  # and the entrypoints whole, so a new file there is code the image lacks.
+  # Ignored paths (the private scorer/rubric/) are left out.
+  changed="$(git -C "$root" diff --name-only "$image_rev" -- scorer/ 2>/dev/null || true)"
+  untracked="$(git -C "$root" ls-files --others --exclude-standard -- scorer/ 2>/dev/null || true)"
+  if [ -z "$changed" ] && [ -z "$untracked" ]; then
     return 0
   fi
 
-  files="$(git -C "$root" diff --name-only "$image_rev" -- scorer/ 2>/dev/null | wc -l | tr -d ' ')"
+  files="$(printf '%s\n%s\n' "$changed" "$untracked" | grep -c . || true)"
   echo "WARN: $image is older than the scorer code being deployed."
   echo "      It was built from ${image_rev:0:12}; this checkout is $head, and"
   echo "      $files file(s) under scorer/ differ. The box and every fork's"
@@ -74,4 +79,5 @@ scorer_revision_check() {
 scorer_revision_rebuild_hint() {
   echo "        docker buildx build --platform linux/amd64 --provenance=false --sbom=false \\"
   echo "          --build-arg SCORER_BUILD_REV=\$(git rev-parse HEAD) -t $1 --push scorer/"
+  echo "      (an image that bakes a private rubric also needs its --build-arg RUBRIC_DIR=rubric)"
 }

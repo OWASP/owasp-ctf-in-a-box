@@ -260,6 +260,7 @@ self-contained path and it needs no upstream access:
 
 ```sh
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+  --build-arg SCORER_BUILD_REV=$(git rev-parse HEAD) \
   -t ghcr.io/<your-org>/score:latest --push scorer/
 ```
 

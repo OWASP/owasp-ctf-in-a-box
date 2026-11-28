@@ -146,8 +146,8 @@ the app from the repo root with `-f apps/web/Dockerfile`, and sync from
 `./sync`. It **mirrors** the scorer: it pulls `--scorer-source`, then tags
 and pushes it. Before that it reads the pulled image's
 `org.opencontainers.image.revision` label and warns, naming both commits,
-when `scorer/` has changed since that build or the label is missing; the
-deploy carries on either way. The source defaults to non-empty exported `SCORE_IMAGE`, or,
+when `scorer/` has changed since that build; when the label is missing it
+warns that the image's age is unknown. The deploy carries on either way. The source defaults to non-empty exported `SCORE_IMAGE`, or,
 when that variable is unset or empty, `SCORE_IMAGE` in the repo-root `.env`
 (independent of the working directory). `--scorer-source` wins over both.
 The shared reader accepts literal quoted values and refuses unsupported

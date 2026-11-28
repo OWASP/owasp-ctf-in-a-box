@@ -52,7 +52,7 @@ commit_change() {
   echo "$output" | grep -qF "WARN: ghcr.io/org/score:latest is older than the scorer code"
   echo "$output" | grep -qF "built from ${OLD:0:12}"
   echo "$output" | grep -qF "this checkout is $new"
-  echo "$output" | grep -qF -- "--build-arg SCORER_BUILD_REV=\$(git rev-parse HEAD) -t ghcr.io/org/score:latest --push scorer/"
+  echo "$output" | grep -qF -- "--build-arg SCORER_BUILD_REV=\$(scripts/scorer-build-rev.sh) -t ghcr.io/org/score:latest --push scorer/"
 }
 
 @test "an uncommitted scorer/ edit counts: the image cannot contain it" {
@@ -83,6 +83,54 @@ commit_change() {
 @test "the rebuild hint reminds a private-rubric build to keep RUBRIC_DIR" {
   run scorer_revision_rebuild_hint ghcr.io/org/score:latest
   echo "$output" | grep -qF -- "--build-arg RUBRIC_DIR=rubric"
+}
+
+@test "the rebuild hint turns a digest-pinned image into a writable tag" {
+  run scorer_revision_rebuild_hint ghcr.io/org/score@sha256:0123abcd
+  echo "$output" | grep -qF -- "-t ghcr.io/org/score:latest --push scorer/"
+  echo "$output" | grep -qF "point SCORE_IMAGE at ghcr.io/org/score:latest"
+  [ -z "$(echo "$output" | grep -F -- '-t ghcr.io/org/score@')" ]
+}
+
+@test "the rebuild hint keeps the tag of a tag-and-digest reference" {
+  run scorer_revision_rebuild_hint registry.example:5000/org/score:v2@sha256:0123abcd
+  echo "$output" | grep -qF -- "-t registry.example:5000/org/score:v2 --push scorer/"
+}
+
+@test "build-rev prints HEAD when scorer/ matches it" {
+  cd "$T"
+  [ "$("$REPO/scripts/scorer-build-rev.sh" 2>/dev/null)" = "$OLD" ]
+}
+
+@test "build-rev prints nothing for a modified scorer/ and says why" {
+  cd "$T"
+  echo dirty > scorer/serve.js
+  [ -z "$("$REPO/scripts/scorer-build-rev.sh" 2>/dev/null)" ]
+  "$REPO/scripts/scorer-build-rev.sh" 2>&1 >/dev/null | grep -qF "scorer/ has uncommitted changes"
+}
+
+@test "build-rev prints nothing for an untracked scorer/ file" {
+  cd "$T"
+  echo new > scorer/new-check.js
+  [ -z "$("$REPO/scripts/scorer-build-rev.sh" 2>/dev/null)" ]
+}
+
+@test "build-rev ignores the gitignored private rubric" {
+  cd "$T"
+  printf 'scorer/rubric/\n' > .gitignore
+  git add .gitignore
+  git commit -qm ignore --no-gpg-sign
+  mkdir -p scorer/rubric
+  echo private > scorer/rubric/app.yaml
+  [ "$("$REPO/scripts/scorer-build-rev.sh" 2>/dev/null)" = "$(git rev-parse HEAD)" ]
+}
+
+@test "build-rev outside a git checkout prints nothing and exits 0" {
+  mkdir -p "$BATS_TEST_TMPDIR/plain"
+  cd "$BATS_TEST_TMPDIR/plain"
+  run env GIT_CEILING_DIRECTORIES="$BATS_TEST_TMPDIR" "$REPO/scripts/scorer-build-rev.sh"
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "not a git checkout"
 }
 
 @test "a short label revision is compared the same as a full one" {
@@ -139,4 +187,8 @@ commit_change() {
   grep -qF 'scorer_revision_check' "$REPO/deploy/fly/deploy.sh"
   grep -qF '. "$ROOT/scripts/lib/scorer-revision.sh"' "$REPO/deploy/aws-terraform/deploy.sh"
   grep -qF 'scorer_revision_check' "$REPO/deploy/aws-terraform/deploy.sh"
+}
+
+@test "the Fly deploy reads the amd64 config of a multi-platform index" {
+  grep -qF '{{json (index .Image "linux/amd64")}}' "$REPO/deploy/fly/deploy.sh"
 }

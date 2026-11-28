@@ -1029,9 +1029,15 @@ else
   # Read from the mirror just pushed, so the label is the one on the image the
   # machine will run. Warn-only (scripts/lib/scorer-revision.sh), and an
   # inspect that fails says so instead of reading as "no label".
+  # A multi-platform index has one config per platform, so read the amd64
+  # one Fly runs; `index` errors on a single-image manifest, hence the switch.
   scorer_json=""
   for _ in 1 2; do
-    scorer_json="$(docker buildx imagetools inspect "$SCORER_IMAGE" --format '{{json .Image}}' 2>/dev/null || true)"
+    scorer_raw="$(docker buildx imagetools inspect --raw "$SCORER_IMAGE" 2>/dev/null || true)"
+    [ -n "$scorer_raw" ] || continue
+    scorer_fmt='{{json .Image}}'
+    case "$scorer_raw" in *'"manifests"'*) scorer_fmt='{{json (index .Image "linux/amd64")}}' ;; esac
+    scorer_json="$(docker buildx imagetools inspect "$SCORER_IMAGE" --format "$scorer_fmt" 2>/dev/null || true)"
     [ -n "$scorer_json" ] && break
   done
   if [ -z "$scorer_json" ]; then

@@ -385,7 +385,7 @@ point the `RUBRIC_DIR` build arg at it:
 ```sh
 cp -r /path/to/my-rubric scorer/rubric
 docker build --platform linux/amd64 --provenance=false --sbom=false \
-  --build-arg SCORER_BUILD_REV=$(git rev-parse HEAD) \
+  --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) \
   -t ghcr.io/<org>/score:latest --build-arg RUBRIC_DIR=rubric scorer/
 ```
 

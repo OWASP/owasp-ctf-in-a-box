@@ -278,7 +278,7 @@ section has the card's full behavior.
 platform pin — GitHub's runners are amd64.
 
 **Fix.** Rebuild pinned and push:
-`docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=$(git rev-parse HEAD) -t <SCORE_IMAGE> --push scorer/`
+`docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) -t <SCORE_IMAGE> --push scorer/`
 (the wizard's own build step already pins this).
 
 ## Services log `NOAUTH Authentication required`

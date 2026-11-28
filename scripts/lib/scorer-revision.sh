@@ -76,8 +76,21 @@ scorer_revision_check() {
   return 0
 }
 
+# A digest-pinned reference (repo@sha256:...) is not a valid --tag, so the
+# hint builds a tag in that repository and says SCORE_IMAGE must follow it.
+# The build-rev script stamps HEAD only while scorer/ matches it.
 scorer_revision_rebuild_hint() {
+  local target="$1"
+  case "$target" in
+    *@*)
+      target="${target%@*}"
+      case "${target##*/}" in *:*) ;; *) target="$target:latest" ;; esac
+      ;;
+  esac
   echo "        docker buildx build --platform linux/amd64 --provenance=false --sbom=false \\"
-  echo "          --build-arg SCORER_BUILD_REV=\$(git rev-parse HEAD) -t $1 --push scorer/"
-  echo "      (an image that bakes a private rubric also needs its --build-arg RUBRIC_DIR=rubric)"
+  echo "          --build-arg SCORER_BUILD_REV=\$(scripts/scorer-build-rev.sh) -t $target --push scorer/"
+  echo "      (from a committed scorer/; a private-rubric image also needs --build-arg RUBRIC_DIR=rubric)"
+  if [ "$target" != "$1" ]; then
+    echo "      $1 is pinned by digest: after the push, point SCORE_IMAGE at $target."
+  fi
 }

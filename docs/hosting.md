@@ -157,6 +157,7 @@ git clone https://github.com/OWASP/owasp-ctf-in-a-box && cd owasp-ctf-in-a-box
 #    Apple Silicon) fails scoring with "no matching manifest for linux/amd64".
 docker login ghcr.io   # token with write:packages
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+  --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) \
   -t ghcr.io/<your-org>/score:latest --push scorer/
 #    MANUAL: add SCORE_IMAGE=ghcr.io/<your-org>/score:latest to .env
 #    (the wizard builds + pins amd64 for you at step 4)
@@ -259,11 +260,15 @@ self-contained path and it needs no upstream access:
 
 ```sh
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+  --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) \
   -t ghcr.io/<your-org>/score:latest --push scorer/
 ```
 
 (`--platform linux/amd64` is required — GitHub runners are amd64, and
-`ctf-setup org`'s mirror step refuses a non-amd64 image.)
+`ctf-setup org`'s mirror step refuses a non-amd64 image.) `SCORER_BUILD_REV`
+stamps the image with the commit it was built from; the Fly and AWS deploy
+scripts read it and warn when `scorer/` has changed since, so a box does not
+run new app code beside an old scorer without saying so.
 
 The upstream image `ghcr.io/owasp-ctf/score` is private with no formal access
 process; if the OWASP-CTF maintainers grant you access, point `SCORE_IMAGE` at
@@ -1126,7 +1131,7 @@ provisioning — is documented in [docs/modules.md](modules.md).
 | Anything in `/admin` — modules, targets, identity, schedule, hints, teams, content | Nothing. It is live on the next request. |
 | `ADMIN_CLAIM_CODE_HASH`, `GITHUB_ORG`, `EVENT_URL`, a secret | Edit `.env` (`ctf-setup.sh admin-code` edits the hash for you), then bring the stack back up with the same profiles the table above gives for your event — `--profile app` with no `SCORE_IMAGE`, `--profile secdev --profile app` with one — to recreate the containers with the new environment. No rebuild in any case. A new `EVENT_URL` also needs the GitHub OAuth app's callback changed to `<EVENT_URL>/api/auth/callback/github`, or sign-in fails. |
 | `SCORE_IMAGE` (adding or dropping Secure Development's containers) | Edit `.env`, then bring the stack up with the profiles that now match it: `--profile secdev --profile app` once it is set, `--profile app` alone once it is empty. |
-| The app's own code (a kit upgrade) | Without `SCORE_IMAGE`: `docker compose --profile app up -d --build`. With it, update the scorer image too: if you build your own, rebuild and push it (`docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t <SCORE_IMAGE> --push scorer/`); if `SCORE_IMAGE` points at an image someone else publishes, wait for their new build. Then re-run `./setup/ctf-setup.sh org` so the event org's mirror picks it up, then `docker compose --profile secdev pull scorer` (the scorer is an `image:` service, so `up --build` alone keeps the cached one) and `docker compose --profile secdev --profile app up -d --build`. Per-release upgrade notes are in the [CHANGELOG](https://github.com/OWASP/owasp-ctf-in-a-box/blob/main/CHANGELOG.md). |
+| The app's own code (a kit upgrade) | Without `SCORE_IMAGE`: `docker compose --profile app up -d --build`. With it, update the scorer image too: if you build your own, rebuild and push it (`docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) -t <SCORE_IMAGE> --push scorer/`); if `SCORE_IMAGE` points at an image someone else publishes, wait for their new build. Then re-run `./setup/ctf-setup.sh org` so the event org's mirror picks it up, then `docker compose --profile secdev pull scorer` (the scorer is an `image:` service, so `up --build` alone keeps the cached one) and `docker compose --profile secdev --profile app up -d --build`. Per-release upgrade notes are in the [CHANGELOG](https://github.com/OWASP/owasp-ctf-in-a-box/blob/main/CHANGELOG.md). |
 
 The contestant app (`apps/web/`, vendored — see
 [`apps/web/VENDORED.md`](https://github.com/OWASP/owasp-ctf-in-a-box/blob/main/apps/web/VENDORED.md))

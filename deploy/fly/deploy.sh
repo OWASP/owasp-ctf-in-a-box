@@ -21,6 +21,8 @@ cd "$(dirname "$0")/../.."
 . scripts/lib/redact.sh
 # shellcheck source=scripts/lib/claim-code.sh
 . scripts/lib/claim-code.sh
+# shellcheck source=scripts/lib/scorer-revision.sh
+. scripts/lib/scorer-revision.sh
 
 FLY_DIR=deploy/fly
 CONFIG_TOML="$FLY_DIR/fly.toml"
@@ -926,6 +928,7 @@ if [ -n "$DRY_RUN" ]; then
   echo "DRY-RUN: docker build --platform linux/amd64 --provenance=false --sbom=false -t $SYNC_IMAGE ./sync"
   echo "DRY-RUN: docker push $SYNC_IMAGE"
   echo "DRY-RUN: docker buildx imagetools create --tag $SCORER_IMAGE $SCORE_IMAGE"
+  echo "DRY-RUN: compare $SCORER_IMAGE's $SCORER_REVISION_LABEL label with scorer/"
 elif [ -n "$SKIP_BUILD" ]; then
   echo "   --skip-build: reusing $APP_IMAGE, $SYNC_IMAGE and $SCORER_IMAGE"
 else
@@ -1016,6 +1019,33 @@ else
     echo "        docker build --platform linux/amd64 -t $SCORE_IMAGE scorer/" >&2
     echo "        docker push $SCORE_IMAGE" >&2
     exit 1
+  fi
+
+  # ---- the mirrored scorer should be as new as scorer/ here ----------------
+  #
+  # The scorer is the one image this script does not build, so nothing else
+  # notices when it predates the code being deployed: the app and sync come
+  # from this checkout, the scorer from whenever SCORE_IMAGE was last pushed.
+  # Read from the mirror just pushed, so the label is the one on the image the
+  # machine will run. Warn-only (scripts/lib/scorer-revision.sh), and an
+  # inspect that fails says so instead of reading as "no label".
+  # .Image is a platform map for a multi-platform image and one config
+  # otherwise (a single manifest, or an index with one runnable platform), and
+  # `index` errors on the latter. Read the amd64 entry Fly runs, else the lone
+  # config; a map read by the fallback is dropped, so a label is never taken
+  # from another platform.
+  scorer_json=""
+  for _ in 1 2; do
+    scorer_json="$(docker buildx imagetools inspect "$SCORER_IMAGE" --format '{{json (index .Image "linux/amd64")}}' 2>/dev/null || true)"
+    [ -n "$scorer_json" ] && break
+    scorer_json="$(docker buildx imagetools inspect "$SCORER_IMAGE" --format '{{json .Image}}' 2>/dev/null || true)"
+    if scorer_json_is_platform_map "$scorer_json"; then scorer_json=""; fi
+    [ -n "$scorer_json" ] && break
+  done
+  if [ -z "$scorer_json" ]; then
+    echo "   NOTE: could not read $SCORER_IMAGE's build revision — not checking its age." >&2
+  else
+    scorer_revision_check "$(printf '%s\n' "$scorer_json" | scorer_label_revision)" . "$SCORE_IMAGE" >&2
   fi
 fi
 

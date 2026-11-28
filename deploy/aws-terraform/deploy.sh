@@ -137,6 +137,8 @@ done
 . "$ROOT/scripts/lib/dotenv.sh"
 # shellcheck source=scripts/lib/claim-code.sh
 . "$ROOT/scripts/lib/claim-code.sh"
+# shellcheck source=scripts/lib/scorer-revision.sh
+. "$ROOT/scripts/lib/scorer-revision.sh"
 
 run() {
   if [ -n "$DRY_RUN" ]; then
@@ -494,6 +496,17 @@ if [ -n "$SECDEV" ]; then
 
   echo "=> mirroring the scorer"
   run docker pull --platform linux/amd64 "$SCORER_SOURCE"
+  # The scorer is the one image this script does not build, so nothing else
+  # notices when it predates the scorer/ code here. Read from the copy just
+  # pulled; warn-only (scripts/lib/scorer-revision.sh).
+  if [ -n "$DRY_RUN" ]; then
+    echo "   DRY-RUN: compare $SCORER_SOURCE's $SCORER_REVISION_LABEL label with scorer/"
+  elif ! scorer_rev="$(docker image inspect --format "{{index .Config.Labels \"$SCORER_REVISION_LABEL\"}}" "$SCORER_SOURCE" 2>/dev/null)"; then
+    echo "   NOTE: could not read $SCORER_SOURCE's build revision — not checking its age." >&2
+  else
+    [ "$scorer_rev" = "<no value>" ] && scorer_rev=""
+    scorer_revision_check "$scorer_rev" "$ROOT" "$SCORER_SOURCE" >&2
+  fi
   case "$SCORER_SOURCE" in
   *@sha256:*)
     SOURCE_DIGEST="${SCORER_SOURCE##*@sha256:}"

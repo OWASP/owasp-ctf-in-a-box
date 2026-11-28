@@ -1,0 +1,119 @@
+#!/usr/bin/env bats
+#
+# scripts/lib/scorer-revision.sh: does the scorer image's build revision label
+# lag the scorer/ code being deployed? Both deploy scripts source it; these
+# tests drive it against a throwaway git repo.
+#
+# Each test ends with its decisive assertion (AGENTS.md): a `[[ ]]` or a
+# negated pipeline that is not last does not fail a bats test.
+
+setup() {
+  REPO="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+  # shellcheck source=scripts/lib/scorer-revision.sh
+  . "$REPO/scripts/lib/scorer-revision.sh"
+  T="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$T/scorer" "$T/apps"
+  git -C "$T" init -q
+  git -C "$T" config user.email bats@example.invalid
+  git -C "$T" config user.name bats
+  git -C "$T" config commit.gpgsign false
+  echo one > "$T/scorer/serve.js"
+  echo app > "$T/apps/page.ts"
+  git -C "$T" add -A
+  git -C "$T" commit -qm one --no-gpg-sign
+  OLD="$(git -C "$T" rev-parse HEAD)"
+}
+
+commit_change() {
+  echo "$2" > "$T/$1"
+  git -C "$T" add -A
+  git -C "$T" commit -qm "$2" --no-gpg-sign
+}
+
+@test "an image built from the current scorer/ prints nothing" {
+  run scorer_revision_check "$OLD" "$T" ghcr.io/org/score:latest
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "a change outside scorer/ since the build is not a reason to warn" {
+  commit_change apps/page.ts app-two
+  run scorer_revision_check "$OLD" "$T" ghcr.io/org/score:latest
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "a scorer/ change since the build warns, naming both commits" {
+  commit_change scorer/serve.js two
+  new="$(git -C "$T" rev-parse --short=12 HEAD)"
+  run scorer_revision_check "$OLD" "$T" ghcr.io/org/score:latest
+  echo "$output"
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "WARN: ghcr.io/org/score:latest is older than the scorer code"
+  echo "$output" | grep -qF "built from ${OLD:0:12}"
+  echo "$output" | grep -qF "this checkout is $new"
+  echo "$output" | grep -qF -- "--build-arg SCORER_BUILD_REV=\$(git rev-parse HEAD) -t ghcr.io/org/score:latest --push scorer/"
+}
+
+@test "an uncommitted scorer/ edit counts: the image cannot contain it" {
+  echo dirty > "$T/scorer/serve.js"
+  run scorer_revision_check "$OLD" "$T" ghcr.io/org/score:latest
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "is older than the scorer code"
+}
+
+@test "a short label revision is compared the same as a full one" {
+  commit_change scorer/serve.js two
+  run scorer_revision_check "${OLD:0:12}" "$T" ghcr.io/org/score:latest
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "built from ${OLD:0:12}"
+}
+
+@test "no label warns that the image's age is unknown" {
+  run scorer_revision_check "" "$T" ghcr.io/org/score:latest
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "carries no org.opencontainers.image.revision label"
+}
+
+@test "a revision this checkout does not have warns instead of passing" {
+  run scorer_revision_check 0123456789abcdef0123456789abcdef01234567 "$T" ghcr.io/org/score:latest
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "a commit this checkout"
+}
+
+@test "outside a git checkout it notes the revision and does not fail" {
+  mkdir -p "$BATS_TEST_TMPDIR/plain"
+  run scorer_revision_check "$OLD" "$BATS_TEST_TMPDIR/plain" ghcr.io/org/score:latest
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "this is not a git checkout"
+}
+
+@test "the label is read from imagetools' indented JSON" {
+  json='{
+    "config": {
+      "Labels": {
+        "org.opencontainers.image.revision": "abc123def456",
+        "org.opencontainers.image.source": "https://example.invalid"
+      }
+    },
+    "history": [ { "created_by": "LABEL org.opencontainers.image.revision=abc123def456" } ]
+  }'
+  [ "$(printf '%s\n' "$json" | scorer_label_revision)" = "abc123def456" ]
+}
+
+@test "an image with no revision label reads as empty" {
+  json='{ "config": { "Labels": { "org.opencontainers.image.source": "x" } } }'
+  [ -z "$(printf '%s\n' "$json" | scorer_label_revision)" ]
+}
+
+@test "the scorer Dockerfile stamps the label from the build arg" {
+  grep -qx 'ARG SCORER_BUILD_REV=' "$REPO/scorer/Dockerfile"
+  grep -qx 'LABEL org.opencontainers.image.revision=$SCORER_BUILD_REV' "$REPO/scorer/Dockerfile"
+}
+
+@test "both deploy scripts run the check on the scorer they mirror" {
+  grep -qF '. scripts/lib/scorer-revision.sh' "$REPO/deploy/fly/deploy.sh"
+  grep -qF 'scorer_revision_check' "$REPO/deploy/fly/deploy.sh"
+  grep -qF '. "$ROOT/scripts/lib/scorer-revision.sh"' "$REPO/deploy/aws-terraform/deploy.sh"
+  grep -qF 'scorer_revision_check' "$REPO/deploy/aws-terraform/deploy.sh"
+}

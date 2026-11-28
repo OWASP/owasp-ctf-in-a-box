@@ -385,13 +385,23 @@ point the `RUBRIC_DIR` build arg at it:
 ```sh
 cp -r /path/to/my-rubric scorer/rubric
 docker build --platform linux/amd64 --provenance=false --sbom=false \
+  --build-arg SCORER_BUILD_REV=$(git rev-parse HEAD) \
   -t ghcr.io/<org>/score:latest --build-arg RUBRIC_DIR=rubric scorer/
 ```
 
 Pass `--build-arg RUBRIC_DIR=rubric.example` to bake the example rubric
 instead (useful for rehearsals, useless for a real event — three tutorial
-probes on one target). Omit `--build-arg` entirely to bake the vendored
+probes on one target). Omit `RUBRIC_DIR` to bake the vendored
 `rubric.owasp/` rubric — the stock default.
+
+Always pass `SCORER_BUILD_REV`. It sets the image's
+`org.opencontainers.image.revision` label to the commit it was built from,
+and `deploy/fly/deploy.sh` and `deploy/aws-terraform/deploy.sh`, which mirror
+the scorer rather than build it, read that label and warn, naming both
+commits, when `scorer/` has changed between it and the checkout being
+deployed. An image without the label still deploys, with a warning that its
+age is unknown. The forks' scoring CI pulls the same image and has no such
+check, so a stale scorer there shows up only as judge fixes that never land.
 
 Then let the kit distribute it: set `SCORE_IMAGE` in `.env` to your image
 and run `./setup/ctf-setup.sh org` — the mirror step pushes whatever

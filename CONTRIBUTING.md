@@ -340,6 +340,11 @@ is repo-level: `apps/web/package.json` tracks the current tag; `scorer` and
 summarizes each release. Before renaming `## Unreleased` to the version
 heading, the release runs `node scripts/changelog-assemble.mjs`, which appends
 every fragment in `changelog.d/` to that block and deletes the fragment files.
+If `scorer/` has changed since the scorer image was last built, the release
+also rebuilds and pushes it with
+`--build-arg SCORER_BUILD_REV=$(git rev-parse HEAD)` ([docs/scorer.md](docs/scorer.md)):
+the deploy scripts warn about a stale scorer, but every fork's scoring CI
+pulls the same image and does not.
 
 ## AI-assisted contributions
 

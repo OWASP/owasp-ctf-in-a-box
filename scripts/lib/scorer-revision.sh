@@ -1,0 +1,77 @@
+# shellcheck shell=bash
+# Is the scorer image as new as the scorer code being deployed?
+#
+# The deploy scripts build the app and sync from the checkout but MIRROR the
+# scorer from SCORE_IMAGE, which an organizer builds and pushes by hand
+# (docs/scorer.md). Nothing ties the two together, so a box can run app and
+# sync from main beside a scorer built months earlier. The image carries the
+# commit it was built from in its org.opencontainers.image.revision label
+# (scorer/Dockerfile, the SCORER_BUILD_REV build arg); these helpers read that
+# label and compare it with the checkout.
+#
+# Warn-only, never a refusal: an image built from a fork, from a commit this
+# clone has not fetched, or before the label existed is a reason to look, not
+# proof the deploy is wrong. Sourced by deploy/fly/deploy.sh and
+# deploy/aws-terraform/deploy.sh; bash 3.2 compatible, no jq.
+
+SCORER_REVISION_LABEL="org.opencontainers.image.revision"
+
+# scorer_label_revision: read the revision label out of the JSON that
+# `docker buildx imagetools inspect --format '{{json .Image}}'` prints, on
+# stdin. Prints the value, or nothing when the image has no such label. For a
+# multi-platform index the JSON holds one config per platform; the first label
+# wins, since every platform of one build carries the same commit.
+scorer_label_revision() {
+  sed -n 's/.*"org\.opencontainers\.image\.revision": *"\([^"]*\)".*/\1/p' | head -n 1
+}
+
+# scorer_revision_check <image-revision> <repo-root> <image-name>
+#
+# Prints a WARN block (to stdout; callers route it to stderr) when the image's
+# revision is empty, unknown to the checkout, or older than the checkout's
+# scorer/ tree. Prints nothing when scorer/ is identical. Always returns 0.
+#
+# The comparison is against the WORKING TREE, not just HEAD, so uncommitted
+# scorer/ edits count as changes the image cannot contain.
+scorer_revision_check() {
+  local image_rev="$1" root="$2" image="$3" head files
+
+  if [ -z "$image_rev" ]; then
+    echo "WARN: $image carries no $SCORER_REVISION_LABEL label, so nothing"
+    echo "      says which commit it was built from or whether it is older"
+    echo "      than scorer/ here. Rebuild it with the label:"
+    scorer_revision_rebuild_hint "$image"
+    return 0
+  fi
+
+  if ! head="$(git -C "$root" rev-parse --short=12 HEAD 2>/dev/null)"; then
+    echo "NOTE: $image was built from $image_rev; this is not a git checkout,"
+    echo "      so it cannot be compared with scorer/ here."
+    return 0
+  fi
+
+  if ! git -C "$root" cat-file -e "${image_rev}^{commit}" 2>/dev/null; then
+    echo "WARN: $image was built from $image_rev, a commit this checkout"
+    echo "      ($head) does not have, so it cannot tell whether scorer/ has"
+    echo "      changed since. Fetch, or rebuild the image from this checkout:"
+    scorer_revision_rebuild_hint "$image"
+    return 0
+  fi
+
+  if git -C "$root" diff --quiet "$image_rev" -- scorer/ 2>/dev/null; then
+    return 0
+  fi
+
+  files="$(git -C "$root" diff --name-only "$image_rev" -- scorer/ 2>/dev/null | wc -l | tr -d ' ')"
+  echo "WARN: $image is older than the scorer code being deployed."
+  echo "      It was built from ${image_rev:0:12}; this checkout is $head, and"
+  echo "      $files file(s) under scorer/ differ. The box and every fork's"
+  echo "      scoring CI will run the old scorer until it is rebuilt and pushed:"
+  scorer_revision_rebuild_hint "$image"
+  return 0
+}
+
+scorer_revision_rebuild_hint() {
+  echo "        docker buildx build --platform linux/amd64 --provenance=false --sbom=false \\"
+  echo "          --build-arg SCORER_BUILD_REV=\$(git rev-parse HEAD) -t $1 --push scorer/"
+}

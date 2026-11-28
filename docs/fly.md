@@ -344,6 +344,13 @@ with `--provenance=false --sbom=false`: buildx otherwise pushes an image index
 carrying attestation manifests, Fly's registry answers the mirror's `HEAD`
 with a 400, and the mirror fails.
 
+After the mirror, the deploy reads the scorer's
+`org.opencontainers.image.revision` label (stamped by `SCORER_BUILD_REV`, see
+[docs/scorer.md](scorer.md)) and prints a `WARN` naming both commits when
+`scorer/` has changed since the image was built, or when the label is
+missing. It never stops the deploy: rebuild and push `SCORE_IMAGE`, then
+deploy again.
+
 ### 2. One volume, region-pinned, shared by two services
 
 **A Fly machine permits exactly one volume** — `invalid config.mounts, only 1

@@ -393,11 +393,13 @@ export async function hasTeam(playerId: string): Promise<boolean> {
  *  user-facing error string. */
 const NAME_TAKEN = "name-taken";
 
+const JOIN_CODE_EXHAUSTED = "code-exhausted";
+const JOIN_CODE_EXHAUSTED_ERROR = "Couldn't generate a unique join code. Try again";
+
 /** Creates a team, retrying when an atomic join-code reservation collides.
  *  Returns the script's raw verdict so `createSoloTeam` can distinguish a
  *  team-name collision from other refusals and try a suffixed name.
  */
-const JOIN_CODE_EXHAUSTED = "code-exhausted";
 
 async function attemptCreate(playerId: string, name: string, slug: string, guardArgs: [string, string]): Promise<string> {
   const createdAt = new Date().toISOString();
@@ -437,7 +439,7 @@ export async function createTeam(playerId: string, name: string): Promise<TeamAc
   if (verdict === "already-on-team") return { ok: false, error: "Leave your current team before creating one" };
   if (verdict === NAME_TAKEN) return { ok: false, error: `Team "${slug}" already exists. Join it instead` };
   if (verdict === JOIN_CODE_EXHAUSTED) {
-    return { ok: false, error: "Couldn't generate a unique join code. Please try again" };
+    return { ok: false, error: JOIN_CODE_EXHAUSTED_ERROR };
   }
   // Activity log, success paths only, real writes only (the mock
   // cookie path above records a browser-local choice, not an event fact).
@@ -496,7 +498,7 @@ export async function createSoloTeam(playerId: string, name: string): Promise<Te
       return { ok: false, error: "Leave your current team before creating one" };
     }
     if (verdict === JOIN_CODE_EXHAUSTED) {
-      return { ok: false, error: "Couldn't generate a unique join code. Please try again" };
+      return { ok: false, error: JOIN_CODE_EXHAUSTED_ERROR };
     }
     await logActivity("team-create", { id: playerId, name }, slug);
     return { ok: true, team: slug };
@@ -704,7 +706,7 @@ export async function regenerateCode(captainId: string, slug: string): Promise<J
     return { ok: true, team: slug, code: newCode };
   }
 
-  return { ok: false, error: "Couldn't generate a unique join code. Please try again" };
+  return { ok: false, error: JOIN_CODE_EXHAUSTED_ERROR };
 }
 
 /** Every team with its members, for the public standings. Live mode only —

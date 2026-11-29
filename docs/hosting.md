@@ -866,11 +866,13 @@ still answers anyone who reaches it directly: on Fly, `https://<app>.fly.dev`
 and the app's public anycast IP (with the event's hostname as SNI); on AWS,
 the ALB's own DNS name; on a VM, its public IP. Those requests never pass
 your Cloudflare rules, including the rate-limiting rule below. The app's own
-limits still apply to them (sign-up, sign-in, team join, hints, AI, and the
-per-challenge cooldowns), and they are keyed on the direct caller's own
-address, since such a request carries no `x-ctf-origin-secret` and so its
-`CF-Connecting-IP` is not trusted. The origin secret does not refuse these
-requests: it only decides whose address the limits key on. To close the gap
+controls still apply to them, each with its usual scope: the sign-up and
+sign-in budgets key on the direct caller's own address (such a request
+carries no `x-ctf-origin-secret`, so its `CF-Connecting-IP` is not trusted),
+the per-login limiter covers team join and hint reveal, and the per-item
+cooldowns and the quiz attempt cap run inside the grading scripts. The
+origin secret does not refuse these requests: it only decides which address
+the sign-up and sign-in budgets key on. To close the gap
 today, front the box with a Cloudflare Tunnel and release its public
 addresses (on Fly, `fly ips release`; then the `fly.dev` name and the IP stop
 answering). Having the box refuse any request that lacks the origin secret

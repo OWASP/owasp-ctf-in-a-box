@@ -96,6 +96,13 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
+/** A failed quiz read on this page: logged, and read as null so the page
+ *  renders with the quiz marked unavailable. */
+function quizReadFailed(err: unknown): null {
+  console.error(`profile: quiz read failed: ${errorLabel(err)}`);
+  return null;
+}
+
 /** The viewer's own progress page: the shared leaderboard pipeline for the
  *  totals, plus the per-item reads no list row carries — the viewer's solve
  *  records and their team's story locks — which set the classic reachable
@@ -168,8 +175,11 @@ export default async function ProfilePage({
       getLeaderboardSource().then((source) => source.getUser(playerId)),
       getViewerTeam(playerId),
       getViewerHints(playerId),
-      quizEnabled ? getQuizTotals() : Promise.resolve(new Map<string, QuizTotal>()),
-      quizEnabled ? listQuestions() : Promise.resolve([] as Question[]),
+      // A failed counter read leaves the quiz unavailable and its points out
+      // of the total, as the public board does with the same failure
+      // (module-contributions), so the two still agree.
+      quizEnabled ? getQuizTotals().catch(quizReadFailed) : Promise.resolve(new Map<string, QuizTotal>()),
+      quizEnabled ? listQuestions().catch(quizReadFailed) : Promise.resolve([] as Question[]),
       classicEnabled ? getClassicTotals() : Promise.resolve(new Map<string, ClassicTotal>()),
       // Visible challenges only: a hidden one (disabled, or not yet released)
       // is out of the list, every denominator and the points ceiling. Points
@@ -177,7 +187,7 @@ export default async function ProfilePage({
       classicEnabled ? listChallenges().then(visibleNow) : Promise.resolve([] as Challenge[]),
       // The viewer's OWN per-item progress, for the blocks' Show-N lists —
       // the same reads the boards themselves make, module-gated identically.
-      quizEnabled ? getViewerQuiz(playerId) : Promise.resolve<ViewerQuiz>({ answered: {}, attempts: {} }),
+      quizEnabled ? getViewerQuiz(playerId).catch(quizReadFailed) : Promise.resolve<ViewerQuiz>({ answered: {}, attempts: {} }),
       classicEnabled ? getViewerClassic(playerId) : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
       getResolvedModules(),
       // The SAME resolver joinTeam uses. Reading TEAM_MAX_MEMBERS here instead
@@ -223,7 +233,7 @@ export default async function ProfilePage({
   // withHintPenalties (subtract, floor at 0) followed by
   // withModuleContributions (add quiz and classic points on top) — so the
   // profile matches the contestant's public row.
-  const quizTotal = quizTotals.get(playerId);
+  const quizTotal = quizTotals?.get(playerId);
   const quizPoints = quizTotal?.points ?? 0;
   const classicTotal = classicTotals.get(playerId);
   const classicPoints = classicTotal?.points ?? 0;
@@ -241,7 +251,12 @@ export default async function ProfilePage({
   // ceiling they weren't playing toward (issue #200, 2.4). Clamped because a
   // deleted question/challenge deliberately leaves banked points in place, so
   // the numerator can legitimately exceed a shrunken denominator.
-  const quizMaxPoints = quizQuestions.reduce((sum, q) => sum + (Number(q.points) || 0), 0);
+  // A failed catalogue or viewer read leaves the quiz unavailable rather than
+  // empty: its block, item list, stat tile, "still winnable" share and the
+  // header's all-module ceiling are all withheld, so no figure divides by a
+  // catalogue this page could not read.
+  const quizUnavailable = quizEnabled && (quizTotals === null || quizQuestions === null || viewerQuiz === null);
+  const quizMaxPoints = (quizQuestions ?? []).reduce((sum, q) => sum + (Number(q.points) || 0), 0);
   // Only the apps the event actually enabled — same filter the per-app grid
   // used before this task, kept so a target an organizer turned off never
   // shows up in the breakdown just because a stale scored row mentions it.
@@ -330,7 +345,15 @@ export default async function ProfilePage({
     challengeCount,
     enabledMaxPoints: enabledTotals.maxPoints,
     secureDev: secureDevEnabled,
-    quiz: quizEnabled ? { total: quizTotal, questions: quizQuestions, maxPoints: quizMaxPoints, viewer: viewerQuiz } : undefined,
+    quiz: quizEnabled
+      ? {
+          total: quizTotal,
+          questions: quizQuestions ?? [],
+          maxPoints: quizMaxPoints,
+          viewer: viewerQuiz ?? { answered: {}, attempts: {} },
+          ...(quizUnavailable ? { unavailable: true as const } : {}),
+        }
+      : undefined,
     classic: classicEnabled
       ? { total: classicTotal, challenges: classicChallenges, maxPoints: classicReachableMaxPoints, viewer: viewerClassic, locked: classicLocked, reachableTotal: classicReachableTotal, lockedCount: classicLockedCount }
       : undefined,
@@ -340,7 +363,10 @@ export default async function ProfilePage({
   // rows beneath it: points banked on a challenge an organizer has since
   // deleted still count, and a live-catalogue ceiling alone renders
   // "870 of 850 pts available" (issue #330).
-  const maxPointsAllModules = maxPointsAcrossModules(moduleInput, profile?.points ?? 0);
+  // Null while the quiz is unavailable: the ceiling is unknown, and the
+  // header then draws neither the bar nor its "of M" label.
+  const maxPointsAllModulesOrNull = maxPointsAcrossModules(moduleInput, profile?.points ?? 0);
+  const maxPointsAllModules = maxPointsAllModulesOrNull ?? 0;
   // Sources without per-challenge point data (lambda/upstash) report
   // maxPoints 0 — fall back to patched/total so the bar still means something.
   const progressPct =
@@ -373,7 +399,7 @@ export default async function ProfilePage({
     apps: appsRecord,
     updatedAt: profile?.updatedAt ?? null,
   };
-  const moduleBlocks = resolvedModules.filter((m) => moduleProgress[m.id]);
+  const moduleBlocks = resolvedModules.filter((m) => moduleProgress[m.id] || (m.id === "quiz" && quizUnavailable));
   // Header tiles, in enabled-module order. Each denominator is clamped to its
   // own numerator for the same reason every other one on this page is: a
   // deleted item leaves banked points and the count behind it.
@@ -386,7 +412,7 @@ export default async function ProfilePage({
       total: Math.max(challengeCount, patchedCount),
       accent: "#22c55e",
     },
-    quizEnabled && quizQuestions.length > 0 && {
+    quizEnabled && !quizUnavailable && quizQuestions !== null && quizQuestions.length > 0 && {
       unit: moduleUnit("quiz"),
       done: quizTotal?.answered ?? 0,
       total: Math.max(quizQuestions.length, quizTotal?.answered ?? 0),
@@ -460,23 +486,29 @@ export default async function ProfilePage({
               </span>
             )}
           </div>
-          <div className="mt-3 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/[0.06]">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#2563eb] to-[#14b8a6]"
-              style={fillStyle(progressPct, progressValue)}
-            />
-          </div>
-          {/* The bar says WHAT it measures — an unlabeled bar reads as
-              decoration, and its denominator (every enabled module's points)
-              is not guessable. Falls back to the same done/total pair the
-              percentage itself falls back to. */}
-          <p className="mt-1.5 font-mono text-[11px] tabular-nums text-muted">
-            {maxPointsAllModules > 0
-              ? `${netPoints.toLocaleString("en-US")} of ${maxPointsAllModules.toLocaleString("en-US")} pts available`
-              : challengeCount > 0
-                ? `${patchedCount} of ${challengeCount} done`
-                : null}
-          </p>
+          {maxPointsAllModulesOrNull === null ? (
+            <p className="mt-3 text-xs text-muted">Event progress is unavailable right now.</p>
+          ) : (
+            <>
+              <div className="mt-3 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/[0.06]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#2563eb] to-[#14b8a6]"
+                  style={fillStyle(progressPct, progressValue)}
+                />
+              </div>
+              {/* The bar says WHAT it measures — an unlabeled bar reads as
+                  decoration, and its denominator (every enabled module's points)
+                  is not guessable. Falls back to the same done/total pair the
+                  percentage itself falls back to. */}
+              <p className="mt-1.5 font-mono text-[11px] tabular-nums text-muted">
+                {maxPointsAllModules > 0
+                  ? `${netPoints.toLocaleString("en-US")} of ${maxPointsAllModules.toLocaleString("en-US")} pts available`
+                  : challengeCount > 0
+                    ? `${patchedCount} of ${challengeCount} done`
+                    : null}
+              </p>
+            </>
+          )}
         </div>
         {/* One done/available stat per enabled module, each in its own
             vocabulary — see profile-stat-tiles.tsx for what it replaced. */}
@@ -528,6 +560,14 @@ export default async function ProfilePage({
       ) : (
         <div className="flex flex-col gap-4">
           {moduleBlocks.map((m) => {
+            if (m.id === "quiz" && quizUnavailable) {
+              return (
+                <div key={m.id} data-testid="module-block" className="ds-card rounded-lg border border-white/[0.06] bg-[#16162a] p-4">
+                  <p className="text-sm font-semibold text-white">{m.title}</p>
+                  <p className="mt-1 text-sm text-muted">Progress is unavailable right now. Try again shortly.</p>
+                </div>
+              );
+            }
             const summary = moduleRow(moduleProgress[m.id]!, moduleInput);
             const list = moduleItemsFor(m.id, moduleInput);
             const isSecureDev = moduleProgress[m.id]!.detail.kind === "secure-development";

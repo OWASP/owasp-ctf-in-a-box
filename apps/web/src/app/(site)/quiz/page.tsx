@@ -26,6 +26,7 @@ import { redirectIfNotLaunched } from "@/lib/launch";
 import { getResolvedModules } from "@/lib/resolved-modules";
 import { redirectIfTeamless } from "@/lib/require-team";
 import TeamlessNotice from "@/components/teamless-notice";
+import { errorLabel } from "@/lib/error-label";
 import { getViewerQuiz, listQuestions, QUIZ_MAX_ATTEMPTS, QUIZ_RETRY_AFTER_MIN, type ViewerQuiz } from "@/lib/quiz-store";
 
 // `metadata` is a static export and cannot await Redis for the organizer's
@@ -97,12 +98,22 @@ export default async function QuizPage() {
   // the notice below is the half of that exemption that was missing.
   const viewerIsTeamless = await redirectIfTeamless(playerId, { isAdmin: viewerIsAdmin });
 
-  const [questions, viewerQuiz, settings, modules] = await Promise.all([
-    listQuestions(),
-    playerId ? getViewerQuiz(playerId) : Promise.resolve<ViewerQuiz>({ answered: {}, attempts: {} }),
+  // A failed question or viewer read renders the page with an "unavailable"
+  // card in place of the board. Never an empty bank (that reads as "no
+  // questions yet"), and never questions without the viewer's answers (that
+  // would offer answered questions again as open).
+  const [quizData, settings, modules] = await Promise.all([
+    Promise.all([
+      listQuestions(),
+      playerId ? getViewerQuiz(playerId) : Promise.resolve<ViewerQuiz>({ answered: {}, attempts: {} }),
+    ]).catch((err: unknown) => {
+      console.error("quiz page: question/viewer read failed:", errorLabel(err));
+      return null;
+    }),
     getAdminSettings(),
     getResolvedModules(),
   ]);
+  const [questions, viewerQuiz] = quizData ?? [[], { answered: {}, attempts: {} } satisfies ViewerQuiz];
 
   const mod = modules.find((m) => m.id === "quiz");
   const moduleTitle = mod?.title ?? "Quiz";
@@ -157,7 +168,9 @@ export default async function QuizPage() {
           them answer the moment questions appear. */}
       <div className="flex flex-col gap-4">
         {progress && <p className="text-sm text-zinc-400">{progress}</p>}
-        {questions.length === 0 ? (
+        {quizData === null ? (
+          <ModuleEmptyState message="The quiz questions are unavailable right now. Try again shortly." authoring={null} />
+        ) : questions.length === 0 ? (
           <ModuleEmptyState
             message={
               viewerIsAdmin

@@ -106,6 +106,37 @@ describe("GET /api/board/items", () => {
   });
 });
 
+describe("GET /api/board/items and a failed quiz read", () => {
+  it("still ships the classic list, with quiz null and marked unavailable", async () => {
+    mocks.listQuestions.mockRejectedValue(new Error("quiz question read failed: NOAUTH"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await GET(req("alice"));
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.classic).toEqual([{ id: "c1", label: "Robots Only", points: 50, done: false }]);
+    expect(body.quiz).toBeNull();
+    expect(body.quizUnavailable).toBe(true);
+  });
+
+  it("contains a failed viewer read the same way", async () => {
+    mocks.getViewerQuiz.mockRejectedValue(new Error("quiz viewer read failed: NOAUTH"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const body = await (await GET(req("alice"))).json();
+    spy.mockRestore();
+    expect(body.classic).toHaveLength(1);
+    expect(body.quiz).toBeNull();
+    expect(body.quizUnavailable).toBe(true);
+  });
+
+  it("says nothing about availability when the quiz module is simply off", async () => {
+    mocks.isModuleLive.mockImplementation(async (id: string) => id === "classic");
+    const body = await (await GET(req("alice"))).json();
+    expect(body.quiz).toBeNull();
+    expect(body).not.toHaveProperty("quizUnavailable");
+  });
+});
+
 describe("GET /api/board/items pre-launch lock (#464)", () => {
   it("refuses with 403 not-launched before launch, reading no challenge list", async () => {
     mocks.requireLaunchedApi.mockResolvedValue(Response.json({ error: "not-launched" }, { status: 403 }));

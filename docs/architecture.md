@@ -470,6 +470,16 @@ denominator. A failed question-list read degrades to a missing denominator
 "1 / 0"), never to lost points — points and the ranking they drive must not
 hinge on a cosmetic read.
 
+Both question reads (`listQuestions`, `listQuestionsForAdmin`) throw on a
+per-command error rather than reading it as an empty catalogue, and each
+caller picks its direction. Display pages contain the failure: `/quiz`
+renders its header around an "unavailable" card, `/profile` keeps every
+non-quiz section and shows the quiz block as unavailable with no bar,
+denominator or all-module ceiling, and `/api/board/items` still returns the
+classic list with `quiz: null` and `quizUnavailable: true`. Admin paths fail:
+`GET /api/admin/quiz` answers 503 and the event export errors, rather than
+hand an organizer an empty bank to author or import over.
+
 The master reset (below) wipes `ctf:quiz:answers:*`, `ctf:quiz:attempts:*`,
 `ctf:quiz:points`, `ctf:quiz:answered` and `ctf:quiz:lastAt` — contestant progress — but
 deliberately leaves `ctf:quiz:questions` and `ctf:quiz:key` untouched, the

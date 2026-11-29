@@ -7,6 +7,7 @@ import { getPlayer, PLAYER_ID_RE } from "@/lib/player";
 import { isModuleLive } from "@/lib/enabled-modules";
 import { requireLaunchedApi } from "@/lib/launch";
 import { getViewerQuiz, listQuestions } from "@/lib/quiz-store";
+import { errorLabel } from "@/lib/error-label";
 
 /** How many players one request may union — a team's roster, not a scrape. */
 const MAX_PLAYERS = 8;
@@ -42,16 +43,25 @@ export async function GET(request: Request) {
 
   const [quizLive, classicLive] = await Promise.all([isModuleLive("quiz"), isModuleLive("classic")]);
 
+  // A failed quiz read is contained to the quiz half: `quiz` stays null and
+  // `quizUnavailable` says why, so the classic list below still ships and the
+  // client can tell a failure from a module that is off.
   let quiz: Item[] | null = null;
+  let quizUnavailable = false;
   if (quizLive) {
-    const [questions, viewers] = await Promise.all([
-      listQuestions(),
-      Promise.all(players.map((p) => getViewerQuiz(p))),
-    ]);
-    quiz = questions.map((q) => {
-      const hit = viewers.map((v) => v.answered[q.id]).find(Boolean);
-      return { id: q.id, label: q.prompt, points: q.points, done: Boolean(hit), earnedPoints: hit?.points };
-    });
+    try {
+      const [questions, viewers] = await Promise.all([
+        listQuestions(),
+        Promise.all(players.map((p) => getViewerQuiz(p))),
+      ]);
+      quiz = questions.map((q) => {
+        const hit = viewers.map((v) => v.answered[q.id]).find(Boolean);
+        return { id: q.id, label: q.prompt, points: q.points, done: Boolean(hit), earnedPoints: hit?.points };
+      });
+    } catch (err) {
+      console.error("board items: quiz read failed:", errorLabel(err));
+      quizUnavailable = true;
+    }
   }
 
   let classic: Item[] | null = null;
@@ -98,5 +108,5 @@ export async function GET(request: Request) {
     });
   }
 
-  return NextResponse.json({ quiz, classic, classicHiddenSolved });
+  return NextResponse.json({ quiz, classic, classicHiddenSolved, ...(quizUnavailable ? { quizUnavailable: true } : {}) });
 }

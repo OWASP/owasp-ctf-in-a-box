@@ -171,8 +171,15 @@ export async function GET(request: Request) {
   // `requireAdmin` check above must stay the first statement in this
   // handler: with the key in the payload, an early store read on an
   // unauthenticated request is no longer merely wasted work.
-  const questions = await listQuestionsForAdmin();
-  return NextResponse.json({ questions });
+  // A failed read is a 503, never an empty list: the authoring panel would
+  // otherwise show an empty bank an organizer could start re-authoring over.
+  try {
+    const questions = await listQuestionsForAdmin();
+    return NextResponse.json({ questions });
+  } catch (err) {
+    console.error("[admin/quiz] store read failed:", adminErrorLabel(err));
+    return NextResponse.json({ error: "quiz store read failed" }, { status: 503 });
+  }
 }
 
 export async function POST(request: Request) {

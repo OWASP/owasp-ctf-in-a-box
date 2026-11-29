@@ -167,18 +167,6 @@ function generateJoinCodeCandidate(): string {
   return code;
 }
 
-/** Generates a join code, retrying a few times on the (very unlikely)
- *  chance of a collision with an existing reverse-index key. */
-async function generateUniqueJoinCode(): Promise<string> {
-  let candidate = generateJoinCodeCandidate();
-  for (let attempt = 0; attempt < JOIN_CODE_MAX_ATTEMPTS; attempt++) {
-    const [exists] = await upstashPipeline([["EXISTS", joinCodeKey(candidate)]]);
-    if (exists.result === 0) return candidate;
-    candidate = generateJoinCodeCandidate();
-  }
-  return candidate;
-}
-
 // Each mutation is a single Lua EVAL so every check-and-write is atomic —
 // two players racing for a team's last slot can't both get in. Captain-only
 // actions guard the caller INSIDE the script (HGET captain == caller) so the
@@ -205,11 +193,11 @@ end
 const CREATE_SCRIPT = SCORING_DEADLINE_GUARD + `
 if redis.call('HEXISTS', KEYS[1], 'team') == 1 then return 'already-on-team' end
 if redis.call('EXISTS', KEYS[2]) == 1 then return 'name-taken' end
+if not redis.call('SET', KEYS[4], ARGV[3], 'NX') then return 'code-taken' end
 redis.call('HSET', KEYS[2], 'name', ARGV[2], 'captain', ARGV[1], 'createdAt', ARGV[4], 'joinCode', ARGV[5])
 redis.call('SADD', KEYS[3], ARGV[1])
 redis.call('HSET', KEYS[1], 'team', ARGV[3], 'joinedAt', ARGV[4])
 redis.call('HSETNX', KEYS[1], 'firstTeamAt', ARGV[4])
-redis.call('SET', KEYS[4], ARGV[3])
 return 'ok'`;
 
 const JOIN_SCRIPT = SCORING_DEADLINE_GUARD + `
@@ -270,10 +258,10 @@ return 'ok'`;
 
 const REGENERATE_CODE_SCRIPT = SCORING_DEADLINE_GUARD + `
 if redis.call('HGET', KEYS[1], 'captain') ~= ARGV[1] then return 'not-captain' end
+if not redis.call('SET', KEYS[2], ARGV[3], 'NX') then return 'code-taken' end
 local old = redis.call('HGET', KEYS[1], 'joinCode')
 if old then redis.call('DEL', 'ctf:joincode:' .. old) end
 redis.call('HSET', KEYS[1], 'joinCode', ARGV[2])
-redis.call('SET', KEYS[2], ARGV[3])
 return 'ok'`;
 
 async function setMockTeam(slug: string): Promise<TeamActionResult> {
@@ -405,19 +393,30 @@ export async function hasTeam(playerId: string): Promise<boolean> {
  *  user-facing error string. */
 const NAME_TAKEN = "name-taken";
 
-/** One create attempt: the registration window and every validity rule are
- *  the caller's business, this is the write. Returns the script's raw verdict
- *  so `createSoloTeam` can tell a collision (retryable) from a refusal (not).
+const JOIN_CODE_EXHAUSTED = "code-exhausted";
+const JOIN_CODE_EXHAUSTED_ERROR = "Couldn't generate a unique join code. Try again";
+
+/** Creates a team, retrying when an atomic join-code reservation collides.
+ *  Returns the script's raw verdict so `createSoloTeam` can distinguish a
+ *  team-name collision from other refusals and try a suffixed name.
  */
+
 async function attemptCreate(playerId: string, name: string, slug: string, guardArgs: [string, string]): Promise<string> {
   const createdAt = new Date().toISOString();
-  const joinCode = await generateUniqueJoinCode();
-  const verdict = await upstashEval(
-    CREATE_SCRIPT,
-    [userKey(playerId), teamKey(slug), membersKey(slug), joinCodeKey(joinCode)],
-    [playerId, name, slug, createdAt, joinCode, ...guardArgs],
-  );
-  return typeof verdict === "string" ? verdict : "";
+
+  for (let attempt = 0; attempt < JOIN_CODE_MAX_ATTEMPTS; attempt++) {
+    const joinCode = generateJoinCodeCandidate();
+    const verdict = await upstashEval(
+      CREATE_SCRIPT,
+      [userKey(playerId), teamKey(slug), membersKey(slug), joinCodeKey(joinCode)],
+      [playerId, name, slug, createdAt, joinCode, ...guardArgs],
+    );
+
+    if (verdict === "code-taken") continue;
+    return typeof verdict === "string" ? verdict : "";
+  }
+
+  return JOIN_CODE_EXHAUSTED;
 }
 
 export async function createTeam(playerId: string, name: string): Promise<TeamActionResult> {
@@ -439,6 +438,9 @@ export async function createTeam(playerId: string, name: string): Promise<TeamAc
   }
   if (verdict === "already-on-team") return { ok: false, error: "Leave your current team before creating one" };
   if (verdict === NAME_TAKEN) return { ok: false, error: `Team "${slug}" already exists. Join it instead` };
+  if (verdict === JOIN_CODE_EXHAUSTED) {
+    return { ok: false, error: JOIN_CODE_EXHAUSTED_ERROR };
+  }
   // Activity log, success paths only, real writes only (the mock
   // cookie path above records a browser-local choice, not an event fact).
   // Fail-open — a lost log line never fails the mutation it describes.
@@ -494,6 +496,9 @@ export async function createSoloTeam(playerId: string, name: string): Promise<Te
     if (verdict === NAME_TAKEN) continue;
     if (verdict === "already-on-team") {
       return { ok: false, error: "Leave your current team before creating one" };
+    }
+    if (verdict === JOIN_CODE_EXHAUSTED) {
+      return { ok: false, error: JOIN_CODE_EXHAUSTED_ERROR };
     }
     await logActivity("team-create", { id: playerId, name }, slug);
     return { ok: true, team: slug };
@@ -684,18 +689,24 @@ export async function regenerateCode(captainId: string, slug: string): Promise<J
   if (!TEAM_WRITES_ENABLED) return { ok: false, error: NOT_AVAILABLE_IN_DEMO_MODE };
   const { error: closed, guardArgs } = await teamWindowError();
   if (closed) return { ok: false, error: closed };
-  const newCode = await generateUniqueJoinCode();
+  for (let attempt = 0; attempt < JOIN_CODE_MAX_ATTEMPTS; attempt++) {
+    const newCode = generateJoinCodeCandidate();
+    const verdict = await upstashEval(
+      REGENERATE_CODE_SCRIPT,
+      [teamKey(slug), joinCodeKey(newCode)],
+      [captainId, newCode, slug, ...guardArgs],
+    );
 
-  const verdict = await upstashEval(
-    REGENERATE_CODE_SCRIPT,
-    [teamKey(slug), joinCodeKey(newCode)],
-    [captainId, newCode, slug, ...guardArgs],
-  );
-  const regenGuard = guardError(verdict);
-  if (regenGuard) return { ok: false, error: regenGuard };
-  if (verdict === "not-captain") return { ok: false, error: "Only the team captain can do that" };
-  if (verdict !== "ok") return { ok: false, error: "Team update failed. Try again" };
-  return { ok: true, team: slug, code: newCode };
+    const regenGuard = guardError(verdict);
+    if (regenGuard) return { ok: false, error: regenGuard };
+    if (verdict === "not-captain") return { ok: false, error: "Only the team captain can do that" };
+    if (verdict === "code-taken") continue;
+    if (verdict !== "ok") return { ok: false, error: "Team update failed. Try again" };
+
+    return { ok: true, team: slug, code: newCode };
+  }
+
+  return { ok: false, error: JOIN_CODE_EXHAUSTED_ERROR };
 }
 
 /** Every team with its members, for the public standings. Live mode only —

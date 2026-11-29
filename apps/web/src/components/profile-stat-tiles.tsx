@@ -24,9 +24,11 @@ export default function ProfileStatTiles({
   hints,
   tiles,
 }: {
-  netPoints: number;
-  /** The viewer's own spend, itemised — theirs to read, unlike a rival's. */
-  hints: { spent: number; count: number };
+  /** Null when the hint spend could not be read: the net is unknown. */
+  netPoints: number | null;
+  /** The viewer's own spend, itemised — theirs to read, unlike a rival's.
+   *  Null when it could not be read; the tile is then left out. */
+  hints: { spent: number; count: number } | null;
   tiles: StatTile[];
 }) {
   return (
@@ -35,10 +37,10 @@ export default function ProfileStatTiles({
     // that takes a second line.
     <div className="flex flex-none flex-wrap gap-x-6 gap-y-4 text-right">
       <div>
-        <p className="font-mono text-xl font-bold tabular-nums text-white">{netPoints}</p>
-        <p className="text-[11px] uppercase tracking-wide text-muted">points</p>
+        <p className="font-mono text-xl font-bold tabular-nums text-white">{netPoints ?? "—"}</p>
+        <p className="text-[11px] uppercase tracking-wide text-muted">{netPoints === null ? "points unavailable" : "points"}</p>
       </div>
-      {hints.count > 0 && (
+      {hints && hints.count > 0 && (
         <div>
           <p className="font-mono text-xl tabular-nums text-[#d4a017]">−{hints.spent}</p>
           <p className="text-[11px] uppercase tracking-wide text-muted">hints ({hints.count})</p>

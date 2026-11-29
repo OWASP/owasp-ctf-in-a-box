@@ -3,7 +3,7 @@
 // page's suite; the pins that matter here: the 404 gates (module off,
 // unknown id), the view model deriving the same states the board derives,
 // and the flag having no path into the markup.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // #560 source-level regression: this suite renders static markup, which
 // cannot observe a component unmounting across router.refresh().
 import { readFileSync } from "node:fs";
@@ -269,6 +269,30 @@ describe("challenge page hint", () => {
     expect(html).not.toMatch(/Reveal hint/);
   });
 
+  it("renders the challenge without a hint layer when the hint-policy read fails", async () => {
+    getHintNotice.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toContain("Robots Only");
+    expect(html).not.toMatch(/Reveal hint/);
+  });
+
+  // An owner whose owned-hint read failed must not be offered their own hint
+  // as unbought: the layer is hidden instead.
+  it("hides the reveal control when the viewer's owned-hint read fails", async () => {
+    getViewerHints.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toContain("Robots Only");
+    expect(html).not.toMatch(/Reveal hint/);
+  });
+
+  it("still reaches the unavailable card when the challenge and hint reads fail together", async () => {
+    listChallenges.mockRejectedValue(new Error("classic challenge read failed: NOAUTH"));
+    getHintNotice.mockRejectedValue(new Error("NOAUTH"));
+    getViewerHints.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toMatch(/this challenge is unavailable right now/i);
+  });
+
   it("tells a signed-out visitor a hint exists without an affordance that would 401", async () => {
     getSession.mockResolvedValue(null);
     const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
@@ -297,6 +321,76 @@ describe("challenge page hint", () => {
     const src = readFileSync(fileURLToPath(new URL("../page.tsx", import.meta.url)), "utf8");
     expect(src).toMatch(/<HintRevealButton[\s\S]*?ownedText=\{viewerHints\?\.classic\[challenge\.id\]/);
     expect(src).not.toMatch(/viewerHints\?\.classic\[challenge\.id\] \? \(/);
+  });
+});
+
+// A failed challenge or viewer read is not a 404 ("no such challenge" is a
+// different fact) and not the page without the viewer's solve state: it is an
+// "unavailable" card, the same for every id, so it says nothing about whether
+// this one exists or is hidden.
+describe("challenge page with a failed store read", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  afterEach(() => errorSpy.mockRestore());
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("renders an unavailable card when the challenge read fails, for a known and an unknown id alike", async () => {
+    listChallenges.mockRejectedValue(new Error("classic challenge read failed: NOAUTH"));
+    const known = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    const unknown = renderToStaticMarkup(await ClassicChallengePage(params("nope")));
+    expect(known).toMatch(/this challenge is unavailable right now/i);
+    expect(known).toContain('href="/flags"');
+    expect(known).not.toContain("Robots Only");
+    expect(unknown).toBe(known);
+    expect(firstOpen.recordFirstOpen).not.toHaveBeenCalled();
+  });
+
+  it("renders the unavailable card when the visibility check's own catalogue read fails", async () => {
+    listChallenges
+      .mockResolvedValueOnce([record])
+      .mockRejectedValueOnce(new Error("classic challenge read failed: NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(listChallenges).toHaveBeenCalledTimes(2);
+    expect(html).toMatch(/this challenge is unavailable right now/i);
+    expect(html).not.toContain("Robots Only");
+    expect(firstOpen.recordFirstOpen).not.toHaveBeenCalled();
+  });
+
+  it("still reaches the unavailable card when the settings read fails too", async () => {
+    listChallenges.mockRejectedValue(new Error("classic challenge read failed: NOAUTH"));
+    getAdminSettings.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toMatch(/this challenge is unavailable right now/i);
+  });
+
+  it("renders the challenge on the default cooldown when only the settings read fails", async () => {
+    getAdminSettings.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toContain("Robots Only");
+  });
+
+  it("gives a stored and an unknown id the same card when the visibility read fails", async () => {
+    const readFails = new Error("classic challenge read failed: NOAUTH");
+    listChallenges.mockResolvedValueOnce([record]).mockRejectedValueOnce(readFails);
+    const known = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    listChallenges.mockResolvedValueOnce([record]).mockRejectedValueOnce(readFails);
+    const unknown = renderToStaticMarkup(await ClassicChallengePage(params("nope")));
+    expect(known).toMatch(/this challenge is unavailable right now/i);
+    expect(unknown).toBe(known);
+  });
+
+  it("withholds the challenge when the viewer read fails, rather than offering it as unsolved", async () => {
+    getViewerClassic.mockRejectedValue(new Error("classic viewer read failed: NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).not.toContain("Robots Only");
+    expect(html).not.toMatch(/submit/i);
+    expect(html).toMatch(/this challenge is unavailable right now/i);
+  });
+
+  it("gives no metadata rather than failing the page", async () => {
+    listChallenges.mockRejectedValue(new Error("classic challenge read failed: NOAUTH"));
+    expect(await generateMetadata(params("c1"))).toEqual({});
   });
 });
 

@@ -38,7 +38,10 @@ export type ProfileModuleInput = {
    *  `viewer` are then empty placeholders, and every builder below leaves the
    *  quiz out rather than dividing by them. */
   quiz?: { total?: QuizTotal; questions: Question[]; maxPoints: number; viewer: ViewerQuiz; unavailable?: true };
+  /** `unavailable` marks a failed Jeopardy read, with the same placeholder
+   *  rule as the quiz's: every builder below leaves Jeopardy out. */
   classic?: {
+    unavailable?: true;
     total?: ClassicTotal;
     challenges: Challenge[];
     maxPoints: number;
@@ -84,7 +87,7 @@ export function visibleClassic(
  *  them, without naming the challenges. */
 export function offBoardClassicPoints(input: ProfileModuleInput): number {
   const classic = input.classic;
-  if (!classic) return 0;
+  if (!classic || classic.unavailable) return 0;
   const shown = new Set(classic.challenges.map((c) => c.id));
   return Object.entries(classic.viewer.solved).reduce(
     (sum, [id, solve]) => (shown.has(id) ? sum : sum + (Number(solve.points) || 0)),
@@ -126,7 +129,7 @@ export function buildModuleProgress(input: ProfileModuleInput): Partial<Record<M
     };
   }
   const classic = input.classic?.total;
-  if (classic && classic.solved > 0) {
+  if (classic && classic.solved > 0 && !input.classic?.unavailable) {
     blocks.classic = {
       points: classic.points,
       completed: classic.solved,
@@ -246,7 +249,7 @@ export function moduleItemsFor(id: ModuleId, input: ProfileModuleInput): { items
       }),
     };
   }
-  if (id === "classic" && input.classic && input.classic.challenges.length > 0) {
+  if (id === "classic" && input.classic && !input.classic.unavailable && input.classic.challenges.length > 0) {
     const { challenges, viewer, locked } = input.classic;
     return {
       doneWord: "solved",
@@ -295,7 +298,7 @@ export function remainingFor(modules: readonly ResolvedModule[], input: ProfileM
         }
       : undefined,
     quiz: input.quiz && !input.quiz.unavailable ? { earned: input.quiz.total?.points ?? 0, max: quiz.max } : undefined,
-    classic: input.classic ? { earned: input.classic.total?.points ?? 0, max: classic.max } : undefined,
+    classic: input.classic && !input.classic.unavailable ? { earned: input.classic.total?.points ?? 0, max: classic.max } : undefined,
   };
   return modules
     .map((m) => ({ title: m.title, ...pairs[m.id] }))
@@ -311,11 +314,11 @@ export function remainingFor(modules: readonly ResolvedModule[], input: ProfileM
  *  below the live catalogue total — or is 0 because the scorer has never
  *  ingested a score for this login — cannot make this header disagree with
  *  what `moduleRow` and `remainingFor` show underneath it. Null while the
- *  quiz is unavailable. */
+ *  quiz or Jeopardy is unavailable. */
 export function maxPointsAcrossModules(input: ProfileModuleInput, securePoints: number): number | null {
-  // Unknown, not smaller: a quiz term built from an unread catalogue would
+  // Unknown, not smaller: a module term built from an unread catalogue would
   // understate the ceiling and overfill the header bar.
-  if (input.quiz?.unavailable) return null;
+  if (input.quiz?.unavailable || input.classic?.unavailable) return null;
   const quiz = unionDenominators(input.quiz?.questions ?? [], input.quiz?.viewer.answered ?? {});
   const classic = input.classic?.reachableTotal != null
     ? { total: input.classic.reachableTotal, max: input.classic.maxPoints }

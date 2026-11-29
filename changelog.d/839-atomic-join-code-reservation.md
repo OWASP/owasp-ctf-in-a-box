@@ -1,0 +1,1 @@
+- **Fixed: prevent team join-code collisions (#839).** Team creation and join-code regeneration now reserve codes without overwriting an existing team's mapping. If a generated code is already taken, the operation retries; if all five attempts collide, the organizer or player receives a clear error and the existing team codes remain unchanged.

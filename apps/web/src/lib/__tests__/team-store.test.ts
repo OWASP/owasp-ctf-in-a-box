@@ -70,14 +70,10 @@ function mockCodeLookup(slug: string | null) {
   mocks.upstashPipeline.mockResolvedValueOnce([{ result: slug }]);
 }
 
-/** Queues the pipeline response for createTeam/regenerateCode's join-code
- *  collision check (generateUniqueJoinCode's EXISTS probe). */
-function mockCodeCollisionCheck(exists: boolean) {
-  mocks.upstashPipeline.mockResolvedValueOnce([{ result: exists ? 1 : 0 }]);
-}
-
 beforeEach(() => {
-  vi.clearAllMocks();
+  mocks.upstashEval.mockReset();
+  mocks.upstashPipeline.mockReset();
+  mocks.logActivity.mockReset();
   vi.unstubAllEnvs();
   mocks.cookieJar.clear();
 });
@@ -95,7 +91,6 @@ describe("one team per player", () => {
   it("rejects creating a team while already on one", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("already-on-team");
     const result = await store.createTeam("octocat", "Blue Team");
     expect(result).toEqual({ ok: false, error: "Leave your current team before creating one" });
@@ -117,7 +112,6 @@ describe("one team per player", () => {
   it("guards membership BEFORE any write inside the create script (atomic)", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     await store.createTeam("octocat", "Red Team");
     const [script] = mocks.upstashEval.mock.calls[0];
@@ -237,7 +231,6 @@ describe("create input handling", () => {
   it("stores the display name, a slugified id, and a generated join code", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     const result = await store.createTeam("octocat", "The A-Team!!!");
     expect(result).toEqual({ ok: true, team: "the-a-team" });
@@ -249,15 +242,18 @@ describe("create input handling", () => {
     expect(args[4]).toMatch(/^[a-z0-9]{6}$/);
   });
 
-  it("retries join code generation on a collision", async () => {
+  it("retries join-code creation after an atomic reservation collision", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(true); // first candidate collides
-    mockCodeCollisionCheck(false); // second candidate is free
-    mocks.upstashEval.mockResolvedValueOnce("ok");
-    await store.createTeam("octocat", "Red Team");
-    // registration read + two collision probes.
-    expect(mocks.upstashPipeline).toHaveBeenCalledTimes(3);
+    mocks.upstashEval
+      .mockResolvedValueOnce("code-taken")
+      .mockResolvedValueOnce("ok");
+
+    const result = await store.createTeam("octocat", "Red Team");
+
+    expect(result).toEqual({ ok: true, team: "red-team" });
+    expect(mocks.upstashEval).toHaveBeenCalledTimes(2);
+    expect(mocks.upstashPipeline).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -294,7 +290,6 @@ describe("join code generation", () => {
       // symbol at least once.
       for (let i = 0; i < 6; i++) {
         mockRegistrationOpen();
-        mockCodeCollisionCheck(false);
         mocks.upstashEval.mockResolvedValueOnce("ok");
         const result = await store.createTeam(`player${i}`, `Team ${i}`);
         expect(result.ok).toBe(true);
@@ -309,6 +304,48 @@ describe("join code generation", () => {
     }
   });
 });
+
+it("fails after five atomic join-code reservation collisions", async () => {
+  let draw = 0;
+
+  vi.doMock("node:crypto", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("node:crypto")>();
+    return {
+      ...actual,
+      randomInt: () => {
+        draw++;
+        return 5;
+      },
+    };
+  });
+
+  try {
+    const store = await loadStore(true);
+    mockRegistrationOpen();
+
+    for (let i = 0; i < 5; i++) {
+      mocks.upstashEval.mockResolvedValueOnce("code-taken");
+    }
+
+    const result = await store.createTeam("octocat", "Red Team");
+
+    expect(result).toEqual({
+      ok: false,
+      error: "Couldn't generate a unique join code. Try again",
+    });
+    expect(mocks.upstashEval).toHaveBeenCalledTimes(5);
+    expect(mocks.upstashPipeline).toHaveBeenCalledTimes(1);
+    expect(draw).toBe(30);
+
+    for (const [, keys, args] of mocks.upstashEval.mock.calls) {
+      expect(keys[3]).toBe("ctf:joincode:ffffff");
+      expect(args[4]).toBe("ffffff");
+    }
+  } finally {
+    vi.doUnmock("node:crypto");
+  }
+});
+
 
 describe("registration window", () => {
   it("rejects createTeam when registration is closed, without mutating", async () => {
@@ -347,7 +384,6 @@ describe("registration window", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       mocks.upstashPipeline.mockRejectedValueOnce(new Error("redis down"));
-      mockCodeCollisionCheck(false);
       mocks.upstashEval.mockResolvedValueOnce("ok");
       const result = await store.createTeam("octocat", "Red Team");
       expect(result).toEqual({ ok: true, team: "red-team" });
@@ -362,7 +398,6 @@ describe("registration window", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       mocks.upstashPipeline.mockResolvedValueOnce([{ error: "WRONGTYPE" }]);
-      mockCodeCollisionCheck(false);
       mocks.upstashEval.mockResolvedValueOnce("ok");
       const result = await store.createTeam("octocat", "Red Team");
       expect(result).toEqual({ ok: true, team: "red-team" });
@@ -398,7 +433,6 @@ describe("registration window", () => {
   it("allows createTeam when registration is open (field absent)", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     expect(await store.createTeam("octocat", "Red Team")).toEqual({ ok: true, team: "red-team" });
   });
@@ -724,7 +758,6 @@ describe("captain guard", () => {
   it("rejects regenerateCode from a non-captain", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("not-captain");
     const result = await store.regenerateCode("intruder", "red-team");
     expect(result).toEqual({ ok: false, error: "Only the team captain can do that" });
@@ -824,23 +857,35 @@ describe("captain roster actions", () => {
     expect(mocks.upstashPipeline.mock.calls.map((c) => c[0][0][0])).toEqual(["HMGET"]);
   });
 
-  it("issues a new join code and clears the old one", async () => {
+  it("retries regeneration after a code collision and preserves the old mapping", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mocks.upstashPipeline.mockResolvedValueOnce([{ result: "old123" }]);
-    mockCodeCollisionCheck(false);
-    mocks.upstashEval.mockResolvedValueOnce("ok");
+    mocks.upstashEval
+      .mockResolvedValueOnce("code-taken")
+      .mockResolvedValueOnce("ok");
+
     const result = await store.regenerateCode("captain", "red-team");
+
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.team).toBe("red-team");
       expect(result.code).toMatch(/^[a-z0-9]{6}$/);
     }
+
+    expect(mocks.upstashEval).toHaveBeenCalledTimes(2);
+
     const [script, keys, args] = mocks.upstashEval.mock.calls[0];
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe("ctf:team:red-team");
+    expect(script).toContain("SET', KEYS[2], ARGV[3], 'NX'");
     expect(script).toContain("HGET', KEYS[1], 'joinCode'");
+    expect(script).toContain("DEL', 'ctf:joincode:' .. old");
     expect(args[0]).toBe("captain");
+
+    // Reserve the new code before deleting the old mapping.
+    expect(script.indexOf("SET', KEYS[2]")).toBeLessThan(
+      script.indexOf("DEL', 'ctf:joincode:' .. old"),
+    );
   });
 
   it("rejects every captain action when writes are disabled", async () => {
@@ -1111,7 +1156,6 @@ describe("createSoloTeam", () => {
   it("names the team after the contestant, with them as captain", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     expect(await store.createSoloTeam(SOLO_ID, "OctoCat")).toEqual({ ok: true, team: "octocat" });
     const [, keys, args] = mocks.upstashEval.mock.calls[0];
@@ -1127,9 +1171,7 @@ describe("createSoloTeam", () => {
     // is one click, so a collision retries rather than erroring.
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("name-taken");
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     const result = await store.createSoloTeam(SOLO_ID, "octocat");
     expect(result.ok).toBe(true);
@@ -1139,12 +1181,9 @@ describe("createSoloTeam", () => {
   it("gives up and asks for a name rather than retrying forever", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    // EXACTLY the attempt budget. Queueing spares would leave unconsumed
-    // `mockResolvedValueOnce` entries behind — `vi.clearAllMocks()` clears
-    // recorded calls but NOT the queued one-shot implementations, so the
-    // leftovers would surface in the next test as a phantom reply.
+    // EXACTLY the attempt budget: keep this test focused on the four
+    // team-name collision attempts.
     for (let i = 0; i < 4; i++) {
-      mockCodeCollisionCheck(false);
       mocks.upstashEval.mockResolvedValueOnce("name-taken");
     }
     expect(await store.createSoloTeam(SOLO_ID, "octocat")).toEqual({
@@ -1159,7 +1198,6 @@ describe("createSoloTeam", () => {
     // `renameTeam` then refuses.
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     const result = await store.createSoloTeam(SOLO_ID, "a".repeat(39));
     expect(result.ok).toBe(true);
@@ -1169,7 +1207,6 @@ describe("createSoloTeam", () => {
   it("names the team after the player id when the name has nothing to slugify", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     expect(await store.createSoloTeam(SOLO_ID, "李雷")).toEqual({ ok: true, team: `player-${SOLO_ID.slice(0, 8)}` });
     const [, keys, args] = mocks.upstashEval.mock.calls[0];
@@ -1188,7 +1225,6 @@ describe("createSoloTeam", () => {
   it("refuses a contestant who is already on a team", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("already-on-team");
     expect(await store.createSoloTeam(SOLO_ID, "octocat")).toEqual({
       ok: false,
@@ -1209,7 +1245,6 @@ describe("joinedAt / firstTeamAt", () => {
   it("stamps both when a contestant creates their first team", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     await store.createTeam("octocat", "Red Team");
     const [script] = mocks.upstashEval.mock.calls[0];
@@ -1285,7 +1320,6 @@ describe("joinedAt / firstTeamAt", () => {
     // quietly become the path that erases the funnel record.
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     await store.createTeam("octocat", "Red Team");
     mockRegistrationOpen();
@@ -1307,7 +1341,6 @@ describe("activity log", () => {
   it("logs team-create with the slug on a successful create", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     await store.createTeam("octocat", "Red Team");
     expect(mocks.logActivity).toHaveBeenCalledExactlyOnceWith("team-create", "octocat", "red-team");
@@ -1338,7 +1371,6 @@ describe("activity log", () => {
   it("logs nothing on a refusal", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("already-on-team");
     await store.createTeam("octocat", "Red Team");
 
@@ -1390,7 +1422,6 @@ describe("hostile team names", () => {
   it("measures the length after NFC, and stores the composed name", async () => {
     const store = await loadStore(true);
     mockRegistrationOpen();
-    mockCodeCollisionCheck(false);
     mocks.upstashEval.mockResolvedValueOnce("ok");
     // 32 é's typed as e + combining acute: 64 code units, 32 characters.
     const decomposed = "é".repeat(31) + "x";
@@ -1404,7 +1435,6 @@ describe("hostile team names", () => {
     async (name) => {
       const store = await loadStore(true);
       mockRegistrationOpen();
-      mockCodeCollisionCheck(false);
       mocks.upstashEval.mockResolvedValueOnce("ok");
       expect((await store.createTeam("octocat", name)).ok).toBe(true);
     },

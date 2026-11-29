@@ -56,9 +56,12 @@ export default function CategoryEditor({
   onStartRename?: (name: string) => void;
   onCancelRename?: () => void;
   onCommitRename?: () => void;
-  /** True while the first read is still in flight — see the note below. */
+  /** True until the first read succeeds, including after it failed: every
+   *  control that writes the list is held, since a list this panel has not
+   *  read would be written back over the stored one. */
   loading?: boolean;
 }) {
+  const locked = pending || loading;
   return (
     <div className="flex flex-col gap-3 border-t border-white/[0.06] pt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -90,7 +93,7 @@ export default function CategoryEditor({
                   <input
                     autoFocus
                     value={renameInput ?? ""}
-                    disabled={pending}
+                    disabled={locked}
                     aria-label={`Rename "${name}"`}
                     onChange={(e) => onRenameInput?.(e.target.value)}
                     onKeyDown={(e) => {
@@ -100,10 +103,10 @@ export default function CategoryEditor({
                     className="w-40 rounded-sm border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-sm text-white focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#d4a017]"
                   />
                   <span className="flex items-center gap-0.5">
-                    <button type="button" disabled={pending} onClick={() => onCommitRename?.()} className={CHIP_BUTTON}>
+                    <button type="button" disabled={locked} onClick={() => onCommitRename?.()} className={CHIP_BUTTON}>
                       Save
                     </button>
-                    <button type="button" disabled={pending} onClick={() => onCancelRename?.()} className={CHIP_BUTTON}>
+                    <button type="button" disabled={locked} onClick={() => onCancelRename?.()} className={CHIP_BUTTON}>
                       Cancel
                     </button>
                   </span>
@@ -115,7 +118,7 @@ export default function CategoryEditor({
                 <button
                   type="button"
                   aria-label={`Move "${name}" left`}
-                  disabled={pending || i === 0}
+                  disabled={locked || i === 0}
                   onClick={() => onMove(i, i - 1)}
                   className={CHIP_BUTTON}
                 >
@@ -124,7 +127,7 @@ export default function CategoryEditor({
                 <button
                   type="button"
                   aria-label={`Move "${name}" right`}
-                  disabled={pending || i === categories.length - 1}
+                  disabled={locked || i === categories.length - 1}
                   onClick={() => onMove(i, i + 1)}
                   className={CHIP_BUTTON}
                 >
@@ -139,7 +142,7 @@ export default function CategoryEditor({
                 <button
                   type="button"
                   aria-label={`Rename "${name}"`}
-                  disabled={pending || renaming !== null}
+                  disabled={locked || renaming !== null}
                   onClick={() => onStartRename?.(name)}
                   className={CHIP_BUTTON}
                 >
@@ -149,7 +152,7 @@ export default function CategoryEditor({
                 <button
                   type="button"
                   aria-label={`Remove "${name}"`}
-                  disabled={pending}
+                  disabled={locked}
                   onClick={() => onRemove(name)}
                   className={CHIP_BUTTON}
                 >
@@ -167,13 +170,13 @@ export default function CategoryEditor({
         <input
           value={input}
           placeholder="New category"
-          disabled={pending}
+          disabled={locked}
           onChange={(e) => onInput(e.target.value)}
           className={`flex-1 ${INPUT_CLASS}`}
         />
         <button
           type="button"
-          disabled={pending || input.trim().length === 0}
+          disabled={locked || input.trim().length === 0}
           onClick={onAdd}
           className="rounded-md border border-[#2563eb]/45 px-3 py-1.5 text-sm font-medium text-white hover:bg-white/[0.06] disabled:opacity-50"
         >

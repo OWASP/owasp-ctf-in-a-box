@@ -331,7 +331,7 @@ it("fails after five atomic join-code reservation collisions", async () => {
 
     expect(result).toEqual({
       ok: false,
-      error: "Couldn't generate a unique join code. Please try again",
+      error: "Couldn't generate a unique join code. Try again",
     });
     expect(mocks.upstashEval).toHaveBeenCalledTimes(5);
     expect(mocks.upstashPipeline).toHaveBeenCalledTimes(1);

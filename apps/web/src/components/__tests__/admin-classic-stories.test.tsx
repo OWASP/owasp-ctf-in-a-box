@@ -56,4 +56,21 @@ describe("AdminClassicStories", () => {
     expect(render([])).toMatch(/<input[^>]*placeholder="New story title"/);
     expect(render([])).not.toMatch(/<input[^>]*placeholder="New story title"[^>]*disabled=""/);
   });
+
+  // Save is held by `dirty` until an edit, so what keeps it held while
+  // loading is that no edit control is live: a stored story's fields and
+  // step controls are all disabled, and Save itself renders disabled.
+  it("holds every edit control and Save while loading, with stories on screen", () => {
+    const stored = [{ id: "op", title: "Operation", intro: "Go.", steps: ["a-1", "b-2"] }];
+    const saveButton = (html: string) => html.slice(html.lastIndexOf("<button", html.indexOf(">Save stories<")), html.indexOf(">Save stories<"));
+    const loading = render(stored, true);
+    expect(saveButton(loading)).toContain('disabled=""');
+    expect(loading).toMatch(/<input[^>]*aria-label="Title of story op"[^>]*disabled=""/);
+    expect(loading).toMatch(/<textarea[^>]*aria-label="Intro of Operation"[^>]*disabled=""/);
+    expect(loading).toMatch(/aria-label="Remove &quot;Recon&quot; from Operation"[^>]*disabled=""/);
+    expect(loading).toMatch(/<select[^>]*aria-label="Challenge to add to Operation"[^>]*disabled=""/);
+    const loaded = render(stored);
+    expect(loaded).not.toMatch(/<input[^>]*aria-label="Title of story op"[^>]*disabled=""/);
+    expect(loaded).not.toMatch(/aria-label="Remove &quot;Recon&quot; from Operation"[^>]*disabled=""/);
+  });
 });

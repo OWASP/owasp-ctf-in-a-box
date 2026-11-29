@@ -78,6 +78,9 @@ export default function AdminClassicStories({
   }
 
   async function save() {
+    // The button is held too; this keeps the rule if a caller ever wires
+    // Save some other way.
+    if (loading) return;
     setPending(true);
     setError(null);
     const result = await sendJson<{ error?: string; stories?: Story[] }>(

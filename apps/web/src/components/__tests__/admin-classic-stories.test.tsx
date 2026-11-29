@@ -45,4 +45,15 @@ describe("AdminClassicStories", () => {
     expect(render([])).toMatch(/No stories yet/);
     expect(render([], true)).toContain("Checking…");
   });
+
+  // A failed list read leaves the panel unloaded with an empty draft, and a
+  // Save replaces the stored stories: nothing is editable until a read
+  // succeeds.
+  it("holds New story and Save until the list is read", () => {
+    const newStory = (html: string) => html.slice(html.lastIndexOf("<button", html.indexOf(">New story<")), html.indexOf(">New story<"));
+    expect(newStory(render([], true))).toContain('disabled=""');
+    expect(render([], true)).toMatch(/<input[^>]*placeholder="New story title"[^>]*disabled=""/);
+    expect(render([])).toMatch(/<input[^>]*placeholder="New story title"/);
+    expect(render([])).not.toMatch(/<input[^>]*placeholder="New story title"[^>]*disabled=""/);
+  });
 });

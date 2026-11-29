@@ -978,7 +978,10 @@ enforced.
 page, change the response header name in `withReportOnlyCsp` in
 `apps/web/src/proxy.ts` from `CSP_REPORT_ONLY_HEADER` to
 `Content-Security-Policy`, keep the request header the proxy forwards as it
-is, update `csp-proxy.test.ts`, and rebuild the image. A response then carries
+is, update `csp-proxy.test.ts` and the CSP step in
+`scripts/acceptance-app.sh` (it reads the nonce from the
+`Content-Security-Policy-Report-Only` header and fails when that header is
+missing, so point both at the enforced header), and rebuild the image. A response then carries
 two enforced policies, the `frame-ancestors` one and the full one, and the
 browser applies both. The kit ships Report-Only so that a source it missed
 cannot break a live event.

@@ -1036,6 +1036,8 @@ describe("an unposted pause owes no resume", () => {
     fake.outbox.set("p1", pauseEntry(3, "pending"));
     fake.loseCas = true;
     await expect(updateAnnounceConfig(ADMIN, { pause: false })).rejects.toThrow(/did not converge/);
+    // The switch write landed, so it is audited even though the save fails.
+    expect(mocks.writeAdminAudit).toHaveBeenCalledWith(ADMIN, "announce-config", { pause: false });
     expect(fake.pack).toBe("v2|L1P1C0A1");
     fake.loseCas = false;
     await updateAnnounceConfig(ADMIN, { pause: false });
@@ -1093,6 +1095,13 @@ describe("an unposted pause owes no resume", () => {
     fake.outbox.set("p1", pauseEntry(3, "pending"));
     await setAnnounceWebhook(ADMIN, null);
     expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("a webhook clear whose marker clear fails is still audited, then reports the failure", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    fake.loseCas = true;
+    await expect(setAnnounceWebhook(ADMIN, null)).rejects.toThrow(/did not converge/);
+    expect(mocks.writeAdminAudit).toHaveBeenCalledWith(ADMIN, "announce-webhook", { state: "cleared" });
   });
 
   it("clearing the webhook clears the marker only after the generation moves", async () => {

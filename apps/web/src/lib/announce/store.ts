@@ -282,12 +282,21 @@ export async function updateAnnounceConfig(actor: AuditActor, patch: DiscordConf
   }
   // After the switch-off, never before: the patch moves the pause epoch, so
   // no sweep can start delivering the pause once forgetUnpostedPause reads.
-  if (disabledKinds.includes("pause")) await forgetUnpostedPause();
+  // Its failure is reported only after the audit: the switch write landed.
+  let forgetError: unknown = null;
+  if (disabledKinds.includes("pause")) {
+    try {
+      await forgetUnpostedPause();
+    } catch (err) {
+      forgetError = err;
+    }
+  }
   if (Object.keys(changed).length > 0) {
     // The patch's values are all public prefs — no secret can be in here —
     // so recording them is safe and useful; the webhook URL never is.
     await writeAdminAudit(actor, "announce-config", changed);
   }
+  if (forgetError !== null) throw forgetError;
   // The response is the fresh read with this patch overlaid: the overlay
   // makes the returned config reflect what the caller just saved even if the
   // read back FAILS (getAnnounceConfig throws on a failed read), so a
@@ -329,9 +338,16 @@ export async function setAnnounceWebhook(actor: AuditActor, raw: unknown): Promi
     // webhook in place instead of clearing it with retryable entries queued.
     await cancelOutboxEntriesFor(ANNOUNCEMENT_KINDS);
     await upstashEval(WEBHOOK_CLEAR_SCRIPT, [DISCORD_WEBHOOK_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY], []);
-    // After the clear: the new generation stops any further claim on the pause.
-    await forgetUnpostedPause();
+    // After the clear: the new generation stops any further claim on the
+    // pause. The clear landed, so it is audited before a failure is reported.
+    let forgetError: unknown = null;
+    try {
+      await forgetUnpostedPause();
+    } catch (err) {
+      forgetError = err;
+    }
     await writeAdminAudit(actor, "announce-webhook", { state: "cleared" });
+    if (forgetError !== null) throw forgetError;
     return { webhookConfigured: false };
   }
   const checked = checkDiscordWebhookUrl(raw);

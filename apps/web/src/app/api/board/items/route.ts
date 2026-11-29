@@ -64,49 +64,64 @@ export async function GET(request: Request) {
     }
   }
 
+  // The same containment for a failed Jeopardy read: `classic` stays null,
+  // `classicUnavailable` says why, and the quiz list above still ships. The
+  // story read is inside it, so a failure there never ships unredacted steps.
   let classic: Item[] | null = null;
   let classicHiddenSolved = 0;
+  let classicUnavailable = false;
   if (classicLive) {
-    const [storedChallenges, viewers, stories] = await Promise.all([
-      listChallenges(),
-      Promise.all(players.map((p) => getViewerClassic(p))),
-      listStories(),
-    ]);
-    // A hidden challenge (disabled, or not yet released) does not exist here,
-    // for the team that solved it too: left out before anything is built, so
-    // the story chain below closes up around it.
-    const challenges = visibleNow(storedChallenges);
-    // #463: a story step is redacted to its position alone — label, points
-    // AND id, since an id is derived from the title — unless it is open BOTH
-    // for the queried players (the team whose row this is) AND for the
-    // VIEWER's own team. This route is public, so the queried team alone
-    // would let anyone read the leader's unlocked steps by expanding a row.
-    const positions = storyPositions(stories, new Set(challenges.map((c) => c.id)));
-    // What the team SOLVED (the union its points fold) is not what it has
-    // UNLOCKED: a member's solve opens the next step only if they made it
-    // while on their current team (#602, ADR 60), so a step carried in from
-    // another team counts toward the points and the done marks, not the lock.
-    const teamSolved = new Set(viewers.flatMap((v) => Object.keys(v.solved)));
-    const [teamUnlocked, viewerSolved] =
-      positions.size > 0
-        ? await Promise.all([
-            unlockingSolvedIds(players),
-            viewer ? getTeamClassicSolvedIds(viewer.id) : Promise.resolve(new Set<string>()),
-          ])
-        : [new Set<string>(), new Set<string>()];
-    classic = challenges.map((c) => {
-      const pos = positions.get(c.id);
-      if (pos && (isLocked(pos, teamUnlocked) || isLocked(pos, viewerSolved))) {
-        // Nothing per position crosses (ADR 60): not which hidden steps the
-        // team solved, not their points. Only the count below does, which
-        // the row's own solved figure already implies.
-        if (teamSolved.has(c.id)) classicHiddenSolved += 1;
-        return { id: `locked:${pos.storyId}:${pos.position}`, label: lockedLabel(pos), points: 0, done: false, hidden: true };
-      }
-      const hit = viewers.map((v) => v.solved[c.id]).find(Boolean);
-      return { id: c.id, label: c.title, points: c.points, done: Boolean(hit), earnedPoints: hit?.points };
-    });
+    try {
+      const [storedChallenges, viewers, stories] = await Promise.all([
+        listChallenges(),
+        Promise.all(players.map((p) => getViewerClassic(p))),
+        listStories(),
+      ]);
+      // A hidden challenge (disabled, or not yet released) does not exist here,
+      // for the team that solved it too: left out before anything is built, so
+      // the story chain below closes up around it.
+      const challenges = visibleNow(storedChallenges);
+      // #463: a story step is redacted to its position alone — label, points
+      // AND id, since an id is derived from the title — unless it is open BOTH
+      // for the queried players (the team whose row this is) AND for the
+      // VIEWER's own team. This route is public, so the queried team alone
+      // would let anyone read the leader's unlocked steps by expanding a row.
+      const positions = storyPositions(stories, new Set(challenges.map((c) => c.id)));
+      // What the team SOLVED (the union its points fold) is not what it has
+      // UNLOCKED: a member's solve opens the next step only if they made it
+      // while on their current team (#602, ADR 60), so a step carried in from
+      // another team counts toward the points and the done marks, not the lock.
+      const teamSolved = new Set(viewers.flatMap((v) => Object.keys(v.solved)));
+      const [teamUnlocked, viewerSolved] =
+        positions.size > 0
+          ? await Promise.all([
+              unlockingSolvedIds(players),
+              viewer ? getTeamClassicSolvedIds(viewer.id) : Promise.resolve(new Set<string>()),
+            ])
+          : [new Set<string>(), new Set<string>()];
+      classic = challenges.map((c) => {
+        const pos = positions.get(c.id);
+        if (pos && (isLocked(pos, teamUnlocked) || isLocked(pos, viewerSolved))) {
+          // Nothing per position crosses (ADR 60): not which hidden steps the
+          // team solved, not their points. Only the count below does, which
+          // the row's own solved figure already implies.
+          if (teamSolved.has(c.id)) classicHiddenSolved += 1;
+          return { id: `locked:${pos.storyId}:${pos.position}`, label: lockedLabel(pos), points: 0, done: false, hidden: true };
+        }
+        const hit = viewers.map((v) => v.solved[c.id]).find(Boolean);
+        return { id: c.id, label: c.title, points: c.points, done: Boolean(hit), earnedPoints: hit?.points };
+      });
+    } catch (err) {
+      console.error("board items: classic read failed:", errorLabel(err));
+      classicUnavailable = true;
+    }
   }
 
-  return NextResponse.json({ quiz, classic, classicHiddenSolved, ...(quizUnavailable ? { quizUnavailable: true } : {}) });
+  return NextResponse.json({
+    quiz,
+    classic,
+    classicHiddenSolved,
+    ...(quizUnavailable ? { quizUnavailable: true } : {}),
+    ...(classicUnavailable ? { classicUnavailable: true } : {}),
+  });
 }

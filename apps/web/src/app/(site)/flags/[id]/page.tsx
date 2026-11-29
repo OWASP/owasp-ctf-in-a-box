@@ -31,8 +31,11 @@ import {
   CLASSIC_COOLDOWN_SEC,
   getViewerClassic,
   listChallenges,
+  type Challenge,
   type ViewerClassic,
 } from "@/lib/classic-store";
+import ModuleEmptyState from "@/components/module-empty-state";
+import { errorLabel } from "@/lib/error-label";
 import { classicVisibility } from "@/lib/classic-visibility";
 import { releaseLabel } from "@/lib/classic-release";
 import { resolveTimeZone } from "@/lib/event-time";
@@ -53,8 +56,16 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const player = await getPlayer(await headers());
   const { id } = await params;
   const challengeId = decodeURIComponent(id);
-  if ((await classicVisibility(player, challengeId)).state !== "visible") return {};
-  const challenge = (await listChallenges()).find((c) => c.id === challengeId);
+  // A failed read is no title rather than an error: the page itself renders
+  // its "unavailable" card, and the metadata must not take that down.
+  let challenge: Challenge | undefined;
+  try {
+    if ((await classicVisibility(player, challengeId)).state !== "visible") return {};
+    challenge = (await listChallenges()).find((c) => c.id === challengeId);
+  } catch (err) {
+    console.error("challenge page metadata: read failed:", errorLabel(err));
+    return {};
+  }
   if (!challenge) return {};
   return {
     title: challenge.title,
@@ -82,30 +93,79 @@ export default async function ClassicChallengePage({ params }: { params: Promise
   // the notice below is the half of that exemption that was missing.
   const viewerIsTeamless = await redirectIfTeamless(playerId, { isAdmin: viewerIsAdmin });
 
-  const [challenges, solveCounts, viewerClassic, settings, modules, hintIds, hintNotice, viewerHints] =
+  // A failed challenge or viewer read renders an "unavailable" card, the
+  // same for every id, rather than a 404 ("no such challenge" is a different
+  // fact) or the challenge without the viewer's solve and cooldown.
+  const [classicData, solveCounts, settings, modules, hintIds, hintNotice, viewerHints] =
     await Promise.all([
-      listChallenges(),
+      Promise.all([
+        listChallenges(),
+        playerId ? getViewerClassic(playerId) : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
+      ]).catch((err: unknown) => {
+        console.error("challenge page: challenge/viewer read failed:", errorLabel(err));
+        return null;
+      }),
       teamSolveCounts("classic"),
-      playerId ? getViewerClassic(playerId) : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
-      getAdminSettings(),
+      // As on /flags: a failed settings read takes the default cooldown and
+      // time zone rather than failing the page, so the Redis outage that
+      // failed the challenge read above still reaches its unavailable card.
+      getAdminSettings().catch((err: unknown) => {
+        console.error("challenge page: settings read failed:", errorLabel(err));
+        return null;
+      }),
       getResolvedModules(),
       getClassicHintIds(),
-      getHintNotice(),
+      // A failed hint-policy or owned-hint read hides the hint layer (null /
+      // "failed" below) rather than failing the page: never the reveal
+      // control without its owned state, which would offer an owner their
+      // own hint as unbought.
+      getHintNotice().catch((err: unknown) => {
+        console.error("challenge page: hint notice read failed:", errorLabel(err));
+        return null;
+      }),
       // The viewer's owned hint text, read server-side (never for an
       // unowned viewer) and handed to the reveal control as `ownedText`.
-      playerId ? getViewerHints(playerId) : Promise.resolve(null),
+      playerId
+        ? getViewerHints(playerId).catch((err: unknown) => {
+            console.error("challenge page: viewer hints read failed:", errorLabel(err));
+            return "failed" as const;
+          })
+        : Promise.resolve(null),
     ]);
 
-  const challenge = challenges.find((c) => c.id === challengeId);
-  if (!challenge) notFound();
+  const moduleTitle = modules.find((m) => m.id === "classic")?.title ?? "Jeopardy";
+  const unavailable = () => (
+    <div className="flex flex-col gap-6">
+      {launch.preview && <PreviewBanner />}
+      <Link href="/flags" className="ds-link w-fit text-sm">
+        ← {moduleTitle}
+      </Link>
+      <ModuleEmptyState message="This challenge is unavailable right now. Try again shortly." authoring={null} />
+    </div>
+  );
+  if (classicData === null) return unavailable();
+  const [challenges, viewerClassic] = classicData;
   // #463/#186: the shared visibility answer — the attachment download route
   // asks the same one. A locked story step is a 404, the same as an unknown
   // id: its page must reveal nothing, not even that it exists. An admin
   // preview (#464) may open it, to test the whole story before launch. An
   // admin may also open a challenge contestants cannot see (disabled, or
   // not yet released), marked as such; to a contestant it is a 404.
-  const visibility = await classicVisibility(player, challengeId);
+  // The check reads the catalogue and the stories again; a failure there gets
+  // the same card, while `notFound()` stays outside the catch so a missing or
+  // locked answer is still a 404. It runs BEFORE the existence check below,
+  // so on that failure a stored id and an unknown one get the same card and
+  // the page says nothing about which ids exist.
+  let visibility: Awaited<ReturnType<typeof classicVisibility>>;
+  try {
+    visibility = await classicVisibility(player, challengeId);
+  } catch (err) {
+    console.error("challenge page: visibility read failed:", errorLabel(err));
+    return unavailable();
+  }
   if (visibility.state !== "visible") notFound();
+  const challenge = challenges.find((c) => c.id === challengeId);
+  if (!challenge) notFound();
   // When this contestant first opened it: the start of Insights'
   // open-to-solve time. Never for a visitor, an admin preview, or an admin
   // looking at a hidden challenge; a failed write is logged, not thrown.
@@ -124,8 +184,7 @@ export default async function ClassicChallengePage({ params }: { params: Promise
       : { id: a.id, kind: "upload", name: a.name, size: a.size ?? 0 },
   );
 
-  const moduleTitle = modules.find((m) => m.id === "classic")?.title ?? "Jeopardy";
-  const cooldownMs = (settings.classicCooldownSec ?? CLASSIC_COOLDOWN_SEC) * 1000;
+  const cooldownMs = (settings?.classicCooldownSec ?? CLASSIC_COOLDOWN_SEC) * 1000;
 
   // Field by field, never a spread — a spread of the store record is how a
   // flag would leak into props.
@@ -151,7 +210,7 @@ export default async function ClassicChallengePage({ params }: { params: Promise
           <span className="font-semibold">Hidden from contestants</span>
           {" — "}
           {visibility.hidden.kind === "scheduled"
-            ? `Releases ${releaseLabel(visibility.hidden.releaseAt, resolveTimeZone(settings.eventIdentity?.eventTimeZone))}`
+            ? `Releases ${releaseLabel(visibility.hidden.releaseAt, resolveTimeZone(settings?.eventIdentity?.eventTimeZone))}`
             : "Disabled"}
           . Only admins can open this page; a flag submitted here is graded as a dry run and records nothing.
         </p>
@@ -176,7 +235,7 @@ export default async function ClassicChallengePage({ params }: { params: Promise
           would unmount it and lose the spend/balance acknowledgement. A
           signed-out visitor sees that a hint exists without an affordance
           that would 401. */}
-      {hintNotice.active && hintIds.includes(challenge.id) && (
+      {hintNotice?.active && viewerHints !== "failed" && hintIds.includes(challenge.id) && (
         <div className="max-w-xl">
           {playerId ? (
             <HintRevealButton

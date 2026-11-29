@@ -39,6 +39,7 @@ import { getClassicHintIds } from "@/lib/hint-store";
 import { visibleNow } from "@/lib/classic-release";
 import { getResolvedModules } from "@/lib/resolved-modules";
 import { redirectIfTeamless } from "@/lib/require-team";
+import { errorLabel } from "@/lib/error-label";
 
 const DEFAULT_TITLE = "Jeopardy";
 const DEFAULT_BLURB = "Find the flag, submit the string, take the points.";
@@ -73,13 +74,30 @@ export default async function FlagsPage() {
   // below, so a redirect never follows work that was thrown away.
   await redirectIfTeamless(playerId, { isAdmin: viewerIsAdmin });
 
-  const [storedChallenges, categories, solveBoard, viewerClassic, settings, modules, storedHintIds, stories] = await Promise.all([
-    listChallenges(),
-    listCategories(),
+  // A failed challenge, viewer, story or category read renders the page with
+  // an "unavailable" card in place of the board. Never an empty board (that
+  // reads as "no challenges yet"), never challenges without the viewer's
+  // solves (that would offer solved flags again as open), never the board
+  // without its stories ("no stories" would put every locked step on it), and
+  // never tiles without the category headings they are grouped under.
+  const [classicData, solveBoard, settings, modules, storedHintIds] = await Promise.all([
+    Promise.all([
+      // A hidden challenge (disabled, or not yet released) does not exist
+      // here: it is left out before anything is built from the list, so no
+      // tile, lane step, count, first blood or hint marker can carry it, and a
+      // story's chain closes up around it. An admin preview shows what
+      // contestants will see.
+      listChallenges().then(visibleNow),
+      playerId ? getViewerClassic(playerId) : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
+      listStories(),
+      listCategories(),
+    ]).catch((err: unknown) => {
+      console.error("flags page: challenge/viewer/story/category read failed:", errorLabel(err));
+      return null;
+    }),
     // Team counts (#595) and first blood (#188), from one read of the
     // members' solve rows. Null when that read failed: neither is shown.
     teamSolveBoard("classic"),
-    playerId ? getViewerClassic(playerId) : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
     // Fails OPEN: a Redis blip here must
     // not take the whole public board down over a cooldown override, so a
     // rejected settings read falls back to `null` (-> the module default
@@ -87,20 +105,25 @@ export default async function FlagsPage() {
     getAdminSettings().catch(() => null),
     getResolvedModules(),
     getClassicHintIds(),
-    // #463 stories. A read error fails the page (like the challenge list):
-    // "no stories" would silently put every locked step on the board.
-    listStories(),
   ]);
-  // A hidden challenge (disabled, or not yet released) does not exist here:
-  // it is left out before anything is built from the list, so no tile, lane
-  // step, count, first blood or hint marker can carry it, and a story's chain
-  // closes up around it. An admin preview shows what contestants will see.
-  const challenges = visibleNow(storedChallenges);
+  const noViewer: ViewerClassic = { solved: {}, attempts: {} };
+  const [challenges, viewerClassic, stories, categories] = classicData ?? [[], noViewer, [], []];
   const visibleIds = new Set(challenges.map((c) => c.id));
   const hintIds = storedHintIds.filter((id) => visibleIds.has(id));
   // The team's solves decide which story steps are open; only read when a
   // story exists, and "nothing solved" for a signed-out visitor.
-  const teamSolved = stories.length > 0 && playerId ? await getTeamClassicSolvedIds(playerId) : new Set<string>();
+  // A failed read here gets the same "unavailable" card as the board's own
+  // reads: never "nothing solved", which would show the team's open steps
+  // as locked.
+  const teamSolvedOrNull =
+    stories.length > 0 && playerId
+      ? await getTeamClassicSolvedIds(playerId).catch((err: unknown) => {
+          console.error("flags page: team progress read failed:", errorLabel(err));
+          return null;
+        })
+      : new Set<string>();
+  const boardUnavailable = classicData === null || teamSolvedOrNull === null;
+  const teamSolved = teamSolvedOrNull ?? new Set<string>();
 
   const mod = modules.find((m) => m.id === "classic");
   const moduleTitle = mod?.title ?? DEFAULT_TITLE;
@@ -192,7 +215,9 @@ export default async function FlagsPage() {
           whose challenges haven't been authored yet. */}
       <div className="flex flex-col gap-4">
         {progress && <p className="text-sm text-zinc-400">{progress}</p>}
-        {challenges.length === 0 ? (
+        {boardUnavailable ? (
+          <ModuleEmptyState message="The challenges are unavailable right now. Try again shortly." authoring={null} />
+        ) : challenges.length === 0 ? (
           <ModuleEmptyState
             message={
               viewerIsAdmin

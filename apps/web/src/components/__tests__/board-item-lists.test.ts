@@ -91,9 +91,32 @@ describe("mergeResponses", () => {
     expect(merged.quizUnavailable).toBe(true);
   });
 
+  it("marks Jeopardy unavailable when a chunk reports a failed read, keeping the quiz", () => {
+    const merged = mergeResponses([
+      { quiz: [item("q1", true)], classic: [flag] },
+      { quiz: [item("q1", false)], classic: null, classicUnavailable: true },
+    ]);
+    expect(merged.classic).toBeNull();
+    expect(merged.classicUnavailable).toBe(true);
+    expect(merged.quiz).toEqual([item("q1", true)]);
+    expect(merged.quizUnavailable).toBe(false);
+  });
+
+  it("marks Jeopardy unavailable when chunks disagree about having one", () => {
+    const merged = mergeResponses([{ quiz: null, classic: [flag] }, { quiz: null, classic: null }]);
+    expect(merged.classicUnavailable).toBe(true);
+  });
+
   it("does not call an off quiz unavailable", () => {
     const merged = mergeResponses([{ quiz: null, classic: [flag] }, { quiz: null, classic: [flag] }]);
     expect(merged.quiz).toBeNull();
     expect(merged.quizUnavailable).toBe(false);
+    expect(merged.classicUnavailable).toBe(false);
+  });
+
+  it("does not call an off Jeopardy unavailable", () => {
+    const merged = mergeResponses([{ quiz: [item("q1", false)], classic: null }, { quiz: [item("q1", false)], classic: null }]);
+    expect(merged.classic).toBeNull();
+    expect(merged.classicUnavailable).toBe(false);
   });
 });

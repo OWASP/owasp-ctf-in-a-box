@@ -331,6 +331,10 @@ function parseChallengeHash(flat: unknown): Challenge[] {
  *  classic-release-coverage.test.ts fails a caller that does not. */
 export async function listChallenges(): Promise<Challenge[]> {
   const [res] = await upstashPipeline([["HGETALL", CHALLENGES_KEY]]);
+  // A failed read throws rather than reading as an empty board: display
+  // callers contain it and say "unavailable", and no caller may mistake it
+  // for "no challenges".
+  if (res.error) throw new Error(`classic challenge read failed: ${res.error}`);
   const challenges = parseChallengeHash(res.result);
   challenges.sort(compareChallenges);
   return challenges;
@@ -365,6 +369,11 @@ export async function listChallengesForAdmin(): Promise<AdminChallenge[]> {
     ["HGETALL", FLAG_KEY],
     ["HGETALL", HINTS_KEY],
   ]);
+  // Throws on any of the three failures: an edit form or an export built
+  // from a half-read board would write the gap back as missing challenges,
+  // empty flags or dropped hints.
+  const failed = challengesRes.error ?? flagRes.error ?? hintRes.error;
+  if (failed) throw new Error(`classic admin challenge read failed: ${failed}`);
 
   const flagFlat = Array.isArray(flagRes.result) ? (flagRes.result as string[]) : [];
   const flagById = new Map<string, string>();
@@ -390,9 +399,13 @@ export async function listChallengesForAdmin(): Promise<AdminChallenge[]> {
  *  one JSON array in a single string key rather than a Redis set: order is
  *  content here (it is the order the board renders headings in), and a set has
  *  none. An absent or unparseable value reads as an empty list — a board with
- *  no categories yet, not an error. */
+ *  no categories yet, not an error. A failed read THROWS: read as "none", it
+ *  would empty the board's headings, refuse every challenge save as an
+ *  unknown category, and hand the admin panel an empty list whose next save
+ *  replaces the stored one. */
 export async function listCategories(): Promise<string[]> {
   const [res] = await upstashPipeline([["GET", CATEGORIES_KEY]]);
+  if (res.error) throw new Error(`classic category read failed: ${res.error}`);
   if (typeof res.result !== "string") return [];
   try {
     const parsed = JSON.parse(res.result) as unknown;
@@ -501,14 +514,12 @@ export async function renameCategory(from: string, to: string): Promise<Category
 
   const stored = categories[index];
 
-  // Read the challenges HERE rather than through `listChallenges`, and check
-  // the reply's error. `listChallenges` reads `.result` without checking
-  // `.error` (AGENTS.md: `upstashPipeline` reports a per-command failure as a
-  // VALUE), so a failed HGETALL comes back as an empty list — indistinguishable
-  // from "no challenge uses this category". Renaming on top of that would
-  // rewrite the list while moving nothing, orphaning every challenge in the
-  // category onto a name that does not exist AND leaving a retry unable to
-  // find the source. Fail closed instead.
+  // The reply's error is checked before anything moves: read as an empty
+  // list, a failed HGETALL is indistinguishable from "no challenge uses this
+  // category", and renaming on top of that would rewrite the list while
+  // moving nothing, orphaning every challenge in the category onto a name
+  // that does not exist AND leaving a retry unable to find the source. Fail
+  // closed instead.
   const [challengesRes] = await upstashPipeline([["HGETALL", CHALLENGES_KEY]]);
   if (challengesRes.error) throw new Error(`Upstash HGETALL failed: ${challengesRes.error}`);
   const moving = parseChallengeHash(challengesRes.result).filter((c) => c.category === stored);
@@ -1507,7 +1518,8 @@ function parseStoredStories(raw: unknown): Story[] {
 }
 
 /** Every story, in organizer order. THROWS on a read error or a corrupt
- *  value — unlike `listCategories`, which reads either as "none": "no stories"
+ *  value — unlike `listCategories`, which reads a corrupt value as "none":
+ *  "no stories"
  *  would open every story step, so the caller's fail-CLOSED direction must
  *  apply instead (a page errors, a grade answers `unavailable`). */
 export async function listStories(): Promise<Story[]> {

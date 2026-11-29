@@ -233,8 +233,9 @@ export function useAdminResource<Row, Item, Editor, Payload>(
   const [rows, setRows] = useState<Row[]>(() => sortByOrder(initialRows, accessors));
   const [categories, setCategories] = useState<string[]>([...initialCategories]);
   const [listError, setListError] = useState<string | null>(null);
-  // False until the mount fetch settles. An empty list and an unread one are
-  // different answers (issue #331), so this gates the lists' empty copy.
+  // False until a read SUCCEEDS; a failed one leaves it false. An empty list
+  // and an unread one are different answers, so this gates the lists' empty
+  // copy, and the category and story editors hold their writes on it.
   // `initialLoaded` is the same test seam as `initialRows`: renderToStaticMarkup
   // never runs the mount effect, so a test that wants the SETTLED-empty state
   // has no other way to reach it.

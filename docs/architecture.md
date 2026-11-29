@@ -638,6 +638,27 @@ notice in review. **A flag is genuinely stored in plaintext and visible to
 anyone with `/admin` access** — see `docs/operations.md`'s "Jeopardy" section
 for the organizer-facing statement of that trade-off.
 
+**A failed challenge read is "unavailable", never "no challenges".** Both
+list reads (`listChallenges`, `listChallengesForAdmin`) and the category read
+(`listCategories`) throw on a per-command error rather than reading it as an
+empty board or "no categories yet" (an absent or corrupt category value still
+reads as an empty list), and each caller picks its direction. Display pages contain the failure: `/flags` and
+`/flags/<id>` render an "unavailable" card (the same one for every id, so it
+says nothing about whether a challenge exists), `/profile` keeps every
+non-Jeopardy section and shows the Jeopardy block as unavailable with no bar,
+denominator or all-module ceiling, `/api/board/items` still returns the quiz
+list with `classic: null` and `classicUnavailable: true`, and the landing
+card drops its count line. The leaderboard keeps the degrade it documents
+for a failed catalogue read: points and the ranking stay, and each row's
+denominator clamps to its own solved count. Paths that decide visibility
+fail closed: `classicVisibility` throws (an error page, a 503 download) and
+`/api/hints` withholds the bought Jeopardy text. Admin paths fail:
+`GET /api/admin/classic` answers 503 ("classic store unavailable", not the
+write paths' "write failed"), the event export errors, a challenge save or
+category rename fails as a store error rather than a "no such category"
+refusal, and the panel holds its category and story editors until a list
+read succeeds, since each of those saves replaces the stored list whole.
+
 **Deleting a challenge retires it — contestant history and banked points are
 untouched.** `deleteChallenge` removes the challenge and both flag rows, but
 deliberately leaves `solves:<id>`/`attempts:<id>` rows and the three

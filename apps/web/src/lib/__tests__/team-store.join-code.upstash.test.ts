@@ -37,6 +37,15 @@ const TEAM_KEY = `ctf:team:${SLUG}`;
 const MEMBERS_KEY = `${TEAM_KEY}:members`;
 const USER_KEY = `ctf:user:${PLAYER}`;
 
+const REGEN_SLUG = `vt-${RUN}-regen-team`;
+const REGEN_CAPTAIN = `vt-${RUN}-regen-captain`;
+const REGEN_OLD_CODE = Array.from(
+  randomBytes(6),
+  (byte) => ALPHABET[byte % ALPHABET.length],
+).join("");
+const REGEN_TEAM_KEY = `ctf:team:${REGEN_SLUG}`;
+const REGEN_OLD_CODE_KEY = `ctf:joincode:${REGEN_OLD_CODE}`;
+
 describe.skipIf(!liveConfigured)("join-code collision against live Redis", () => {
   let store: typeof import("@/lib/team-store");
   let pipeline: (typeof import("@/lib/upstash"))["upstashPipeline"];
@@ -96,7 +105,14 @@ describe.skipIf(!liveConfigured)("join-code collision against live Redis", () =>
                 EXISTING_TEAM,
                 SLUG,
               ],
-              ["DEL", TEAM_KEY, MEMBERS_KEY, USER_KEY],
+              [
+                "EVAL",
+                "local value = redis.call('GET', KEYS[1]); if value == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0",
+                "1",
+                REGEN_OLD_CODE_KEY,
+                REGEN_SLUG,
+              ],
+              ["DEL", TEAM_KEY, MEMBERS_KEY, USER_KEY, REGEN_TEAM_KEY],
             ]),
             "join-code test: clean fixtures",
           );
@@ -146,7 +162,7 @@ describe.skipIf(!liveConfigured)("join-code collision against live Redis", () =>
 
     expect(result).toEqual({
       ok: false,
-      error: "Couldn't generate a unique join code. Please try again",
+      error: "Couldn't generate a unique join code. Try again",
     });
 
     const [after, team, members, user] = assertPipelineOk(
@@ -166,5 +182,54 @@ describe.skipIf(!liveConfigured)("join-code collision against live Redis", () =>
     expect(team.result).toBe(0);
     expect(members.result).toBe(0);
     expect(user.result).toBe(0);
+
+    assertPipelineOk(
+      await pipeline([
+        [
+          "EVAL",
+          "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0",
+          "1",
+          JOIN_CODE_KEY,
+          EXISTING_TEAM,
+        ],
+      ]),
+      "join-code test: release collision reservation",
+    );
+  });
+
+  it("preserves the current join code when regeneration exhausts collision retries", async () => {
+    const [reservation, team, oldReservation] = assertPipelineOk(
+      await pipeline([
+        ["SET", JOIN_CODE_KEY, EXISTING_TEAM, "NX"],
+        ["HSET", REGEN_TEAM_KEY, "captain", REGEN_CAPTAIN, "joinCode", REGEN_OLD_CODE],
+        ["SET", REGEN_OLD_CODE_KEY, REGEN_SLUG, "NX"],
+      ]),
+      "join-code regeneration test: seed fixtures",
+    );
+
+    expect(reservation.result).toBe("OK");
+    expect(team.result).toBe(2);
+    expect(oldReservation.result).toBe("OK");
+    expect(REGEN_OLD_CODE).not.toBe(COLLISION_CODE);
+
+    const result = await store.regenerateCode(REGEN_CAPTAIN, REGEN_SLUG);
+
+    expect(result).toEqual({
+      ok: false,
+      error: "Couldn't generate a unique join code. Try again",
+    });
+
+    const [currentCode, oldMapping, collisionMapping] = assertPipelineOk(
+      await pipeline([
+        ["HGET", REGEN_TEAM_KEY, "joinCode"],
+        ["GET", REGEN_OLD_CODE_KEY],
+        ["GET", JOIN_CODE_KEY],
+      ]),
+      "join-code regeneration test: verify unchanged mappings",
+    );
+
+    expect(currentCode.result).toBe(REGEN_OLD_CODE);
+    expect(oldMapping.result).toBe(REGEN_SLUG);
+    expect(collisionMapping.result).toBe(EXISTING_TEAM);
   });
 });

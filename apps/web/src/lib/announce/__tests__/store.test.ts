@@ -1032,6 +1032,15 @@ describe("an unposted pause owes no resume", () => {
     expect(fake.pack).toBe("v2|L1P1C0A1");
   });
 
+  it("keeps the marker for a failed pause whose retry is in flight", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "failed"));
+    fake.leases.add("p1");
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.outbox.get("p1")?.status).toBe("failed");
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
   it("the cancellation asks the skip script to spare leased entries", async () => {
     fake.outbox.set("p1", pauseEntry(3, "pending"));
     await updateAnnounceConfig(ADMIN, { pause: false });

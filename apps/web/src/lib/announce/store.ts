@@ -1258,9 +1258,10 @@ async function cancelOutboxEntriesFor(kinds: readonly AnnouncementKind[]): Promi
  *  read or a CAS that never converges THROWS, so the switch write that
  *  called it does not land with the stale bit in place.
  *
- *  A latest pause still `pending` under a live lease is mid-delivery (the
- *  cancellation leaves leased entries alone): its POST may land, so the bit
- *  stays and the resume is still owed. */
+ *  A latest pause still `pending` or `failed` under a live lease is
+ *  mid-delivery, a first attempt or a retry (the cancellation leaves leased
+ *  entries alone): its POST may land, so the bit stays and the resume is
+ *  still owed. */
 async function forgetUnpostedPause(): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const observed = await readStatePackStrictWithRev(ANNOUNCE_LIFECYCLE_KEY);
@@ -1270,7 +1271,7 @@ async function forgetUnpostedPause(): Promise<void> {
     const pauses = await parseOutboxEntries((e) => e.kind === "pause");
     const latest = pauses[pauses.length - 1];
     if (!latest || latest.entry.status === "sent") return;
-    if (latest.entry.status === "pending") {
+    if (latest.entry.status === "pending" || latest.entry.status === "failed") {
       const [lease] = await upstashPipeline([["GET", `${ANNOUNCE_LEASE_PREFIX}${latest.id}`]]);
       if (lease.error) throw new Error(`pause lease read failed: ${lease.error}`);
       if (lease.result !== null && lease.result !== undefined) return;

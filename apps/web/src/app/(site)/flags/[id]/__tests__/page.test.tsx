@@ -3,7 +3,7 @@
 // page's suite; the pins that matter here: the 404 gates (module off,
 // unknown id), the view model deriving the same states the board derives,
 // and the flag having no path into the markup.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // #560 source-level regression: this suite renders static markup, which
 // cannot observe a component unmounting across router.refresh().
 import { readFileSync } from "node:fs";
@@ -297,6 +297,42 @@ describe("challenge page hint", () => {
     const src = readFileSync(fileURLToPath(new URL("../page.tsx", import.meta.url)), "utf8");
     expect(src).toMatch(/<HintRevealButton[\s\S]*?ownedText=\{viewerHints\?\.classic\[challenge\.id\]/);
     expect(src).not.toMatch(/viewerHints\?\.classic\[challenge\.id\] \? \(/);
+  });
+});
+
+// A failed challenge or viewer read is not a 404 ("no such challenge" is a
+// different fact) and not the page without the viewer's solve state: it is an
+// "unavailable" card, the same for every id, so it says nothing about whether
+// this one exists or is hidden.
+describe("challenge page with a failed store read", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  afterEach(() => errorSpy.mockRestore());
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("renders an unavailable card when the challenge read fails, for a known and an unknown id alike", async () => {
+    listChallenges.mockRejectedValue(new Error("classic challenge read failed: NOAUTH"));
+    const known = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    const unknown = renderToStaticMarkup(await ClassicChallengePage(params("nope")));
+    expect(known).toMatch(/this challenge is unavailable right now/i);
+    expect(known).toContain('href="/flags"');
+    expect(known).not.toContain("Robots Only");
+    expect(unknown).toBe(known);
+    expect(firstOpen.recordFirstOpen).not.toHaveBeenCalled();
+  });
+
+  it("withholds the challenge when the viewer read fails, rather than offering it as unsolved", async () => {
+    getViewerClassic.mockRejectedValue(new Error("classic viewer read failed: NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).not.toContain("Robots Only");
+    expect(html).not.toMatch(/submit/i);
+    expect(html).toMatch(/this challenge is unavailable right now/i);
+  });
+
+  it("gives no metadata rather than failing the page", async () => {
+    listChallenges.mockRejectedValue(new Error("classic challenge read failed: NOAUTH"));
+    expect(await generateMetadata(params("c1"))).toEqual({});
   });
 });
 

@@ -2,7 +2,7 @@
 // added just for this test. renderToStaticMarkup (ships with react-dom) is
 // enough to check the initial server render, since we only assert on markup
 // text — same pattern as quiz/__tests__/page.test.tsx.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // #464 pre-launch lock: launched by default in this file; the "pre-launch
 // lock" test below drives the refused path. The lock itself is unit-tested in
 // lib/__tests__/launch.test.ts.
@@ -272,6 +272,54 @@ describe("flags page view model", () => {
     for (const call of deriveStatusSpy.mock.calls) {
       expect(call[2]).toBe(5000);
     }
+  });
+});
+
+// A failed challenge, viewer or story read renders the page around an
+// "unavailable" card: never the empty-board copy ("no challenges yet" is a
+// different fact), never tiles without the viewer's solves, and never tiles
+// without the stories that lock some of them.
+describe("flags page with a failed store read", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  afterEach(() => errorSpy.mockRestore());
+  beforeEach(() => {
+    moduleLive.mockReturnValue(true);
+    getSession.mockResolvedValue({ user: { id: ALICE_ID, login: "alice" } });
+    getAdminSettings.mockResolvedValue({ classicCooldownSec: 300 });
+    getResolvedModules.mockResolvedValue([{ id: "classic", title: "Round 2", blurb: "Flags all night." }]);
+    listChallenges.mockResolvedValue(baseChallenges);
+    getViewerClassic.mockResolvedValue({ solved: {}, attempts: {} });
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("renders the header and an unavailable card when the challenge read fails", async () => {
+    listChallenges.mockRejectedValue(new Error("classic challenge read failed: NOAUTH"));
+
+    const html = renderToStaticMarkup(await FlagsPage());
+
+    expect(html).toContain("Round 2");
+    expect(html).toContain("Flags all night.");
+    expect(html).not.toMatch(/no challenges/i);
+    expect(html).not.toContain("solved");
+    expect(html).toMatch(/challenges are unavailable right now/i);
+  });
+
+  it("withholds the board when the viewer read fails, rather than offering solved flags as open", async () => {
+    getViewerClassic.mockRejectedValue(new Error("classic viewer read failed: NOAUTH"));
+
+    const html = renderToStaticMarkup(await FlagsPage());
+
+    expect(html).not.toContain('href="/flags/c1"');
+    expect(html).toMatch(/challenges are unavailable right now/i);
+  });
+
+  it("withholds the board when the story read fails, rather than showing locked steps", async () => {
+    storyMocks.listStories.mockRejectedValueOnce(new Error("classic stories read failed: NOAUTH"));
+
+    const html = renderToStaticMarkup(await FlagsPage());
+
+    expect(html).not.toContain('href="/flags/c1"');
+    expect(html).toMatch(/challenges are unavailable right now/i);
   });
 });
 

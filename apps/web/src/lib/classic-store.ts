@@ -331,6 +331,10 @@ function parseChallengeHash(flat: unknown): Challenge[] {
  *  classic-release-coverage.test.ts fails a caller that does not. */
 export async function listChallenges(): Promise<Challenge[]> {
   const [res] = await upstashPipeline([["HGETALL", CHALLENGES_KEY]]);
+  // A failed read throws rather than reading as an empty board: display
+  // callers contain it and say "unavailable", and no caller may mistake it
+  // for "no challenges".
+  if (res.error) throw new Error(`classic challenge read failed: ${res.error}`);
   const challenges = parseChallengeHash(res.result);
   challenges.sort(compareChallenges);
   return challenges;
@@ -365,6 +369,11 @@ export async function listChallengesForAdmin(): Promise<AdminChallenge[]> {
     ["HGETALL", FLAG_KEY],
     ["HGETALL", HINTS_KEY],
   ]);
+  // Throws on any of the three failures: an edit form or an export built
+  // from a half-read board would write the gap back as missing challenges,
+  // empty flags or dropped hints.
+  const failed = challengesRes.error ?? flagRes.error ?? hintRes.error;
+  if (failed) throw new Error(`classic admin challenge read failed: ${failed}`);
 
   const flagFlat = Array.isArray(flagRes.result) ? (flagRes.result as string[]) : [];
   const flagById = new Map<string, string>();
@@ -501,14 +510,12 @@ export async function renameCategory(from: string, to: string): Promise<Category
 
   const stored = categories[index];
 
-  // Read the challenges HERE rather than through `listChallenges`, and check
-  // the reply's error. `listChallenges` reads `.result` without checking
-  // `.error` (AGENTS.md: `upstashPipeline` reports a per-command failure as a
-  // VALUE), so a failed HGETALL comes back as an empty list — indistinguishable
-  // from "no challenge uses this category". Renaming on top of that would
-  // rewrite the list while moving nothing, orphaning every challenge in the
-  // category onto a name that does not exist AND leaving a retry unable to
-  // find the source. Fail closed instead.
+  // The reply's error is checked before anything moves: read as an empty
+  // list, a failed HGETALL is indistinguishable from "no challenge uses this
+  // category", and renaming on top of that would rewrite the list while
+  // moving nothing, orphaning every challenge in the category onto a name
+  // that does not exist AND leaving a retry unable to find the source. Fail
+  // closed instead.
   const [challengesRes] = await upstashPipeline([["HGETALL", CHALLENGES_KEY]]);
   if (challengesRes.error) throw new Error(`Upstash HGETALL failed: ${challengesRes.error}`);
   const moving = parseChallengeHash(challengesRes.result).filter((c) => c.category === stored);

@@ -31,8 +31,11 @@ import {
   CLASSIC_COOLDOWN_SEC,
   getViewerClassic,
   listChallenges,
+  type Challenge,
   type ViewerClassic,
 } from "@/lib/classic-store";
+import ModuleEmptyState from "@/components/module-empty-state";
+import { errorLabel } from "@/lib/error-label";
 import { classicVisibility } from "@/lib/classic-visibility";
 import { releaseLabel } from "@/lib/classic-release";
 import { resolveTimeZone } from "@/lib/event-time";
@@ -53,8 +56,16 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const player = await getPlayer(await headers());
   const { id } = await params;
   const challengeId = decodeURIComponent(id);
-  if ((await classicVisibility(player, challengeId)).state !== "visible") return {};
-  const challenge = (await listChallenges()).find((c) => c.id === challengeId);
+  // A failed read is no title rather than an error: the page itself renders
+  // its "unavailable" card, and the metadata must not take that down.
+  let challenge: Challenge | undefined;
+  try {
+    if ((await classicVisibility(player, challengeId)).state !== "visible") return {};
+    challenge = (await listChallenges()).find((c) => c.id === challengeId);
+  } catch (err) {
+    console.error("challenge page metadata: read failed:", errorLabel(err));
+    return {};
+  }
   if (!challenge) return {};
   return {
     title: challenge.title,
@@ -82,11 +93,19 @@ export default async function ClassicChallengePage({ params }: { params: Promise
   // the notice below is the half of that exemption that was missing.
   const viewerIsTeamless = await redirectIfTeamless(playerId, { isAdmin: viewerIsAdmin });
 
-  const [challenges, solveCounts, viewerClassic, settings, modules, hintIds, hintNotice, viewerHints] =
+  // A failed challenge or viewer read renders an "unavailable" card, the
+  // same for every id, rather than a 404 ("no such challenge" is a different
+  // fact) or the challenge without the viewer's solve and cooldown.
+  const [classicData, solveCounts, settings, modules, hintIds, hintNotice, viewerHints] =
     await Promise.all([
-      listChallenges(),
+      Promise.all([
+        listChallenges(),
+        playerId ? getViewerClassic(playerId) : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
+      ]).catch((err: unknown) => {
+        console.error("challenge page: challenge/viewer read failed:", errorLabel(err));
+        return null;
+      }),
       teamSolveCounts("classic"),
-      playerId ? getViewerClassic(playerId) : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
       getAdminSettings(),
       getResolvedModules(),
       getClassicHintIds(),
@@ -96,6 +115,19 @@ export default async function ClassicChallengePage({ params }: { params: Promise
       playerId ? getViewerHints(playerId) : Promise.resolve(null),
     ]);
 
+  const moduleTitle = modules.find((m) => m.id === "classic")?.title ?? "Jeopardy";
+  if (classicData === null) {
+    return (
+      <div className="flex flex-col gap-6">
+        {launch.preview && <PreviewBanner />}
+        <Link href="/flags" className="ds-link w-fit text-sm">
+          ← {moduleTitle}
+        </Link>
+        <ModuleEmptyState message="This challenge is unavailable right now. Try again shortly." authoring={null} />
+      </div>
+    );
+  }
+  const [challenges, viewerClassic] = classicData;
   const challenge = challenges.find((c) => c.id === challengeId);
   if (!challenge) notFound();
   // #463/#186: the shared visibility answer — the attachment download route
@@ -124,7 +156,6 @@ export default async function ClassicChallengePage({ params }: { params: Promise
       : { id: a.id, kind: "upload", name: a.name, size: a.size ?? 0 },
   );
 
-  const moduleTitle = modules.find((m) => m.id === "classic")?.title ?? "Jeopardy";
   const cooldownMs = (settings.classicCooldownSec ?? CLASSIC_COOLDOWN_SEC) * 1000;
 
   // Field by field, never a spread — a spread of the store record is how a

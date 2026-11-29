@@ -6,8 +6,9 @@
 // expanded), so this fetches from /api/board/items on mount — i.e. on
 // expand — and renders the same ModuleItemList the profile blocks use.
 // Renders nothing until the data lands and nothing at all when a request
-// fails: this is detail, never a gate. A quiz read the route reports as
-// failed is the one exception, a single "unavailable" line beside the flags.
+// fails: this is detail, never a gate. A quiz or Jeopardy read the route
+// reports as failed is the one exception, a single "unavailable" line beside
+// the other module's list.
 
 import { useEffect, useState } from "react";
 import ModuleItemList, { type ModuleItem } from "@/components/module-item-list";
@@ -21,9 +22,14 @@ export type ItemsResponse = {
   /** Set only when the route's quiz read failed, which also leaves `quiz`
    *  null: the client says "unavailable" instead of treating it as off. */
   quizUnavailable?: true;
+  /** The same, for the route's Jeopardy read. */
+  classicUnavailable?: true;
 };
 
-type ItemLists = Omit<ItemsResponse, "quizUnavailable"> & { quizUnavailable: boolean };
+type ItemLists = Omit<ItemsResponse, "quizUnavailable" | "classicUnavailable"> & {
+  quizUnavailable: boolean;
+  classicUnavailable: boolean;
+};
 
 /** The route unions at most 8 players per request (its anti-scrape cap), but
  *  an organizer can raise the team size well past that — chunk the roster
@@ -49,15 +55,19 @@ export function mergeItems(parts: readonly (ModuleItem[] | null)[]): ModuleItem[
   return [...merged.values()];
 }
 
-/** Every chunk's response folded into one: the quiz is unavailable when any
- *  chunk said so, or when chunks disagree about having a quiz list at all. */
+/** Every chunk's response folded into one: a module is unavailable when any
+ *  chunk said so, or when chunks disagree about having its list at all. */
 export function mergeResponses(parts: readonly ItemsResponse[]): ItemLists {
   const quizParts = parts.map((p) => p.quiz);
   const quiz = mergeItems(quizParts);
+  const classicParts = parts.map((p) => p.classic);
+  const classic = mergeItems(classicParts);
   return {
     quiz,
     quizUnavailable: quiz === null && (parts.some((p) => p.quizUnavailable) || quizParts.some((p) => p !== null)),
-    classic: mergeItems(parts.map((p) => p.classic)),
+    classic,
+    classicUnavailable:
+      classic === null && (parts.some((p) => p.classicUnavailable) || classicParts.some((p) => p !== null)),
     classicHiddenSolved: mergeHiddenSolved(parts.map((p) => p.classicHiddenSolved)),
   };
 }
@@ -131,11 +141,12 @@ export default function BoardItemLists({
   if (!data) return null;
   const quiz = data.quiz ?? [];
   const classic = data.classic ?? [];
-  if (quiz.length === 0 && classic.length === 0 && !data.quizUnavailable) return null;
+  if (quiz.length === 0 && classic.length === 0 && !data.quizUnavailable && !data.classicUnavailable) return null;
 
   return (
     <div className="mt-3 flex flex-col gap-2">
       {data.quizUnavailable && <p className="text-xs text-muted">Quiz progress is unavailable right now.</p>}
+      {data.classicUnavailable && <p className="text-xs text-muted">Jeopardy progress is unavailable right now.</p>}
       {quiz.length > 0 && (
         <ModuleItemList items={quiz} noun={quiz.length === 1 ? "question" : "questions"} doneLabel="Answered" />
       )}

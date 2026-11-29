@@ -231,6 +231,14 @@ describe("listChallenges", () => {
     expect(await listChallenges()).toEqual([]);
   });
 
+  // upstashPipeline reports a per-command failure in `error` without
+  // throwing; read as "no challenges" it would empty the board and every
+  // progress denominator with no log line.
+  it("throws on a per-command read error instead of returning an empty board", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH Authentication required" }]);
+    await expect(listChallenges()).rejects.toThrow(/classic challenge read failed: NOAUTH/);
+  });
+
   // Grading reads the STORED JSON in Lua and never touches the parsed object,
   // so a parser that drops `caseSensitive` still grades correctly — and the
   // board silently stops telling the contestant the flag is case-sensitive.
@@ -308,6 +316,34 @@ describe("listChallengesForAdmin", () => {
     ]);
     const [first] = await listChallengesForAdmin();
     expect(first.challenge.caseSensitive).toBe(true);
+  });
+
+  it("throws when the challenges read fails, instead of an empty board", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "WRONGTYPE" }, { result: [] }, { result: [] }]);
+    await expect(listChallengesForAdmin()).rejects.toThrow(/classic admin challenge read failed: WRONGTYPE/);
+  });
+
+  // A failed flag read with the challenges intact would hand the edit form
+  // and the export every challenge with an empty flag.
+  it("throws when the flag read fails, instead of challenges with empty flags", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: row(challenge({ id: "a" })) }, { error: "NOAUTH" }, { result: [] }]);
+    await expect(listChallengesForAdmin()).rejects.toThrow(/classic admin challenge read failed: NOAUTH/);
+  });
+
+  it("throws when the hint read fails, instead of challenges with no hints", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([
+      { result: row(challenge({ id: "a" })) },
+      { result: ["a", "CTF{Aaa}"] },
+      { error: "NOAUTH" },
+    ]);
+    await expect(listChallengesForAdmin()).rejects.toThrow(/classic admin challenge read failed: NOAUTH/);
+  });
+
+  it("makes exportBundle throw rather than export an empty board", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH" }, { result: [] }, { result: [] }]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: JSON.stringify(["Web"]) }]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }]);
+    await expect(exportBundle()).rejects.toThrow(/NOAUTH/);
   });
 });
 

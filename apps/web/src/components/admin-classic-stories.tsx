@@ -9,8 +9,9 @@
 // The whole list is one draft, saved with one POST of `{ stories }` — the
 // route checks every step exists and `setStories` checks the rest (one story
 // per challenge, caps, id grammar), so a refusal is shown here verbatim. The
-// draft is seeded from `stories` and never re-synced from it while mounted:
-// the panel remounts this component (by key) when the server's list changes.
+// draft is seeded from `stories` and re-synced only when the first read
+// lands (see `wasLoading`): the panel remounts this component (by key) when
+// the server's list changes after that.
 
 import { useState } from "react";
 import { type DescribeError, sendJson } from "@/components/admin/fetch";
@@ -63,6 +64,15 @@ export default function AdminClassicStories({
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const locked = pending || loading;
+  // The draft is re-seeded once more, when the first read lands: mounted
+  // while loading, it holds the unread (empty) list, and unlocking on that
+  // would let a Save replace the stored stories. No edit is possible while
+  // loading, so nothing unsaved is lost.
+  const [wasLoading, setWasLoading] = useState(loading);
+  if (wasLoading !== loading) {
+    setWasLoading(loading);
+    if (!loading) setDraft([...stories]);
+  }
 
   // Every view and every edit works on the PRUNED list: a challenge deleted
   // while this draft is open has already left its story in the store, so the

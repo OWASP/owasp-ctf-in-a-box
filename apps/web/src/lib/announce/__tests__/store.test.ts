@@ -688,6 +688,15 @@ describe("outbox", () => {
     expect(cmd[3]).toBe(ANNOUNCE_OUTBOX_KEY);
     expect(cmd[4]).toBe("ctf:announce:lease:id-1");
     expect(cmd[5]).toBe("id-1");
+    expect(cmd).toHaveLength(6);
+  });
+
+  it("asks the script to spare a leased entry only when told to", async () => {
+    mocks.upstashPipeline.mockImplementation(async () => [{ result: 2 }]);
+    await outboxSkip("id-2", true);
+    const cmd = mocks.upstashPipeline.mock.calls[0][0][0];
+    expect(cmd[5]).toBe("id-2");
+    expect(cmd[6]).toBe("1");
   });
 
   it("logs and returns when outboxComplete encounters a read error", async () => {

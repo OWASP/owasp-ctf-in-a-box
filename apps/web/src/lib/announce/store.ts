@@ -1137,13 +1137,24 @@ export async function setAnnounceCooldown(ms: number): Promise<void> {
   }
 }
 
-/** Cancels an unclaimed entry (switch off, webhook cleared, local queue
- *  overflow) as skipped. The script is conditional on a non-terminal status,
- *  so it cannot overwrite a delivery another worker already recorded. */
-export async function outboxSkip(id: string): Promise<void> {
+/** Cancels an entry as skipped. The script is conditional on a non-terminal
+ *  status, so it cannot overwrite a delivery another worker already recorded.
+ *  `spareLeased` leaves an entry alone while someone holds its lease: pass it
+ *  for an entry this caller has not claimed (a stale or expired candidate),
+ *  whose POST another replica may have on the wire. Omit it only for entries
+ *  this caller leased itself. */
+export async function outboxSkip(id: string, spareLeased = false): Promise<void> {
   try {
     const [res] = await upstashPipeline([
-      ["EVAL", OUTBOX_SKIP_SCRIPT, 2, ANNOUNCE_OUTBOX_KEY, `${ANNOUNCE_LEASE_PREFIX}${id}`, id],
+      [
+        "EVAL",
+        OUTBOX_SKIP_SCRIPT,
+        2,
+        ANNOUNCE_OUTBOX_KEY,
+        `${ANNOUNCE_LEASE_PREFIX}${id}`,
+        id,
+        ...(spareLeased ? ["1"] : []),
+      ],
     ]);
     if (res.error) console.error("[announce] outbox skip failed:", adminErrorLabel(new Error(res.error)));
   } catch (err) {

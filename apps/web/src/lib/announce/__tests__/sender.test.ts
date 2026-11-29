@@ -156,7 +156,7 @@ describe("flush", () => {
     mocks.outboxPending.mockResolvedValue([{ id: "1", entry: entry("first-blood", "pending", 0, 0, -1) }]);
     await flush();
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.outboxSkip).toHaveBeenCalledWith("1");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("1", true);
     expect(mocks.outboxComplete).not.toHaveBeenCalled();
   });
 
@@ -457,7 +457,7 @@ describe("flushRetries", () => {
     mocks.outboxPending.mockResolvedValue([{ id: "race", entry: entry("first-blood", "pending", 0, 0, 0) }]);
     await flushRetries();
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.outboxSkip).toHaveBeenCalledWith("race");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("race", true);
     expect(mocks.outboxComplete).not.toHaveBeenCalled();
   });
 
@@ -469,7 +469,7 @@ describe("flushRetries", () => {
     mocks.getWebhookDeliveryTarget.mockResolvedValue({ url: URL, generation: 1 });
     await flushRetries();
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.outboxSkip).toHaveBeenCalledWith("race");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("race", true);
     expect(mocks.outboxComplete).not.toHaveBeenCalled();
   });
 
@@ -532,7 +532,7 @@ describe("milestone expiry", () => {
     vi.setSystemTime(10_000);
     mocks.outboxPending.mockResolvedValue([{ id: "m", entry: { ...entry("milestone"), expiresAt: 10_000 } }]);
     await flush();
-    expect(mocks.outboxSkip).toHaveBeenCalledWith("m");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m", true);
     expect(mocks.outboxClaim).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -541,7 +541,7 @@ describe("milestone expiry", () => {
     vi.setSystemTime(10_000);
     mocks.outboxRetryable.mockResolvedValue([{ id: "m", entry: { ...entry("milestone", "failed", 1), expiresAt: 9_000 } }]);
     await flushRetries();
-    expect(mocks.outboxSkip).toHaveBeenCalledWith("m");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m", true);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

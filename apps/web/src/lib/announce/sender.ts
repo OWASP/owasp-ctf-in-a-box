@@ -181,7 +181,8 @@ export async function flush(): Promise<void> {
         item.entry.kindEpoch !== config.kindEpochs[item.entry.kind] ||
         entryExpired(item.entry, Date.now())
       ) {
-        await outboxSkip(item.id);
+        // Not claimed by this pass: another replica may be posting it.
+        await outboxSkip(item.id, true);
         continue;
       }
       // The claim script re-checks the switch atomically against the
@@ -265,7 +266,8 @@ export async function flushRetries(): Promise<void> {
         item.entry.kindEpoch !== config.kindEpochs[item.entry.kind] ||
         entryExpired(item.entry, Date.now())
       ) {
-        await outboxSkip(item.id);
+        // Not claimed by this pass: another replica may be posting it.
+        await outboxSkip(item.id, true);
         continue;
       }
       // The claim script re-checks the switch atomically against the

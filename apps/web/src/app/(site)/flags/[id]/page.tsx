@@ -115,10 +115,22 @@ export default async function ClassicChallengePage({ params }: { params: Promise
       }),
       getResolvedModules(),
       getClassicHintIds(),
-      getHintNotice(),
+      // A failed hint-policy or owned-hint read hides the hint layer (null /
+      // "failed" below) rather than failing the page: never the reveal
+      // control without its owned state, which would offer an owner their
+      // own hint as unbought.
+      getHintNotice().catch((err: unknown) => {
+        console.error("challenge page: hint notice read failed:", errorLabel(err));
+        return null;
+      }),
       // The viewer's owned hint text, read server-side (never for an
       // unowned viewer) and handed to the reveal control as `ownedText`.
-      playerId ? getViewerHints(playerId) : Promise.resolve(null),
+      playerId
+        ? getViewerHints(playerId).catch((err: unknown) => {
+            console.error("challenge page: viewer hints read failed:", errorLabel(err));
+            return "failed" as const;
+          })
+        : Promise.resolve(null),
     ]);
 
   const moduleTitle = modules.find((m) => m.id === "classic")?.title ?? "Jeopardy";
@@ -223,7 +235,7 @@ export default async function ClassicChallengePage({ params }: { params: Promise
           would unmount it and lose the spend/balance acknowledgement. A
           signed-out visitor sees that a hint exists without an affordance
           that would 401. */}
-      {hintNotice.active && hintIds.includes(challenge.id) && (
+      {hintNotice?.active && viewerHints !== "failed" && hintIds.includes(challenge.id) && (
         <div className="max-w-xl">
           {playerId ? (
             <HintRevealButton

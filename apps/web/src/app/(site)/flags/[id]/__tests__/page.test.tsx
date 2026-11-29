@@ -269,6 +269,30 @@ describe("challenge page hint", () => {
     expect(html).not.toMatch(/Reveal hint/);
   });
 
+  it("renders the challenge without a hint layer when the hint-policy read fails", async () => {
+    getHintNotice.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toContain("Robots Only");
+    expect(html).not.toMatch(/Reveal hint/);
+  });
+
+  // An owner whose owned-hint read failed must not be offered their own hint
+  // as unbought: the layer is hidden instead.
+  it("hides the reveal control when the viewer's owned-hint read fails", async () => {
+    getViewerHints.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toContain("Robots Only");
+    expect(html).not.toMatch(/Reveal hint/);
+  });
+
+  it("still reaches the unavailable card when the challenge and hint reads fail together", async () => {
+    listChallenges.mockRejectedValue(new Error("classic challenge read failed: NOAUTH"));
+    getHintNotice.mockRejectedValue(new Error("NOAUTH"));
+    getViewerHints.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toMatch(/this challenge is unavailable right now/i);
+  });
+
   it("tells a signed-out visitor a hint exists without an affordance that would 401", async () => {
     getSession.mockResolvedValue(null);
     const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));

@@ -322,6 +322,17 @@ describe("challenge page with a failed store read", () => {
     expect(firstOpen.recordFirstOpen).not.toHaveBeenCalled();
   });
 
+  it("renders the unavailable card when the visibility check's own catalogue read fails", async () => {
+    listChallenges
+      .mockResolvedValueOnce([record])
+      .mockRejectedValueOnce(new Error("classic challenge read failed: NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(listChallenges).toHaveBeenCalledTimes(2);
+    expect(html).toMatch(/this challenge is unavailable right now/i);
+    expect(html).not.toContain("Robots Only");
+    expect(firstOpen.recordFirstOpen).not.toHaveBeenCalled();
+  });
+
   it("withholds the challenge when the viewer read fails, rather than offering it as unsolved", async () => {
     getViewerClassic.mockRejectedValue(new Error("classic viewer read failed: NOAUTH"));
     const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));

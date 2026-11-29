@@ -116,17 +116,16 @@ export default async function ClassicChallengePage({ params }: { params: Promise
     ]);
 
   const moduleTitle = modules.find((m) => m.id === "classic")?.title ?? "Jeopardy";
-  if (classicData === null) {
-    return (
-      <div className="flex flex-col gap-6">
-        {launch.preview && <PreviewBanner />}
-        <Link href="/flags" className="ds-link w-fit text-sm">
-          ← {moduleTitle}
-        </Link>
-        <ModuleEmptyState message="This challenge is unavailable right now. Try again shortly." authoring={null} />
-      </div>
-    );
-  }
+  const unavailable = () => (
+    <div className="flex flex-col gap-6">
+      {launch.preview && <PreviewBanner />}
+      <Link href="/flags" className="ds-link w-fit text-sm">
+        ← {moduleTitle}
+      </Link>
+      <ModuleEmptyState message="This challenge is unavailable right now. Try again shortly." authoring={null} />
+    </div>
+  );
+  if (classicData === null) return unavailable();
   const [challenges, viewerClassic] = classicData;
   const challenge = challenges.find((c) => c.id === challengeId);
   if (!challenge) notFound();
@@ -136,7 +135,16 @@ export default async function ClassicChallengePage({ params }: { params: Promise
   // preview (#464) may open it, to test the whole story before launch. An
   // admin may also open a challenge contestants cannot see (disabled, or
   // not yet released), marked as such; to a contestant it is a 404.
-  const visibility = await classicVisibility(player, challengeId);
+  // The check reads the catalogue and the stories again; a failure there gets
+  // the same card, while `notFound()` stays outside the catch so a missing or
+  // locked answer is still a 404.
+  let visibility: Awaited<ReturnType<typeof classicVisibility>>;
+  try {
+    visibility = await classicVisibility(player, challengeId);
+  } catch (err) {
+    console.error("challenge page: visibility read failed:", errorLabel(err));
+    return unavailable();
+  }
   if (visibility.state !== "visible") notFound();
   // When this contestant first opened it: the start of Insights'
   // open-to-solve time. Never for a visitor, an admin preview, or an admin

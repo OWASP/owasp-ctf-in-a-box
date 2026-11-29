@@ -1009,11 +1009,22 @@ describe("an unposted pause owes no resume", () => {
     expect(fake.pack).toBe("v2|L1P1C0A0");
   });
 
-  it("refuses the switch write when the clear cannot converge", async () => {
+  it("clears only after the switch-off write, so no sweep can claim the pause in between", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    const scripts = mocks.upstashEval.mock.calls.map(([script]) => script);
+    expect(scripts.indexOf(CONFIG_PATCH_SCRIPT)).toBeGreaterThanOrEqual(0);
+    expect(scripts.indexOf(CONFIG_PATCH_SCRIPT)).toBeLessThan(scripts.indexOf(STATE_CAS_SCRIPT));
+  });
+
+  it("a save whose clear cannot converge fails, and a retry clears it", async () => {
     fake.outbox.set("p1", pauseEntry(3, "pending"));
     fake.loseCas = true;
     await expect(updateAnnounceConfig(ADMIN, { pause: false })).rejects.toThrow(/did not converge/);
-    expect(mocks.upstashEval.mock.calls.some(([script]) => script === CONFIG_PATCH_SCRIPT)).toBe(false);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+    fake.loseCas = false;
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.pack).toBe("v2|L1P1C0A0");
   });
 
   it("turning another stream off leaves the pause marker alone", async () => {
@@ -1053,5 +1064,13 @@ describe("an unposted pause owes no resume", () => {
     fake.outbox.set("p1", pauseEntry(3, "pending"));
     await setAnnounceWebhook(ADMIN, null);
     expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("clearing the webhook clears the marker only after the generation moves", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await setAnnounceWebhook(ADMIN, null);
+    const scripts = mocks.upstashEval.mock.calls.map(([script]) => script);
+    expect(scripts.indexOf(WEBHOOK_CLEAR_SCRIPT)).toBeGreaterThanOrEqual(0);
+    expect(scripts.indexOf(WEBHOOK_CLEAR_SCRIPT)).toBeLessThan(scripts.indexOf(STATE_CAS_SCRIPT));
   });
 });

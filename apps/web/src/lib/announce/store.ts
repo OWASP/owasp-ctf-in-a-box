@@ -272,7 +272,6 @@ export async function updateAnnounceConfig(actor: AuditActor, patch: DiscordConf
   // opted out of. Do it before the write so a cancellation failure leaves the
   // switch ON and the entries deliverable rather than silently stranded.
   if (disabledKinds.length > 0) await cancelOutboxEntriesFor(disabledKinds);
-  if (disabledKinds.includes("pause")) await forgetUnpostedPause();
   if (writes.length > 0) {
     const epochFields = disabledKinds.map((kind) => KIND_EPOCH_FIELDS[kind]);
     await upstashEval(CONFIG_PATCH_SCRIPT, [DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY], [
@@ -281,6 +280,9 @@ export async function updateAnnounceConfig(actor: AuditActor, patch: DiscordConf
       ...epochFields,
     ]);
   }
+  // After the switch-off, never before: the patch moves the pause epoch, so
+  // no sweep can start delivering the pause once forgetUnpostedPause reads.
+  if (disabledKinds.includes("pause")) await forgetUnpostedPause();
   if (Object.keys(changed).length > 0) {
     // The patch's values are all public prefs — no secret can be in here —
     // so recording them is safe and useful; the webhook URL never is.
@@ -326,8 +328,9 @@ export async function setAnnounceWebhook(actor: AuditActor, raw: unknown): Promi
     // Cancel before the atomic clear so a failed cancellation leaves the old
     // webhook in place instead of clearing it with retryable entries queued.
     await cancelOutboxEntriesFor(ANNOUNCEMENT_KINDS);
-    await forgetUnpostedPause();
     await upstashEval(WEBHOOK_CLEAR_SCRIPT, [DISCORD_WEBHOOK_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY], []);
+    // After the clear: the new generation stops any further claim on the pause.
+    await forgetUnpostedPause();
     await writeAdminAudit(actor, "announce-webhook", { state: "cleared" });
     return { webhookConfigured: false };
   }
@@ -1251,12 +1254,15 @@ async function cancelOutboxEntriesFor(kinds: readonly AnnouncementKind[]): Promi
  *  channel never heard of is an orphan. A posted pause keeps the bit, so the
  *  resume it owes still goes out.
  *
- *  Decided from the outbox rather than from what this save cancelled, so a
- *  save that failed after cancelling and is retried still clears it. The
+ *  Callers run it AFTER the switch-off or webhook clear, which move the epoch
+ *  or generation every claim checks: from then on an unleased pause can never
+ *  be posted, so clearing for it is safe. Decided from the outbox rather than
+ *  from what this save cancelled, so a retried save still clears it. The
  *  write is a revision-fenced CAS (STATE_CAS_SCRIPT): a tick that observed a
  *  newer edge since the read wins, and this re-reads against it. A failed
- *  read or a CAS that never converges THROWS, so the switch write that
- *  called it does not land with the stale bit in place.
+ *  read or a CAS that never converges THROWS, so the save reports the
+ *  failure and the organizer's retry, which repeats the write and this
+ *  clear, settles it.
  *
  *  A latest pause still `pending` or `failed` under a live lease is
  *  mid-delivery, a first attempt or a retry (the cancellation leaves leased

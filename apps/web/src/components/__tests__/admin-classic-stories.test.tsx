@@ -5,7 +5,7 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import AdminClassicStories from "@/components/admin-classic-stories";
+import AdminClassicStories, { draftOnLoad } from "@/components/admin-classic-stories";
 
 const challenges = [
   { id: "a-1", title: "Recon" },
@@ -55,6 +55,18 @@ describe("AdminClassicStories", () => {
     expect(render([], true)).toMatch(/<input[^>]*placeholder="New story title"[^>]*disabled=""/);
     expect(render([])).toMatch(/<input[^>]*placeholder="New story title"/);
     expect(render([])).not.toMatch(/<input[^>]*placeholder="New story title"[^>]*disabled=""/);
+  });
+
+  // Mounted while loading, the editor holds the unread (empty) list; the first
+  // read landing on the same instance must hand it the stored stories before
+  // the controls unlock, and nothing else may replace the draft.
+  it("takes the stored stories when the first read lands, and only then", () => {
+    const stored = [{ id: "op", title: "Operation", intro: "", steps: ["a-1"] }];
+    expect(draftOnLoad(true, false, stored)).toEqual(stored);
+    expect(draftOnLoad(true, false, stored)).not.toBe(stored);
+    expect(draftOnLoad(false, true, stored)).toBeNull();
+    expect(draftOnLoad(false, false, stored)).toBeNull();
+    expect(draftOnLoad(true, true, stored)).toBeNull();
   });
 
   // Save is held by `dirty` until an edit, so what keeps it held while

@@ -35,6 +35,15 @@ const STEP_BUTTON =
 const ACTION_BUTTON =
   "rounded-md border border-[#2563eb]/45 px-3 py-1.5 text-sm font-medium text-white hover:bg-white/[0.06] disabled:opacity-50";
 
+/** The draft to take when `loading` changes, or null to keep the current one.
+ *  Mounted while loading, the editor holds the unread (empty) list; when the
+ *  first read lands it takes the stored stories before the controls unlock,
+ *  or a Save would replace them. No edit is possible while loading, so
+ *  nothing unsaved is lost. */
+export function draftOnLoad(wasLoading: boolean, loading: boolean, stories: readonly Story[]): Story[] | null {
+  return wasLoading && !loading ? [...stories] : null;
+}
+
 export default function AdminClassicStories({
   challenges,
   stories,
@@ -64,14 +73,11 @@ export default function AdminClassicStories({
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const locked = pending || loading;
-  // The draft is re-seeded once more, when the first read lands: mounted
-  // while loading, it holds the unread (empty) list, and unlocking on that
-  // would let a Save replace the stored stories. No edit is possible while
-  // loading, so nothing unsaved is lost.
   const [wasLoading, setWasLoading] = useState(loading);
   if (wasLoading !== loading) {
     setWasLoading(loading);
-    if (!loading) setDraft([...stories]);
+    const seeded = draftOnLoad(wasLoading, loading, stories);
+    if (seeded) setDraft(seeded);
   }
 
   // Every view and every edit works on the PRUNED list: a challenge deleted

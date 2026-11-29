@@ -930,6 +930,7 @@ describe("an unposted pause owes no resume", () => {
     leases: Set<string>;
     casCalls: number;
     loseCas: boolean;
+    onLeaseRead?: () => void;
   };
   let fake: Fake;
 
@@ -954,7 +955,12 @@ describe("an unposted pause owes no resume", () => {
           return { result: [...fake.outbox].flatMap(([id, e]) => [id, JSON.stringify(e)]) };
         }
         if (cmd[0] === "GET" && String(cmd[1]).startsWith("ctf:announce:lease:")) {
+          fake.onLeaseRead?.();
           return { result: fake.leases.has(String(cmd[1]).slice("ctf:announce:lease:".length)) ? "token" : null };
+        }
+        if (cmd[0] === "HGET" && cmd[1] === ANNOUNCE_OUTBOX_KEY) {
+          const e = fake.outbox.get(String(cmd[2]));
+          return { result: e ? JSON.stringify(e) : null };
         }
         if (cmd[0] === "EVAL" && cmd[1] === OUTBOX_SKIP_SCRIPT) {
           const id = String(cmd[5]);
@@ -1048,6 +1054,20 @@ describe("an unposted pause owes no resume", () => {
     fake.leases.add("p1");
     await updateAnnounceConfig(ADMIN, { pause: false });
     expect(fake.outbox.get("p1")?.status).toBe("pending");
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("keeps the marker when the pause's delivery completes after the outbox scan", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    fake.leases.add("p1");
+    // The sweep's completion lands between the scan and the lease read: the
+    // entry turns sent and the lease is deleted.
+    fake.onLeaseRead = () => {
+      fake.outbox.set("p1", pauseEntry(3, "sent"));
+      fake.leases.delete("p1");
+    };
+    await updateAnnounceConfig(ADMIN, { pause: false });
     expect(fake.casCalls).toBe(0);
     expect(fake.pack).toBe("v2|L1P1C0A1");
   });

@@ -1288,11 +1288,25 @@ async function forgetUnpostedPause(): Promise<void> {
     const pauses = await parseOutboxEntries((e) => e.kind === "pause");
     const latest = pauses[pauses.length - 1];
     if (!latest || latest.entry.status === "sent") return;
-    if (latest.entry.status === "pending" || latest.entry.status === "failed") {
-      const [lease] = await upstashPipeline([["GET", `${ANNOUNCE_LEASE_PREFIX}${latest.id}`]]);
-      if (lease.error) throw new Error(`pause lease read failed: ${lease.error}`);
-      if (lease.result !== null && lease.result !== undefined) return;
+    // The scan above can predate a completion. Read the lease FIRST and the
+    // entry after it, in that order: a completion needs the lease, so once
+    // the lease reads absent and the entry still is not `sent`, nothing can
+    // complete later (the caller's write already blocks new claims).
+    const [lease, fresh] = await upstashPipeline([
+      ["GET", `${ANNOUNCE_LEASE_PREFIX}${latest.id}`],
+      ["HGET", ANNOUNCE_OUTBOX_KEY, latest.id],
+    ]);
+    if (lease.error) throw new Error(`pause lease read failed: ${lease.error}`);
+    if (fresh.error) throw new Error(`pause entry read failed: ${fresh.error}`);
+    const leased = lease.result !== null && lease.result !== undefined;
+    let freshStatus: OutboxStatus | null = null;
+    try {
+      freshStatus = typeof fresh.result === "string" ? (JSON.parse(fresh.result) as OutboxEntry).status : null;
+    } catch {
+      freshStatus = null;
     }
+    if (freshStatus === "sent") return;
+    if (leased && (freshStatus === "pending" || freshStatus === "failed")) return;
     const next = encodeLifecycleState({ ...prev, announced: false });
     const cas = await stateCompareSet(ANNOUNCE_LIFECYCLE_KEY, expected, next, [], observed.rev);
     if (cas.code !== 0) return;

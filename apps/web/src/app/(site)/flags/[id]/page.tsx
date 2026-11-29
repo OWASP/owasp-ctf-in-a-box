@@ -106,7 +106,13 @@ export default async function ClassicChallengePage({ params }: { params: Promise
         return null;
       }),
       teamSolveCounts("classic"),
-      getAdminSettings(),
+      // As on /flags: a failed settings read takes the default cooldown and
+      // time zone rather than failing the page, so the Redis outage that
+      // failed the challenge read above still reaches its unavailable card.
+      getAdminSettings().catch((err: unknown) => {
+        console.error("challenge page: settings read failed:", errorLabel(err));
+        return null;
+      }),
       getResolvedModules(),
       getClassicHintIds(),
       getHintNotice(),
@@ -166,7 +172,7 @@ export default async function ClassicChallengePage({ params }: { params: Promise
       : { id: a.id, kind: "upload", name: a.name, size: a.size ?? 0 },
   );
 
-  const cooldownMs = (settings.classicCooldownSec ?? CLASSIC_COOLDOWN_SEC) * 1000;
+  const cooldownMs = (settings?.classicCooldownSec ?? CLASSIC_COOLDOWN_SEC) * 1000;
 
   // Field by field, never a spread — a spread of the store record is how a
   // flag would leak into props.
@@ -192,7 +198,7 @@ export default async function ClassicChallengePage({ params }: { params: Promise
           <span className="font-semibold">Hidden from contestants</span>
           {" — "}
           {visibility.hidden.kind === "scheduled"
-            ? `Releases ${releaseLabel(visibility.hidden.releaseAt, resolveTimeZone(settings.eventIdentity?.eventTimeZone))}`
+            ? `Releases ${releaseLabel(visibility.hidden.releaseAt, resolveTimeZone(settings?.eventIdentity?.eventTimeZone))}`
             : "Disabled"}
           . Only admins can open this page; a flag submitted here is graded as a dry run and records nothing.
         </p>

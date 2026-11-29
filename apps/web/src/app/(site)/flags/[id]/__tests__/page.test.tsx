@@ -333,6 +333,19 @@ describe("challenge page with a failed store read", () => {
     expect(firstOpen.recordFirstOpen).not.toHaveBeenCalled();
   });
 
+  it("still reaches the unavailable card when the settings read fails too", async () => {
+    listChallenges.mockRejectedValue(new Error("classic challenge read failed: NOAUTH"));
+    getAdminSettings.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toMatch(/this challenge is unavailable right now/i);
+  });
+
+  it("renders the challenge on the default cooldown when only the settings read fails", async () => {
+    getAdminSettings.mockRejectedValue(new Error("NOAUTH"));
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(html).toContain("Robots Only");
+  });
+
   it("gives a stored and an unknown id the same card when the visibility read fails", async () => {
     const readFails = new Error("classic challenge read failed: NOAUTH");
     listChallenges.mockResolvedValueOnce([record]).mockRejectedValueOnce(readFails);

@@ -4,8 +4,9 @@
 // guards no module pages at all — the pre-launch lock needs a Redis read, which
 // the proxy deliberately never makes, so it lives in each page and route
 // (lib/launch.ts; launch-guard-coverage.test.ts pins that every one calls it).
-// What the proxy still owns: the CSRF origin assertion on /api/*, and the
-// optimistic /profile sign-in redirect.
+// What the proxy owns: the CSRF origin assertion on /api/*, the optimistic
+// /profile sign-in redirect, and the Report-Only CSP nonce on every page
+// (csp-proxy.test.ts).
 import { describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 
@@ -27,10 +28,13 @@ function destination(pathname: string): string | null {
 }
 
 describe("the proxy matcher", () => {
-  it("carries exactly /profile and the API pattern — no module page routes", () => {
-    // The API pattern's one exemption (the archive import) is pinned against
-    // Next's own matcher compiler in proxy-matcher.test.ts.
-    expect([...config.matcher].sort()).toEqual(["/api/((?!admin/event/?$|admin/classic/bundle/?$).*)", "/profile"]);
+  it("carries exactly the page pattern and the API pattern", () => {
+    // Which paths each pattern exempts is pinned against Next's own matcher
+    // compiler in proxy-matcher.test.ts.
+    expect([...config.matcher].sort()).toEqual([
+      "/((?!api(?:/|$)|_next/static/|_next/image|favicon\\.ico$).*)",
+      "/api/((?!admin/event/?$|admin/classic/bundle/?$).*)",
+    ]);
   });
 });
 

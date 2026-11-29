@@ -64,8 +64,15 @@ describe("the proxy matcher, compiled by Next", () => {
     expect(matches(p)).toBe(true);
   });
 
-  it("does not run on pages", () => {
-    expect(matches("/")).toBe(false);
-    expect(matches("/admin")).toBe(false);
+  // Every page needs the proxy for its Report-Only CSP nonce (see csp-proxy.test.ts).
+  it.each(["/", "/admin", "/admin/settings", "/flags/abc", "/quiz", "/sign-in", "/join/ABCD-1234", "/apiary", "/_nextish"])(
+    "runs on the page %s",
+    (p) => {
+      expect(matches(p)).toBe(true);
+    },
+  );
+
+  it.each(["/_next/static/chunks/main.js", "/_next/image", "/favicon.ico", "/api"])("does not run on %s", (p) => {
+    expect(matches(p)).toBe(false);
   });
 });

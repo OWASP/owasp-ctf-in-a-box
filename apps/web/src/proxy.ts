@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
 import { MUTATING_METHODS, originAllowed } from "@/lib/origin";
+import { CSP_REPORT_ONLY_HEADER, buildCsp, newNonce } from "@/lib/csp";
 
 /** better-auth's own endpoints, which run their own origin check against
  *  their own `trustedOrigins` config. Left alone deliberately: the OAuth flow
@@ -35,13 +36,41 @@ export function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL("/", request.url));
     }
   }
-  return NextResponse.next();
+  if (pathname.startsWith("/api/")) return NextResponse.next();
+  return withReportOnlyCsp(request);
+}
+
+/**
+ * Hands the page render a per-request nonce and sends the matching policy.
+ *
+ * Next finds the nonce by parsing the REQUEST's `content-security-policy`
+ * header first and its `content-security-policy-report-only` second
+ * (next/dist/server/app-render/get-script-nonce-from-header.js), then stamps
+ * it on its own scripts. So the policy rides on the forwarded request as well
+ * as the response, and any `content-security-policy` the client sent is
+ * dropped: left in place it would win, and the client would choose the nonce.
+ * The enforced `frame-ancestors` response header comes from next.config.ts
+ * and is untouched here.
+ */
+function withReportOnlyCsp(request: NextRequest) {
+  const nonce = newNonce();
+  const policy = buildCsp(nonce, { dev: process.env.NODE_ENV === "development" });
+  const forwarded = new Headers(request.headers);
+  forwarded.delete("content-security-policy");
+  forwarded.set("content-security-policy-report-only", policy);
+  forwarded.set("x-nonce", nonce);
+  const response = NextResponse.next({ request: { headers: forwarded } });
+  response.headers.set(CSP_REPORT_ONLY_HEADER, policy);
+  return response;
 }
 
 // Static literal, and it has to be: "matcher values need to be constants so
 // they can be statically analyzed at build-time" (the vendored proxy docs).
-// No module page routes: the pre-launch lock (#464) needs a Redis read, which
-// this file never makes, so it lives in each page and route (lib/launch.ts).
+// The page entry runs on every page (and `/profile` with them) to attach the
+// Report-Only CSP nonce; it skips `/api`, which has its own entry, and Next's
+// static and image-optimizer files, which render no HTML. It guards no module
+// page: the pre-launch lock (#464) needs a Redis read, which this file never
+// makes, so it lives in each page and route (lib/launch.ts).
 // The API entry carries the origin assertion above on every `/api/*` path
 // but TWO: `/api/admin/event`, the event-archive import (audit S2), and
 // `/api/admin/classic/bundle`, the classic bundle import that carries files.
@@ -64,5 +93,8 @@ export function proxy(request: NextRequest) {
 // that exactly those two paths are exempt; each route's test pins its origin
 // check.
 export const config = {
-  matcher: ["/profile", "/api/((?!admin/event/?$|admin/classic/bundle/?$).*)"],
+  matcher: [
+    "/((?!api(?:/|$)|_next/static/|_next/image|favicon\\.ico$).*)",
+    "/api/((?!admin/event/?$|admin/classic/bundle/?$).*)",
+  ],
 };

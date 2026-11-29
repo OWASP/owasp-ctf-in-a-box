@@ -860,6 +860,25 @@ requests fall back to the shared edge budget: nothing is refused for a wrong
 secret, but a whole room signing in at that moment can exhaust that one
 budget and get `429` until it resets.
 
+**Known limit: the origin still answers requests that skip Cloudflare.**
+Cloudflare only sees traffic sent to your proxied hostname. The box itself
+still answers anyone who reaches it directly: on Fly, `https://<app>.fly.dev`
+and the app's public anycast IP (with the event's hostname as SNI); on AWS,
+the ALB's own DNS name; on a VM, its public IP. Those requests never pass
+your Cloudflare rules, including the rate-limiting rule below. The app's own
+controls still apply to them, each with its usual scope: the sign-up and
+sign-in budgets key on the direct caller's own address (such a request
+carries no `x-ctf-origin-secret`, so its `CF-Connecting-IP` is not trusted),
+the per-login limiter covers team join and hint reveal, and the per-item
+cooldowns and the quiz attempt cap run inside the grading scripts. The
+origin secret does not refuse these requests: it only decides which address
+the sign-up and sign-in budgets key on. To close the gap
+today, front the box with a Cloudflare Tunnel and release its public
+addresses (on Fly, `fly ips release`; then the `fly.dev` name and the IP stop
+answering). Having the box refuse any request that lacks the origin secret
+is tracked in
+[#690](https://github.com/OWASP/owasp-ctf-in-a-box/issues/690).
+
 **One rate-limiting rule, on the Free plan.** Cloudflare's Free plan includes
 exactly one rate-limiting rule, counted by IP over a 10-second window with a
 Block action. Create it at the **zone** level (pick the domain, then
@@ -927,6 +946,49 @@ through a [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-start
 then release the app's public IPs with `fly ips release <address> --app <app-name>`
 so the only way in is through Cloudflare. The tracked fix is
 [issue #690](https://github.com/OWASP/owasp-ctf-in-a-box/issues/690).
+
+## Content Security Policy
+
+Every response from the app carries an **enforced**
+`Content-Security-Policy: frame-ancestors 'none'` (with `X-Frame-Options`,
+HSTS, `nosniff` and a referrer policy, from `apps/web/next.config.ts`), so no
+other site can frame the box. Every page also carries a full policy in
+**Report-Only** mode, sent by `apps/web/src/proxy.ts` with a fresh nonce on
+each request:
+
+```text
+Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'nonce-<per request>' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
+
+Report-Only blocks nothing. A browser checks each page against the policy
+and writes any violation to its developer console ("[Report Only] Refused to
+load ..."). Nothing is collected on the server: there is no report endpoint.
+The policy is defined in `apps/web/src/lib/csp.ts`, which also says why each
+source is on the list.
+
+**Before you rely on it.** Open the landing page, `/flags`, `/quiz`, the
+leaderboard, `/profile` and `/admin` with the console open, signed in, and
+look for Report-Only messages. Anything the edge injects into the page shows
+up here: Cloudflare's Rocket Loader, Email Address Obfuscation and Web
+Analytics each add a script the policy does not allow. Turn those features
+off for the event hostname, or expect them to break once the policy is
+enforced.
+
+**Moving to enforcement.** When a rehearsal shows a clean console on every
+page, change the response header name in `withReportOnlyCsp` in
+`apps/web/src/proxy.ts` from `CSP_REPORT_ONLY_HEADER` to
+`Content-Security-Policy`, keep the request header the proxy forwards as it
+is, update `csp-proxy.test.ts` and the CSP step in
+`scripts/acceptance-app.sh` (it reads the nonce from the
+`Content-Security-Policy-Report-Only` header and fails when that header is
+missing, so point both at the enforced header), and rebuild the image. On
+compose, Caddy's own CSP line is set-if-absent (`?Content-Security-Policy` in
+`caddy/Caddyfile.poll`), so the app's full policy passes through unchanged;
+check it on the deployed host with `curl -sI https://<host>/`, which should
+show the full policy under `Content-Security-Policy`. A response then carries
+two enforced policies, the `frame-ancestors` one and the full one, and the
+browser applies both. The kit ships Report-Only so that a source it missed
+cannot break a live event.
 
 ## Configuration
 

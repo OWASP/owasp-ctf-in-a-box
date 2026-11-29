@@ -10,7 +10,7 @@
 # it on http://localhost). The CSP line is `?` (set only when absent): the
 # app's own CSP passes through untouched, which keeps a full policy intact if
 # an organizer moves the Report-Only CSP to enforcement (docs/hosting.md), and
-# Caddy still covers responses that carry none, such as its own error pages.
+# Caddy still adds it to any proxied response that arrives without one.
 header {
 	defer
 	Strict-Transport-Security "max-age=31536000; includeSubDomains"

@@ -417,6 +417,24 @@ describe("stories on the board (#463)", () => {
     expect(html).not.toContain("5 teams");
   });
 
+  // A failed team-progress read is not "nothing solved" (which would lock the
+  // team's open steps): the board gets the same unavailable card.
+  it("renders the unavailable card when the team-progress read fails", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      getSession.mockResolvedValue({ user: { id: ALICE_ID, login: "alice" } });
+      listChallenges.mockResolvedValue(baseChallenges);
+      storyMocks.listStories.mockResolvedValue([op]);
+      storyMocks.getTeamClassicSolvedIds.mockRejectedValue(new Error("classic team read failed: NOAUTH"));
+      const html = renderToStaticMarkup(await FlagsPage());
+      expect(html).toMatch(/challenges are unavailable right now/i);
+      expect(html).not.toContain("??? — step 2 of 2");
+      expect(html).not.toContain("Solved one");
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it("opens the next step once the team has solved the one before it", async () => {
     getSession.mockResolvedValue({ user: { id: ALICE_ID, login: "alice" } });
     listChallenges.mockResolvedValue(baseChallenges);

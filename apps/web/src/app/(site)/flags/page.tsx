@@ -112,7 +112,18 @@ export default async function FlagsPage() {
   const hintIds = storedHintIds.filter((id) => visibleIds.has(id));
   // The team's solves decide which story steps are open; only read when a
   // story exists, and "nothing solved" for a signed-out visitor.
-  const teamSolved = stories.length > 0 && playerId ? await getTeamClassicSolvedIds(playerId) : new Set<string>();
+  // A failed read here gets the same "unavailable" card as the board's own
+  // reads: never "nothing solved", which would show the team's open steps
+  // as locked.
+  const teamSolvedOrNull =
+    stories.length > 0 && playerId
+      ? await getTeamClassicSolvedIds(playerId).catch((err: unknown) => {
+          console.error("flags page: team progress read failed:", errorLabel(err));
+          return null;
+        })
+      : new Set<string>();
+  const boardUnavailable = classicData === null || teamSolvedOrNull === null;
+  const teamSolved = teamSolvedOrNull ?? new Set<string>();
 
   const mod = modules.find((m) => m.id === "classic");
   const moduleTitle = mod?.title ?? DEFAULT_TITLE;
@@ -204,7 +215,7 @@ export default async function FlagsPage() {
           whose challenges haven't been authored yet. */}
       <div className="flex flex-col gap-4">
         {progress && <p className="text-sm text-zinc-400">{progress}</p>}
-        {classicData === null ? (
+        {boardUnavailable ? (
           <ModuleEmptyState message="The challenges are unavailable right now. Try again shortly." authoring={null} />
         ) : challenges.length === 0 ? (
           <ModuleEmptyState

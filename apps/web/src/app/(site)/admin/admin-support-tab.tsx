@@ -188,7 +188,7 @@ export function unlinkGithubConfirm(detail: Pick<UserDetail, "id" | "name" | "gi
 }
 
 /** Whether the card offers Unlink GitHub: a recorded link, or a GitHub
- *  account row a refused link left behind with no link (#769). */
+ *  account row a refused link left behind with no link. */
 export function canUnlinkGithub(detail: Pick<UserDetail, "github" | "githubAccount">): boolean {
   return detail.github !== null || detail.githubAccount;
 }

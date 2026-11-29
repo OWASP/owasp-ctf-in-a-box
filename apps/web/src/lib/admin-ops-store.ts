@@ -141,7 +141,7 @@ export type UserDetail = {
    *  `linkedAt` is epoch ms, null for a link written without a time. */
   github: { login: string; linkedAt: number | null } | null;
   /** True when the player has a `github` account row, with or without a
-   *  recorded link. A link refused at its callback (#769) leaves a row and no
+   *  recorded link. A link refused at its callback leaves a row and no
    *  link, and only Unlink GitHub removes it. */
   githubAccount: boolean;
   /** True when no key anywhere mentions this player — a signed-in player

@@ -671,6 +671,11 @@ export async function getViewerHints(login: string): Promise<ViewerHints> {
     ["SMEMBERS", userHintsKey(login)],
     ["HGET", HINTS_SPENT_KEY, login],
   ]);
+  // A per-command error throws like a transport failure: read as data it
+  // would be "owns nothing, spent 0", which offers an owner their own hint
+  // as unbought and overstates their net score.
+  const failed = members.error ?? spentRes.error;
+  if (failed) throw new Error(`viewer hint read failed: ${failed}`);
   const owned = (Array.isArray(members.result) ? (members.result as string[]) : []).flatMap((member) => {
     const slash = member.indexOf("/");
     if (slash === -1) return [];
@@ -682,9 +687,10 @@ export async function getViewerHints(login: string): Promise<ViewerHints> {
   const purchased: ViewerHints["purchased"] = {};
   const classic: ViewerHints["classic"] = {};
   if (owned.length > 0) {
-    const texts = (await upstashPipeline(owned.map(({ target, id }) => ["HGET", hintHashKey(target), id]))).map(
-      ({ result }) => (typeof result === "string" && result ? result : null),
-    );
+    const replies = await upstashPipeline(owned.map(({ target, id }) => ["HGET", hintHashKey(target), id]));
+    const textError = replies.find((r) => r.error)?.error;
+    if (textError) throw new Error(`viewer hint text read failed: ${textError}`);
+    const texts = replies.map(({ result }) => (typeof result === "string" && result ? result : null));
     owned.forEach(({ target, id }, i) => {
       const text = texts[i];
       // A hint deleted after purchase just drops out of the reveal list.

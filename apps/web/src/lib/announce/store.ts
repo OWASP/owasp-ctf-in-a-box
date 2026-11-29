@@ -1010,13 +1010,18 @@ return 1
 /** Cancels an entry nobody will deliver: pending, or failed with attempts
  *  remaining, becomes skipped. A conditional write, so it cannot overwrite a
  *  terminal sent/skipped result, and it drops the lease so a stalled worker's
- *  later completion fails its token check instead of resurrecting the entry. */
+ *  later completion fails its token check instead of resurrecting the entry.
+ *  ARGV[2] '1' (a switch-off or webhook clear) leaves a leased entry alone
+ *  and returns 2: its POST may already be on the wire, cancelling it cannot
+ *  stop the post, and skipping it would record a delivered pause as skipped
+ *  and let forgetUnpostedPause drop the resume it owes. */
 export const OUTBOX_SKIP_SCRIPT = `
 local raw = redis.call('HGET', KEYS[1], ARGV[1])
 if not raw then return 0 end
 local ok, e = pcall(cjson.decode, raw)
 if not ok or type(e) ~= 'table' then return 0 end
 if e.status ~= 'pending' and e.status ~= 'failed' then return 0 end
+if ARGV[2] == '1' and redis.call('EXISTS', KEYS[2]) == 1 then return 2 end
 e.status = 'skipped'
 redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(e))
 redis.call('DEL', KEYS[2])
@@ -1231,6 +1236,7 @@ async function cancelOutboxEntriesFor(kinds: readonly AnnouncementKind[]): Promi
       ANNOUNCE_OUTBOX_KEY,
       `${ANNOUNCE_LEASE_PREFIX}${id}`,
       id,
+      "1",
     ]),
   );
   for (const res of results) {
@@ -1250,7 +1256,11 @@ async function cancelOutboxEntriesFor(kinds: readonly AnnouncementKind[]): Promi
  *  write is a revision-fenced CAS (STATE_CAS_SCRIPT): a tick that observed a
  *  newer edge since the read wins, and this re-reads against it. A failed
  *  read or a CAS that never converges THROWS, so the switch write that
- *  called it does not land with the stale bit in place. */
+ *  called it does not land with the stale bit in place.
+ *
+ *  A latest pause still `pending` under a live lease is mid-delivery (the
+ *  cancellation leaves leased entries alone): its POST may land, so the bit
+ *  stays and the resume is still owed. */
 async function forgetUnpostedPause(): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const observed = await readStatePackStrictWithRev(ANNOUNCE_LIFECYCLE_KEY);
@@ -1260,6 +1270,11 @@ async function forgetUnpostedPause(): Promise<void> {
     const pauses = await parseOutboxEntries((e) => e.kind === "pause");
     const latest = pauses[pauses.length - 1];
     if (!latest || latest.entry.status === "sent") return;
+    if (latest.entry.status === "pending") {
+      const [lease] = await upstashPipeline([["GET", `${ANNOUNCE_LEASE_PREFIX}${latest.id}`]]);
+      if (lease.error) throw new Error(`pause lease read failed: ${lease.error}`);
+      if (lease.result !== null && lease.result !== undefined) return;
+    }
     const next = encodeLifecycleState({ ...prev, announced: false });
     const cas = await stateCompareSet(ANNOUNCE_LIFECYCLE_KEY, expected, next, [], observed.rev);
     if (cas.code !== 0) return;

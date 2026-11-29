@@ -914,7 +914,14 @@ describe("status", () => {
 describe("an unposted pause owes no resume", () => {
   // A small Redis stand-in for the lifecycle pack, its revision and the
   // outbox, so the switch-off path runs its real reads, skips and CAS.
-  type Fake = { pack: string | null; rev: number; outbox: Map<string, OutboxEntry>; casCalls: number; loseCas: boolean };
+  type Fake = {
+    pack: string | null;
+    rev: number;
+    outbox: Map<string, OutboxEntry>;
+    leases: Set<string>;
+    casCalls: number;
+    loseCas: boolean;
+  };
   let fake: Fake;
 
   const pauseEntry = (seq: number, status: OutboxEntry["status"]): OutboxEntry => ({
@@ -929,7 +936,7 @@ describe("an unposted pause owes no resume", () => {
   });
 
   beforeEach(() => {
-    fake = { pack: "v2|L1P1C0A1", rev: 7, outbox: new Map(), casCalls: 0, loseCas: false };
+    fake = { pack: "v2|L1P1C0A1", rev: 7, outbox: new Map(), leases: new Set(), casCalls: 0, loseCas: false };
     mocks.upstashPipeline.mockImplementation(async (commands) =>
       commands.map((cmd) => {
         if (cmd[0] === "GET" && cmd[1] === ANNOUNCE_LIFECYCLE_KEY) return { result: fake.pack };
@@ -937,8 +944,12 @@ describe("an unposted pause owes no resume", () => {
         if (cmd[0] === "HGETALL" && cmd[1] === ANNOUNCE_OUTBOX_KEY) {
           return { result: [...fake.outbox].flatMap(([id, e]) => [id, JSON.stringify(e)]) };
         }
+        if (cmd[0] === "GET" && String(cmd[1]).startsWith("ctf:announce:lease:")) {
+          return { result: fake.leases.has(String(cmd[1]).slice("ctf:announce:lease:".length)) ? "token" : null };
+        }
         if (cmd[0] === "EVAL" && cmd[1] === OUTBOX_SKIP_SCRIPT) {
           const id = String(cmd[5]);
+          if (cmd[6] === "1" && fake.leases.has(id)) return { result: 2 };
           const e = fake.outbox.get(id);
           if (e && (e.status === "pending" || e.status === "failed")) fake.outbox.set(id, { ...e, status: "skipped" });
           return { result: 1 };
@@ -1010,6 +1021,23 @@ describe("an unposted pause owes no resume", () => {
     await updateAnnounceConfig(ADMIN, { milestones: false });
     expect(fake.casCalls).toBe(0);
     expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("leaves a pause whose delivery is in flight alone, and keeps the resume it may owe", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    fake.leases.add("p1");
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.outbox.get("p1")?.status).toBe("pending");
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("the cancellation asks the skip script to spare leased entries", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    const skips = mocks.upstashPipeline.mock.calls.flatMap(([cmds]) => cmds).filter((c) => c[0] === "EVAL" && c[1] === OUTBOX_SKIP_SCRIPT);
+    expect(skips.length).toBeGreaterThan(0);
+    expect(skips.every((c) => c[6] === "1")).toBe(true);
   });
 
   it("clearing the webhook clears the marker of the pause it cancelled", async () => {

@@ -109,6 +109,13 @@ function classicReadFailed(err: unknown): null {
   return null;
 }
 
+/** A failed hint read: the net score cannot be known without the spend, so
+ *  it is withheld rather than shown with no penalty subtracted. */
+function hintsReadFailed(err: unknown): null {
+  console.error(`profile: hint read failed: ${errorLabel(err)}`);
+  return null;
+}
+
 /** The viewer's own progress page: the shared leaderboard pipeline for the
  *  totals, plus the per-item reads no list row carries — the viewer's solve
  *  records and their team's story locks — which set the classic reachable
@@ -180,7 +187,7 @@ export default async function ProfilePage({
     await Promise.all([
       getLeaderboardSource().then((source) => source.getUser(playerId)),
       getViewerTeam(playerId),
-      getViewerHints(playerId),
+      getViewerHints(playerId).catch(hintsReadFailed),
       // A failed counter read leaves the quiz unavailable and its points out
       // of the total, as the public board does with the same failure
       // (module-contributions), so the two still agree.
@@ -253,7 +260,10 @@ export default async function ProfilePage({
   // Netting scorer points alone (the old form) made hints free whenever the
   // spend exceeded scorer points — every classic- or quiz-heavy
   // contestant.
-  const netPoints = Math.max(0, (profile?.points ?? 0) + quizPoints + classicPoints - viewerHints.spent);
+  // Null when the hint spend could not be read: the header then draws no bar
+  // or "of M" label, and the points tile shows a dash.
+  const netPoints =
+    viewerHints === null ? null : Math.max(0, (profile?.points ?? 0) + quizPoints + classicPoints - viewerHints.spent);
   // The bar's denominator covers every enabled module, because its numerator
   // does: netPoints already includes quiz and classic. Dividing an all-module
   // numerator by secure-development's maxPoints alone (the old behaviour) let
@@ -393,14 +403,14 @@ export default async function ProfilePage({
   // maxPoints 0 — fall back to patched/total so the bar still means something.
   const progressPct =
     maxPointsAllModules > 0
-      ? Math.min(100, (netPoints / maxPointsAllModules) * 100)
+      ? Math.min(100, ((netPoints ?? 0) / maxPointsAllModules) * 100)
       : challengeCount > 0
         ? (patchedCount / challengeCount) * 100
         : 0;
   // Whichever numerator actually drove progressPct above — points when the
   // bar has point data, the patched count when it fell back — so the fill
   // floor triggers exactly when there is genuine nonzero progress to show.
-  const progressValue = maxPointsAllModules > 0 ? netPoints : patchedCount;
+  const progressValue = maxPointsAllModules > 0 ? (netPoints ?? 0) : patchedCount;
 
   const moduleProgress = buildModuleProgress(moduleInput);
   const classicOffBoard = offBoardClassicPoints(moduleInput);
@@ -414,7 +424,7 @@ export default async function ProfilePage({
     name: player.name,
     image: player.image,
     team: effectiveTeam,
-    points: netPoints,
+    points: netPoints ?? 0,
     patched: profile?.patched ?? 0,
     failed: profile?.failed ?? 0,
     total: profile?.total ?? 0,
@@ -510,7 +520,7 @@ export default async function ProfilePage({
               </span>
             )}
           </div>
-          {maxPointsAllModulesOrNull === null ? (
+          {maxPointsAllModulesOrNull === null || netPoints === null ? (
             <p className="mt-3 text-xs text-muted">Event progress is unavailable right now.</p>
           ) : (
             <>
@@ -526,7 +536,7 @@ export default async function ProfilePage({
                   percentage itself falls back to. */}
               <p className="mt-1.5 font-mono text-[11px] tabular-nums text-muted">
                 {maxPointsAllModules > 0
-                  ? `${netPoints.toLocaleString("en-US")} of ${maxPointsAllModules.toLocaleString("en-US")} pts available`
+                  ? `${(netPoints ?? 0).toLocaleString("en-US")} of ${maxPointsAllModules.toLocaleString("en-US")} pts available`
                   : challengeCount > 0
                     ? `${patchedCount} of ${challengeCount} done`
                     : null}

@@ -140,6 +140,29 @@ describe("/profile with Jeopardy unavailable", () => {
     expect(html).not.toContain("pts available");
   });
 
+  // The same outage usually fails the hint read too: the page must still
+  // render identity and the contained Jeopardy block, and withhold the net
+  // score rather than show it with no hint spend subtracted.
+  it("still renders when the hint read fails alongside the Jeopardy read", async () => {
+    getViewerHints.mockRejectedValue(new Error("viewer hint read failed: NOAUTH"));
+    const html = renderToStaticMarkup(await ProfilePage());
+    expect(html).toContain(">ada<");
+    expect(html).toContain("/ 6 patched");
+    expect(html).toContain("Progress is unavailable right now.");
+    expect(html).toContain("points unavailable");
+    expect(html).not.toContain("pts available");
+  });
+
+  it("withholds the net score when only the hint read fails", async () => {
+    listChallenges.mockResolvedValue(CHALLENGES);
+    getViewerHints.mockRejectedValue(new Error("viewer hint read failed: NOAUTH"));
+    const html = renderToStaticMarkup(await ProfilePage());
+    expect(html).toContain("Robots Only");
+    expect(html).toContain("points unavailable");
+    expect(html).toContain("Event progress is unavailable right now.");
+    expect(html).not.toContain("pts available");
+  });
+
   it("contains a failed viewer read the same way", async () => {
     listChallenges.mockResolvedValue(CHALLENGES);
     getViewerClassic.mockRejectedValue(new Error("classic viewer read failed: NOAUTH"));

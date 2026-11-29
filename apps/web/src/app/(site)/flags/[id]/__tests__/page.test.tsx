@@ -333,6 +333,16 @@ describe("challenge page with a failed store read", () => {
     expect(firstOpen.recordFirstOpen).not.toHaveBeenCalled();
   });
 
+  it("gives a stored and an unknown id the same card when the visibility read fails", async () => {
+    const readFails = new Error("classic challenge read failed: NOAUTH");
+    listChallenges.mockResolvedValueOnce([record]).mockRejectedValueOnce(readFails);
+    const known = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    listChallenges.mockResolvedValueOnce([record]).mockRejectedValueOnce(readFails);
+    const unknown = renderToStaticMarkup(await ClassicChallengePage(params("nope")));
+    expect(known).toMatch(/this challenge is unavailable right now/i);
+    expect(unknown).toBe(known);
+  });
+
   it("withholds the challenge when the viewer read fails, rather than offering it as unsolved", async () => {
     getViewerClassic.mockRejectedValue(new Error("classic viewer read failed: NOAUTH"));
     const html = renderToStaticMarkup(await ClassicChallengePage(params("c1")));

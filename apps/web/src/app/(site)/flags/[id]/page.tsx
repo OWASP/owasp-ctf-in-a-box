@@ -127,8 +127,6 @@ export default async function ClassicChallengePage({ params }: { params: Promise
   );
   if (classicData === null) return unavailable();
   const [challenges, viewerClassic] = classicData;
-  const challenge = challenges.find((c) => c.id === challengeId);
-  if (!challenge) notFound();
   // #463/#186: the shared visibility answer — the attachment download route
   // asks the same one. A locked story step is a 404, the same as an unknown
   // id: its page must reveal nothing, not even that it exists. An admin
@@ -137,7 +135,9 @@ export default async function ClassicChallengePage({ params }: { params: Promise
   // not yet released), marked as such; to a contestant it is a 404.
   // The check reads the catalogue and the stories again; a failure there gets
   // the same card, while `notFound()` stays outside the catch so a missing or
-  // locked answer is still a 404.
+  // locked answer is still a 404. It runs BEFORE the existence check below,
+  // so on that failure a stored id and an unknown one get the same card and
+  // the page says nothing about which ids exist.
   let visibility: Awaited<ReturnType<typeof classicVisibility>>;
   try {
     visibility = await classicVisibility(player, challengeId);
@@ -146,6 +146,8 @@ export default async function ClassicChallengePage({ params }: { params: Promise
     return unavailable();
   }
   if (visibility.state !== "visible") notFound();
+  const challenge = challenges.find((c) => c.id === challengeId);
+  if (!challenge) notFound();
   // When this contestant first opened it: the start of Insights'
   // open-to-solve time. Never for a visitor, an admin preview, or an admin
   // looking at a hidden challenge; a failed write is logged, not thrown.

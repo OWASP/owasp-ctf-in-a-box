@@ -1095,6 +1095,9 @@ The four switches cover five announcement kinds:
   unclosed event that enters a held pause posts "Scoring is paused"; lifting
   that pause posts "Scoring resumed" once. A pause that begins while scoring
   is already closed is never announced, so lifting it later posts nothing.
+  Turning this switch off (or clearing the webhook) before a pause has
+  posted cancels it, and the resume it would have owed is forgotten too: the
+  channel never sees a "resumed" for a pause it was never told about.
 - **Remaining-time checks** — posts a "Time check" at each mark in **Marks
   before close** (default `1h, 15m`; each at least `1m`, at most `7d`, up to
   10 comma-separated marks). Marks post only while the event is launched,
@@ -1102,6 +1105,9 @@ The four switches cover five announcement kinds:
   claims them all but sends **one** check with the current time left, so a
   restart, a duplicate tick or turning the switch on mid-event cannot burst a
   backlog. Moving **Scoring closes** re-arms the marks for the new close.
+  A check still waiting to post when scoring closes (Discord was failing and
+  it was retrying) is dropped rather than posting a countdown to a window
+  that has shut.
 
 Each switch also offers **Preview**, which renders the live message format
 with sample data without reading the webhook or sending anything.

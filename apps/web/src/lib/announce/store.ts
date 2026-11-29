@@ -280,11 +280,23 @@ export async function updateAnnounceConfig(actor: AuditActor, patch: DiscordConf
       ...epochFields,
     ]);
   }
+  // After the switch-off, never before: the patch moves the pause epoch, so
+  // no sweep can start delivering the pause once forgetUnpostedPause reads.
+  // Its failure is reported only after the audit: the switch write landed.
+  let forgetError: unknown = null;
+  if (disabledKinds.includes("pause")) {
+    try {
+      await forgetUnpostedPause();
+    } catch (err) {
+      forgetError = err;
+    }
+  }
   if (Object.keys(changed).length > 0) {
     // The patch's values are all public prefs — no secret can be in here —
     // so recording them is safe and useful; the webhook URL never is.
     await writeAdminAudit(actor, "announce-config", changed);
   }
+  if (forgetError !== null) throw forgetError;
   // The response is the fresh read with this patch overlaid: the overlay
   // makes the returned config reflect what the caller just saved even if the
   // read back FAILS (getAnnounceConfig throws on a failed read), so a
@@ -326,7 +338,16 @@ export async function setAnnounceWebhook(actor: AuditActor, raw: unknown): Promi
     // webhook in place instead of clearing it with retryable entries queued.
     await cancelOutboxEntriesFor(ANNOUNCEMENT_KINDS);
     await upstashEval(WEBHOOK_CLEAR_SCRIPT, [DISCORD_WEBHOOK_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY], []);
+    // After the clear: the new generation stops any further claim on the
+    // pause. The clear landed, so it is audited before a failure is reported.
+    let forgetError: unknown = null;
+    try {
+      await forgetUnpostedPause();
+    } catch (err) {
+      forgetError = err;
+    }
     await writeAdminAudit(actor, "announce-webhook", { state: "cleared" });
+    if (forgetError !== null) throw forgetError;
     return { webhookConfigured: false };
   }
   const checked = checkDiscordWebhookUrl(raw);
@@ -446,6 +467,7 @@ export async function claimLedgerFieldsAndEnqueue(
   kindEpoch: number,
   id: string,
   payload: unknown,
+  expiresAt?: number,
 ): Promise<boolean> {
   if (fields.length === 0) return false;
   const entry: OutboxEntry = {
@@ -454,6 +476,7 @@ export async function claimLedgerFieldsAndEnqueue(
     at: new Date().toISOString(),
     n: 0,
     status: "pending",
+    ...(typeof expiresAt === "number" ? { expiresAt } : {}),
     webhookGeneration,
     kindEpoch,
   };
@@ -859,6 +882,11 @@ export type OutboxEntry = {
    *  ANNOUNCE_RETRY_DELAYS_MS. Absent on entries that never failed, and on
    *  ones written before it existed, which are due at once. */
   triedAt?: number;
+  /** Epoch ms after which the entry is no longer true and must not post. Set
+   *  on a milestone (the scoring close it counts down to): its "time left" is
+   *  fixed at enqueue, and a retry backoff can carry it past the close.
+   *  Absent means the entry never goes stale. */
+  expiresAt?: number;
   webhookGeneration: number;
   kindEpoch: number;
 };
@@ -1001,13 +1029,18 @@ return 1
 /** Cancels an entry nobody will deliver: pending, or failed with attempts
  *  remaining, becomes skipped. A conditional write, so it cannot overwrite a
  *  terminal sent/skipped result, and it drops the lease so a stalled worker's
- *  later completion fails its token check instead of resurrecting the entry. */
+ *  later completion fails its token check instead of resurrecting the entry.
+ *  ARGV[2] '1' (a switch-off or webhook clear) leaves a leased entry alone
+ *  and returns 2: its POST may already be on the wire, cancelling it cannot
+ *  stop the post, and skipping it would record a delivered pause as skipped
+ *  and let forgetUnpostedPause drop the resume it owes. */
 export const OUTBOX_SKIP_SCRIPT = `
 local raw = redis.call('HGET', KEYS[1], ARGV[1])
 if not raw then return 0 end
 local ok, e = pcall(cjson.decode, raw)
 if not ok or type(e) ~= 'table' then return 0 end
 if e.status ~= 'pending' and e.status ~= 'failed' then return 0 end
+if ARGV[2] == '1' and redis.call('EXISTS', KEYS[2]) == 1 then return 2 end
 e.status = 'skipped'
 redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(e))
 redis.call('DEL', KEYS[2])
@@ -1120,13 +1153,24 @@ export async function setAnnounceCooldown(ms: number): Promise<void> {
   }
 }
 
-/** Cancels an unclaimed entry (switch off, webhook cleared, local queue
- *  overflow) as skipped. The script is conditional on a non-terminal status,
- *  so it cannot overwrite a delivery another worker already recorded. */
-export async function outboxSkip(id: string): Promise<void> {
+/** Cancels an entry as skipped. The script is conditional on a non-terminal
+ *  status, so it cannot overwrite a delivery another worker already recorded.
+ *  `spareLeased` leaves an entry alone while someone holds its lease: pass it
+ *  for an entry this caller has not claimed (a stale or expired candidate),
+ *  whose POST another replica may have on the wire. Omit it only for entries
+ *  this caller leased itself. */
+export async function outboxSkip(id: string, spareLeased = false): Promise<void> {
   try {
     const [res] = await upstashPipeline([
-      ["EVAL", OUTBOX_SKIP_SCRIPT, 2, ANNOUNCE_OUTBOX_KEY, `${ANNOUNCE_LEASE_PREFIX}${id}`, id],
+      [
+        "EVAL",
+        OUTBOX_SKIP_SCRIPT,
+        2,
+        ANNOUNCE_OUTBOX_KEY,
+        `${ANNOUNCE_LEASE_PREFIX}${id}`,
+        id,
+        ...(spareLeased ? ["1"] : []),
+      ],
     ]);
     if (res.error) console.error("[announce] outbox skip failed:", adminErrorLabel(new Error(res.error)));
   } catch (err) {
@@ -1222,11 +1266,68 @@ async function cancelOutboxEntriesFor(kinds: readonly AnnouncementKind[]): Promi
       ANNOUNCE_OUTBOX_KEY,
       `${ANNOUNCE_LEASE_PREFIX}${id}`,
       id,
+      "1",
     ]),
   );
   for (const res of results) {
     if (res.error) throw new Error(`outbox cancel failed: ${res.error}`);
   }
+}
+
+/** Clears the lifecycle state's `announced` bit when the pause it records was
+ *  never posted: the latest pause entry in the outbox is not `sent` (a switch
+ *  or webhook cancellation skipped it, or it ran out of attempts). That bit
+ *  is what makes the next unfreeze post a resume, and a resume for a hold the
+ *  channel never heard of is an orphan. A posted pause keeps the bit, so the
+ *  resume it owes still goes out.
+ *
+ *  Callers run it AFTER the switch-off or webhook clear, which move the epoch
+ *  or generation every claim checks: from then on an unleased pause can never
+ *  be posted, so clearing for it is safe. Decided from the outbox rather than
+ *  from what this save cancelled, so a retried save still clears it. The
+ *  write is a revision-fenced CAS (STATE_CAS_SCRIPT): a tick that observed a
+ *  newer edge since the read wins, and this re-reads against it. A failed
+ *  read or a CAS that never converges THROWS, so the save reports the
+ *  failure and the organizer's retry, which repeats the write and this
+ *  clear, settles it.
+ *
+ *  A latest pause still `pending` or `failed` under a live lease is
+ *  mid-delivery, a first attempt or a retry (the cancellation leaves leased
+ *  entries alone): its POST may land, so the bit stays and the resume is
+ *  still owed. */
+async function forgetUnpostedPause(): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const observed = await readStatePackStrictWithRev(ANNOUNCE_LIFECYCLE_KEY);
+    const expected = observed.pack ?? "";
+    const prev = decodeLifecycleState(expected);
+    if (!prev?.announced) return;
+    const pauses = await parseOutboxEntries((e) => e.kind === "pause");
+    const latest = pauses[pauses.length - 1];
+    if (!latest || latest.entry.status === "sent") return;
+    // The scan above can predate a completion. Read the lease FIRST and the
+    // entry after it, in that order: a completion needs the lease, so once
+    // the lease reads absent and the entry still is not `sent`, nothing can
+    // complete later (the caller's write already blocks new claims).
+    const [lease, fresh] = await upstashPipeline([
+      ["GET", `${ANNOUNCE_LEASE_PREFIX}${latest.id}`],
+      ["HGET", ANNOUNCE_OUTBOX_KEY, latest.id],
+    ]);
+    if (lease.error) throw new Error(`pause lease read failed: ${lease.error}`);
+    if (fresh.error) throw new Error(`pause entry read failed: ${fresh.error}`);
+    const leased = lease.result !== null && lease.result !== undefined;
+    let freshStatus: OutboxStatus | null = null;
+    try {
+      freshStatus = typeof fresh.result === "string" ? (JSON.parse(fresh.result) as OutboxEntry).status : null;
+    } catch {
+      freshStatus = null;
+    }
+    if (freshStatus === "sent") return;
+    if (leased && (freshStatus === "pending" || freshStatus === "failed")) return;
+    const next = encodeLifecycleState({ ...prev, announced: false });
+    const cas = await stateCompareSet(ANNOUNCE_LIFECYCLE_KEY, expected, next, [], observed.rev);
+    if (cas.code !== 0) return;
+  }
+  throw new Error("lifecycle pause marker clear did not converge");
 }
 
 /** Drops entries the sweeps should stop touching: sent ones older than the
@@ -1238,17 +1339,24 @@ export async function outboxPrune(retentionMs: number = 24 * 3_600_000, nowMs: n
     if (res.error) throw new Error(res.error);
     const flat = Array.isArray(res.result) ? (res.result as string[]) : [];
     const drop: string[] = [];
+    const parsed: { id: string; entry: OutboxEntry }[] = [];
     for (let i = 0; i < flat.length; i += 2) {
       const id = flat[i];
       const raw = flat[i + 1];
       if (typeof id !== "string" || typeof raw !== "string") continue;
-      let entry: OutboxEntry;
       try {
-        entry = JSON.parse(raw) as OutboxEntry;
+        parsed.push({ id, entry: JSON.parse(raw) as OutboxEntry });
       } catch {
         drop.push(id);
-        continue;
       }
+    }
+    // The latest pause entry stays whatever its status: it is the evidence
+    // forgetUnpostedPause reads to tell a posted pause from a cancelled one,
+    // and a save retried after a failed marker clear must still find it.
+    const pauses = parsed.filter(({ entry }) => entry.kind === "pause").sort(compareOutboxOrder);
+    const latestPauseId = pauses.length > 0 ? pauses[pauses.length - 1].id : null;
+    for (const { id, entry } of parsed) {
+      if (id === latestPauseId) continue;
       const atMs = Date.parse(entry.at);
       if (!Number.isFinite(atMs)) {
         drop.push(id);

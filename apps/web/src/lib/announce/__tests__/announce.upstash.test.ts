@@ -448,6 +448,27 @@ describe.skipIf(!liveConfigured)("announce CAS + claims (live Redis)", () => {
     await upstashPipeline([["DEL", OUTBOX_KEY, CLAIM_LEASE_KEY]]);
   });
 
+  it("OUTBOX_SKIP_SCRIPT with the spare-leased flag leaves an in-flight entry and its lease alone", async () => {
+    const pending = { kind: "pause", payload: {}, at: new Date().toISOString(), n: 0, status: "pending" };
+    await upstashPipeline([
+      ["DEL", OUTBOX_KEY, CLAIM_LEASE_KEY],
+      ["HSET", OUTBOX_KEY, `${RUN}-spare-leased`, JSON.stringify(pending), `${RUN}-spare-free`, JSON.stringify(pending)],
+      ["SET", CLAIM_LEASE_KEY, `${RUN}-spare-owner`, "PX", 90_000, "NX"],
+    ]);
+    const leased = await upstashEval(OUTBOX_SKIP_SCRIPT, [OUTBOX_KEY, CLAIM_LEASE_KEY], [`${RUN}-spare-leased`, "1"]);
+    expect(leased).toBe(2);
+    const free = await upstashEval(OUTBOX_SKIP_SCRIPT, [OUTBOX_KEY, `ctf:announce:lease:${RUN}-spare-free`], [`${RUN}-spare-free`, "1"]);
+    expect(free).toBe(1);
+    const [leasedRaw, freeRaw, lease] = await upstashPipeline([
+      ["HGET", OUTBOX_KEY, `${RUN}-spare-leased`],
+      ["HGET", OUTBOX_KEY, `${RUN}-spare-free`],
+      ["GET", CLAIM_LEASE_KEY],
+    ]);
+    expect(JSON.parse(String(leasedRaw.result)).status).toBe("pending");
+    expect(JSON.parse(String(freeRaw.result)).status).toBe("skipped");
+    expect(lease.result).toBe(`${RUN}-spare-owner`);
+  });
+
   it("OUTBOX_SKIP_SCRIPT cancels pending/failed entries but never a terminal one", async () => {
     const base = { kind: "launch", payload: {}, at: new Date().toISOString() };
     const pending = { ...base, n: 0, status: "pending" };

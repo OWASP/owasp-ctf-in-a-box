@@ -28,7 +28,7 @@ import { describeDiscordFailure } from "@/lib/announce/discord-failure";
 import { errorLabel } from "@/lib/error-label";
 import type { AnnouncementKind } from "@/lib/discord-config";
 import type { DiscordMessage } from "./messages";
-import { compareOutboxOrder } from "./order";
+import { compareOutboxOrder, entryExpired } from "./order";
 import {
   announceCooldownMs,
   bumpStatus,
@@ -70,7 +70,7 @@ export async function enqueueLedgerAnnouncement(
   message: DiscordMessage,
   ledgerKey: string,
   fields: readonly string[],
-  captured: { webhookGeneration: number; kindEpoch: number },
+  captured: { webhookGeneration: number; kindEpoch: number; expiresAt?: number },
 ): Promise<boolean> {
   const id = newOutboxId(kind);
   const written = await claimLedgerFieldsAndEnqueue(
@@ -81,10 +81,28 @@ export async function enqueueLedgerAnnouncement(
     captured.kindEpoch,
     id,
     message,
+    ...(captured.expiresAt === undefined ? [] : [captured.expiresAt]),
   );
   if (!written) return false;
   scheduleFlush();
   return true;
+}
+
+/** Drops claimed entries whose expiry passed while the batch was being
+ *  claimed: the candidate check ran before the claims, and a slow claim can
+ *  carry a milestone past the close. outboxSkip also deletes the lease. */
+async function withoutExpired<T extends { item: { id: string; entry: OutboxEntry } }>(batch: T[]): Promise<T[]> {
+  // Each skip awaits Redis, so the clock is read again after any skip: the
+  // pass that returns is one that skipped nothing, with no wait before the
+  // POST.
+  let kept = batch;
+  for (;;) {
+    const nowMs = Date.now();
+    const expired = kept.filter((claimed) => entryExpired(claimed.item.entry, nowMs));
+    if (expired.length === 0) return kept;
+    for (const claimed of expired) await outboxSkip(claimed.item.id);
+    kept = kept.filter((claimed) => !expired.includes(claimed));
+  }
 }
 
 /** Arms the coalescing flush (one per replica; unref'd so it cannot hold a
@@ -160,9 +178,11 @@ export async function flush(): Promise<void> {
       if (item.entry.webhookGeneration > generation) continue;
       if (
         item.entry.webhookGeneration !== generation ||
-        item.entry.kindEpoch !== config.kindEpochs[item.entry.kind]
+        item.entry.kindEpoch !== config.kindEpochs[item.entry.kind] ||
+        entryExpired(item.entry, Date.now())
       ) {
-        await outboxSkip(item.id);
+        // Not claimed by this pass: another replica may be posting it.
+        await outboxSkip(item.id, true);
         continue;
       }
       // The claim script re-checks the switch atomically against the
@@ -174,11 +194,12 @@ export async function flush(): Promise<void> {
 
     for (let i = 0; i < candidates.length; i += PACK_EMBEDS) {
       const candidateBatch = candidates.slice(i, i + PACK_EMBEDS);
-      const batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
+      let batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
       for (const item of candidateBatch) {
         const token = await outboxClaim(item.id, item.entry);
         if (token) batch.push({ item, token });
       }
+      batch = await withoutExpired(batch);
       if (batch.length === 0) continue;
       const embeds = batch.flatMap(({ item }) => {
         const payload = item.entry.payload as DiscordMessage | null;
@@ -242,9 +263,11 @@ export async function flushRetries(): Promise<void> {
       if (item.entry.webhookGeneration > generation) continue;
       if (
         item.entry.webhookGeneration !== generation ||
-        item.entry.kindEpoch !== config.kindEpochs[item.entry.kind]
+        item.entry.kindEpoch !== config.kindEpochs[item.entry.kind] ||
+        entryExpired(item.entry, Date.now())
       ) {
-        await outboxSkip(item.id);
+        // Not claimed by this pass: another replica may be posting it.
+        await outboxSkip(item.id, true);
         continue;
       }
       // The claim script re-checks the switch atomically against the
@@ -255,11 +278,12 @@ export async function flushRetries(): Promise<void> {
     }
     for (let i = 0; i < candidates.length; i += PACK_EMBEDS) {
       const candidateBatch = candidates.slice(i, i + PACK_EMBEDS);
-      const batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
+      let batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
       for (const item of candidateBatch) {
         const token = await outboxClaim(item.id, item.entry);
         if (token) batch.push({ item, token });
       }
+      batch = await withoutExpired(batch);
       if (batch.length === 0) continue;
       const embeds = batch.flatMap(({ item }) => {
         const payload = item.entry.payload as DiscordMessage | null;

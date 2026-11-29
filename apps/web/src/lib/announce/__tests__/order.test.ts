@@ -6,7 +6,7 @@
 // suites cannot see this: only a comparison unit can pin the tie rules.
 
 import { describe, expect, it } from "vitest";
-import { compareOutboxOrder, type OrderedOutboxEntry } from "@/lib/announce/order";
+import { compareOutboxOrder, entryExpired, type OrderedOutboxEntry } from "@/lib/announce/order";
 import type { OutboxEntry } from "@/lib/announce/store";
 
 function item(id: string, fields: Partial<OutboxEntry>): OrderedOutboxEntry {
@@ -83,5 +83,16 @@ describe("compareOutboxOrder", () => {
     ];
     expect(sort(tied)).toEqual(["a", "b"]);
     expect(sort([...tied].reverse())).toEqual(["b", "a"]);
+  });
+});
+
+describe("entryExpired", () => {
+  it("is false before the expiry and true from it on", () => {
+    expect(entryExpired({ expiresAt: 1_000 }, 999)).toBe(false);
+    expect(entryExpired({ expiresAt: 1_000 }, 1_000)).toBe(true);
+  });
+
+  it("an entry with no expiry never expires", () => {
+    expect(entryExpired({}, Number.MAX_SAFE_INTEGER)).toBe(false);
   });
 });

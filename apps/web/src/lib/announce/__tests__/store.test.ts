@@ -57,6 +57,7 @@ import {
   updateAnnounceConfig,
   WEBHOOK_CLEAR_SCRIPT,
   WEBHOOK_TARGET_SCRIPT,
+  type OutboxEntry,
 } from "@/lib/announce/store";
 import {
   ANNOUNCE_COOLDOWN_KEY,
@@ -687,6 +688,15 @@ describe("outbox", () => {
     expect(cmd[3]).toBe(ANNOUNCE_OUTBOX_KEY);
     expect(cmd[4]).toBe("ctf:announce:lease:id-1");
     expect(cmd[5]).toBe("id-1");
+    expect(cmd).toHaveLength(6);
+  });
+
+  it("asks the script to spare a leased entry only when told to", async () => {
+    mocks.upstashPipeline.mockImplementation(async () => [{ result: 2 }]);
+    await outboxSkip("id-2", true);
+    const cmd = mocks.upstashPipeline.mock.calls[0][0][0];
+    expect(cmd[5]).toBe("id-2");
+    expect(cmd[6]).toBe("1");
   });
 
   it("logs and returns when outboxComplete encounters a read error", async () => {
@@ -762,7 +772,29 @@ describe("outbox", () => {
     // The prune reads HGETALL first and only then issues the HDELs, in a
     // second pipeline; assert on the one that carries them.
     const prune = mocks.upstashPipeline.mock.calls.map((call) => call[0]).find((cmds) => cmds.some((c) => c[0] === "HDEL")) ?? [];
-    expect(prune.filter((c) => c[0] === "HDEL").flatMap((c) => c.slice(2))).toEqual(["old-sent", "skipped", "garbage"]);
+    expect(
+      prune
+        .filter((c) => c[0] === "HDEL")
+        .flatMap((c) => c.slice(2))
+        .sort(),
+    ).toEqual(["garbage", "old-sent", "skipped"]);
+  });
+
+  it("keeps the latest pause entry whatever its status, and prunes older pauses as usual", async () => {
+    const old = new Date(Date.now() - 48 * 3_600_000).toISOString();
+    const flat = [
+      "pause-old",
+      JSON.stringify({ kind: "pause", payload: {}, at: old, seq: 1, n: 0, status: "skipped" }),
+      "pause-latest",
+      JSON.stringify({ kind: "pause", payload: {}, at: old, seq: 5, n: 0, status: "skipped" }),
+      "resume-skipped",
+      JSON.stringify({ kind: "resume", payload: {}, at: old, seq: 6, n: 0, status: "skipped" }),
+    ];
+    mocks.upstashPipeline.mockImplementation(async (commands) => commands.map((cmd) => (cmd[0] === "HGETALL" ? { result: flat } : { result: 1 })));
+    await outboxPrune();
+    const prune = mocks.upstashPipeline.mock.calls.map((call) => call[0]).find((cmds) => cmds.some((c) => c[0] === "HDEL")) ?? [];
+    const dropped = prune.filter((c) => c[0] === "HDEL").flatMap((c) => c.slice(2));
+    expect(dropped.sort()).toEqual(["pause-old", "resume-skipped"]);
   });
 });
 
@@ -885,5 +917,198 @@ describe("status", () => {
     const s = await readStatus();
     expect(s.pending).toBeNull();
     expect(s.lastError).toBe("x");
+  });
+});
+
+describe("an unposted pause owes no resume", () => {
+  // A small Redis stand-in for the lifecycle pack, its revision and the
+  // outbox, so the switch-off path runs its real reads, skips and CAS.
+  type Fake = {
+    pack: string | null;
+    rev: number;
+    outbox: Map<string, OutboxEntry>;
+    leases: Set<string>;
+    casCalls: number;
+    loseCas: boolean;
+    onLeaseRead?: () => void;
+  };
+  let fake: Fake;
+
+  const pauseEntry = (seq: number, status: OutboxEntry["status"]): OutboxEntry => ({
+    kind: "pause",
+    payload: {},
+    at: "2026-11-28T12:00:00.000Z",
+    seq,
+    n: status === "failed" ? 1 : 0,
+    status,
+    webhookGeneration: 0,
+    kindEpoch: 0,
+  });
+
+  beforeEach(() => {
+    fake = { pack: "v2|L1P1C0A1", rev: 7, outbox: new Map(), leases: new Set(), casCalls: 0, loseCas: false };
+    mocks.upstashPipeline.mockImplementation(async (commands) =>
+      commands.map((cmd) => {
+        if (cmd[0] === "GET" && cmd[1] === ANNOUNCE_LIFECYCLE_KEY) return { result: fake.pack };
+        if (cmd[0] === "GET" && cmd[1] === ANNOUNCE_LIFECYCLE_REV_KEY) return { result: String(fake.rev) };
+        if (cmd[0] === "HGETALL" && cmd[1] === ANNOUNCE_OUTBOX_KEY) {
+          return { result: [...fake.outbox].flatMap(([id, e]) => [id, JSON.stringify(e)]) };
+        }
+        if (cmd[0] === "GET" && String(cmd[1]).startsWith("ctf:announce:lease:")) {
+          fake.onLeaseRead?.();
+          return { result: fake.leases.has(String(cmd[1]).slice("ctf:announce:lease:".length)) ? "token" : null };
+        }
+        if (cmd[0] === "HGET" && cmd[1] === ANNOUNCE_OUTBOX_KEY) {
+          const e = fake.outbox.get(String(cmd[2]));
+          return { result: e ? JSON.stringify(e) : null };
+        }
+        if (cmd[0] === "EVAL" && cmd[1] === OUTBOX_SKIP_SCRIPT) {
+          const id = String(cmd[5]);
+          if (cmd[6] === "1" && fake.leases.has(id)) return { result: 2 };
+          const e = fake.outbox.get(id);
+          if (e && (e.status === "pending" || e.status === "failed")) fake.outbox.set(id, { ...e, status: "skipped" });
+          return { result: 1 };
+        }
+        return { result: cmd[0] === "GET" ? null : [] };
+      }),
+    );
+    mocks.upstashEval.mockImplementation(async (script: string, _keys: string[], args: (string | number)[]) => {
+      if (script === STATE_CAS_SCRIPT) {
+        fake.casCalls += 1;
+        const [expected, next, rev] = args.map(String);
+        if (fake.loseCas) {
+          // Another observer advanced the pack between our read and our swap.
+          fake.rev += 1;
+          return [0, 0, fake.pack ?? ""];
+        }
+        if (rev !== String(fake.rev) || expected !== (fake.pack ?? "")) return [0, 0, fake.pack ?? ""];
+        fake.pack = next;
+        fake.rev += 1;
+        return [1, 1, expected];
+      }
+      return 0;
+    });
+  });
+
+  it("turning the pause switch off clears the marker of a pause it cancelled before posting", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.outbox.get("p1")?.status).toBe("skipped");
+    expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("the clear is revision-fenced: it swaps against the revision it read", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    const cas = mocks.upstashEval.mock.calls.find(([script]) => script === STATE_CAS_SCRIPT);
+    expect(cas?.[2]).toEqual(["v2|L1P1C0A1", "v2|L1P1C0A0", "7"]);
+  });
+
+  it("keeps the marker when the pause was posted, so its resume still goes out", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "sent"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("judges by the latest pause, not an older one that was posted", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "sent"));
+    fake.outbox.set("p2", pauseEntry(9, "failed"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("a retried save still clears it after an earlier attempt already cancelled the pause", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "skipped"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("clears only after the switch-off write, so no sweep can claim the pause in between", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    const scripts = mocks.upstashEval.mock.calls.map(([script]) => script);
+    expect(scripts.indexOf(CONFIG_PATCH_SCRIPT)).toBeGreaterThanOrEqual(0);
+    expect(scripts.indexOf(CONFIG_PATCH_SCRIPT)).toBeLessThan(scripts.indexOf(STATE_CAS_SCRIPT));
+  });
+
+  it("a save whose clear cannot converge fails, and a retry clears it", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    fake.loseCas = true;
+    await expect(updateAnnounceConfig(ADMIN, { pause: false })).rejects.toThrow(/did not converge/);
+    // The switch write landed, so it is audited even though the save fails.
+    expect(mocks.writeAdminAudit).toHaveBeenCalledWith(ADMIN, "announce-config", { pause: false });
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+    fake.loseCas = false;
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("turning another stream off leaves the pause marker alone", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { milestones: false });
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("leaves a pause whose delivery is in flight alone, and keeps the resume it may owe", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    fake.leases.add("p1");
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.outbox.get("p1")?.status).toBe("pending");
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("keeps the marker when the pause's delivery completes after the outbox scan", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    fake.leases.add("p1");
+    // The sweep's completion lands between the scan and the lease read: the
+    // entry turns sent and the lease is deleted.
+    fake.onLeaseRead = () => {
+      fake.outbox.set("p1", pauseEntry(3, "sent"));
+      fake.leases.delete("p1");
+    };
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("keeps the marker for a failed pause whose retry is in flight", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "failed"));
+    fake.leases.add("p1");
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    expect(fake.outbox.get("p1")?.status).toBe("failed");
+    expect(fake.casCalls).toBe(0);
+    expect(fake.pack).toBe("v2|L1P1C0A1");
+  });
+
+  it("the cancellation asks the skip script to spare leased entries", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await updateAnnounceConfig(ADMIN, { pause: false });
+    const skips = mocks.upstashPipeline.mock.calls.flatMap(([cmds]) => cmds).filter((c) => c[0] === "EVAL" && c[1] === OUTBOX_SKIP_SCRIPT);
+    expect(skips.length).toBeGreaterThan(0);
+    expect(skips.every((c) => c[6] === "1")).toBe(true);
+  });
+
+  it("clearing the webhook clears the marker of the pause it cancelled", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await setAnnounceWebhook(ADMIN, null);
+    expect(fake.pack).toBe("v2|L1P1C0A0");
+  });
+
+  it("a webhook clear whose marker clear fails is still audited, then reports the failure", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    fake.loseCas = true;
+    await expect(setAnnounceWebhook(ADMIN, null)).rejects.toThrow(/did not converge/);
+    expect(mocks.writeAdminAudit).toHaveBeenCalledWith(ADMIN, "announce-webhook", { state: "cleared" });
+  });
+
+  it("clearing the webhook clears the marker only after the generation moves", async () => {
+    fake.outbox.set("p1", pauseEntry(3, "pending"));
+    await setAnnounceWebhook(ADMIN, null);
+    const scripts = mocks.upstashEval.mock.calls.map(([script]) => script);
+    expect(scripts.indexOf(WEBHOOK_CLEAR_SCRIPT)).toBeGreaterThanOrEqual(0);
+    expect(scripts.indexOf(WEBHOOK_CLEAR_SCRIPT)).toBeLessThan(scripts.indexOf(STATE_CAS_SCRIPT));
   });
 });

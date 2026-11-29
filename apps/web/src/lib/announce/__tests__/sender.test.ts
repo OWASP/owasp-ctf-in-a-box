@@ -156,7 +156,7 @@ describe("flush", () => {
     mocks.outboxPending.mockResolvedValue([{ id: "1", entry: entry("first-blood", "pending", 0, 0, -1) }]);
     await flush();
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.outboxSkip).toHaveBeenCalledWith("1");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("1", true);
     expect(mocks.outboxComplete).not.toHaveBeenCalled();
   });
 
@@ -457,7 +457,7 @@ describe("flushRetries", () => {
     mocks.outboxPending.mockResolvedValue([{ id: "race", entry: entry("first-blood", "pending", 0, 0, 0) }]);
     await flushRetries();
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.outboxSkip).toHaveBeenCalledWith("race");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("race", true);
     expect(mocks.outboxComplete).not.toHaveBeenCalled();
   });
 
@@ -469,7 +469,7 @@ describe("flushRetries", () => {
     mocks.getWebhookDeliveryTarget.mockResolvedValue({ url: URL, generation: 1 });
     await flushRetries();
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(mocks.outboxSkip).toHaveBeenCalledWith("race");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("race", true);
     expect(mocks.outboxComplete).not.toHaveBeenCalled();
   });
 
@@ -506,5 +506,99 @@ describe("postToDiscord", () => {
       vi.fn(async () => ({ ok: false, status: 429, headers: { get: () => "junk" }, json: async () => ({}) })),
     );
     expect(await postToDiscord(URL, { embeds: [] })).toEqual({ ok: false, retryAfterMs: 1_000 });
+  });
+});
+
+describe("milestone expiry", () => {
+  it("passes a milestone's expiry through to the ledger enqueue", async () => {
+    await enqueueLedgerAnnouncement("milestone", message, "ctf:announce:milestone", ["f"], {
+      webhookGeneration: 0,
+      kindEpoch: 0,
+      expiresAt: 5_000,
+    });
+    expect(mocks.claimLedgerFieldsAndEnqueue).toHaveBeenCalledWith(
+      "ctf:announce:milestone",
+      ["f"],
+      0,
+      "milestone",
+      0,
+      "123-1-abcdef12-milestone",
+      message,
+      5_000,
+    );
+  });
+
+  it("flush skips a milestone that reaches delivery after the close instead of posting it", async () => {
+    vi.setSystemTime(10_000);
+    mocks.outboxPending.mockResolvedValue([{ id: "m", entry: { ...entry("milestone"), expiresAt: 10_000 } }]);
+    await flush();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m", true);
+    expect(mocks.outboxClaim).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("the retry sweep skips a milestone whose backoff carried it past the close", async () => {
+    vi.setSystemTime(10_000);
+    mocks.outboxRetryable.mockResolvedValue([{ id: "m", entry: { ...entry("milestone", "failed", 1), expiresAt: 9_000 } }]);
+    await flushRetries();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m", true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("re-checks expiry after the claim, so a slow claim cannot carry a milestone past the close", async () => {
+    vi.setSystemTime(9_000);
+    mocks.outboxPending.mockResolvedValue([
+      { id: "m", entry: { ...entry("milestone"), expiresAt: 10_000 } },
+      { id: "f", entry: entry("first-blood") },
+    ]);
+    mocks.outboxClaim.mockImplementation(async () => {
+      vi.setSystemTime(10_000);
+      return "lease-token";
+    });
+    await flush();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.embeds).toHaveLength(1);
+    expect(mocks.outboxComplete).not.toHaveBeenCalledWith("m", expect.anything(), expect.anything());
+  });
+
+  it("reads the clock again after a skip, so a slow skip cannot let a later milestone through", async () => {
+    vi.setSystemTime(9_500);
+    mocks.outboxPending.mockResolvedValue([
+      { id: "a", entry: { ...entry("milestone"), expiresAt: 9_600 } },
+      { id: "b", entry: { ...entry("milestone"), expiresAt: 10_000 } },
+    ]);
+    mocks.outboxClaim.mockImplementation(async () => {
+      vi.setSystemTime(9_700);
+      return "lease-token";
+    });
+    mocks.outboxSkip.mockImplementation(async () => {
+      vi.setSystemTime(10_500);
+    });
+    await flush();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("a");
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("b");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("the retry sweep re-checks expiry after the claim too", async () => {
+    vi.setSystemTime(9_000);
+    mocks.outboxRetryable.mockResolvedValue([{ id: "m", entry: { ...entry("milestone", "failed", 1), expiresAt: 10_000 } }]);
+    mocks.outboxClaim.mockImplementation(async () => {
+      vi.setSystemTime(10_000);
+      return "lease-token";
+    });
+    await flushRetries();
+    expect(mocks.outboxSkip).toHaveBeenCalledWith("m");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("a milestone still inside its window posts", async () => {
+    vi.setSystemTime(9_999);
+    mocks.outboxPending.mockResolvedValue([{ id: "m", entry: { ...entry("milestone"), expiresAt: 10_000 } }]);
+    await flush();
+    expect(mocks.outboxSkip).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

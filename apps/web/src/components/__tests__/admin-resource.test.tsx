@@ -7,7 +7,7 @@
 // through mounted hooks that observe editor, rows and error state.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describeAdminError } from "@/components/admin/fetch";
 import type { RowAccessors } from "@/components/admin/ordered-rows";
 import { closesOnDelete, loadResource, postRow, useAdminResource, writeBackReorder } from "@/components/admin/use-admin-resource";
@@ -290,5 +290,31 @@ describe("useAdminResource — remove and closesOnDelete interaction", () => {
     expect(result.current.editing).toEqual({ id: "a", title: "A" });
     expect(result.current.rows.map((row) => row.item.id)).not.toContain("b");
     expect(result.current.deleteError).toBeNull();
+  });
+});
+
+// The category and story editors hold every write while `!loaded`, because a
+// list this panel has not read would be saved over the stored one. That hold
+// is only as good as the latch: a failed read must leave `loaded` false (no
+// reset that flips it on settle), and only a read that succeeds sets it.
+describe("useAdminResource — the loaded latch", () => {
+  it("stays unloaded after a failed read and loads only on a successful retry", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(503, { error: "redis down" }))
+      .mockResolvedValueOnce(jsonResponse(200, { things: [], categories: ["Web"] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHook(() => useAdminResource<Row, Item, Editor, Payload>(config));
+    await waitFor(() => expect(result.current.listError).not.toBeNull());
+    expect(result.current.loaded).toBe(false);
+    expect(result.current.categories).toEqual([]);
+
+    await act(async () => {
+      await result.current.reload();
+    });
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.listError).toBeNull();
+    expect(result.current.categories).toEqual(["Web"]);
   });
 });

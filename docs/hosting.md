@@ -981,7 +981,11 @@ page, change the response header name in `withReportOnlyCsp` in
 is, update `csp-proxy.test.ts` and the CSP step in
 `scripts/acceptance-app.sh` (it reads the nonce from the
 `Content-Security-Policy-Report-Only` header and fails when that header is
-missing, so point both at the enforced header), and rebuild the image. A response then carries
+missing, so point both at the enforced header), and rebuild the image. On
+compose, Caddy's own CSP line is set-if-absent (`?Content-Security-Policy` in
+`caddy/Caddyfile.poll`), so the app's full policy passes through unchanged;
+check it on the deployed host with `curl -sI https://<host>/`, which should
+show the full policy under `Content-Security-Policy`. A response then carries
 two enforced policies, the `frame-ancestors` one and the full one, and the
 browser applies both. The kit ships Report-Only so that a source it missed
 cannot break a live event.

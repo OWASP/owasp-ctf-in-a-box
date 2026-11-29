@@ -74,12 +74,13 @@ export default async function FlagsPage() {
   // below, so a redirect never follows work that was thrown away.
   await redirectIfTeamless(playerId, { isAdmin: viewerIsAdmin });
 
-  // A failed challenge, viewer or story read renders the page with an
-  // "unavailable" card in place of the board. Never an empty board (that
+  // A failed challenge, viewer, story or category read renders the page with
+  // an "unavailable" card in place of the board. Never an empty board (that
   // reads as "no challenges yet"), never challenges without the viewer's
-  // solves (that would offer solved flags again as open), and never the board
-  // without its stories ("no stories" would put every locked step on it).
-  const [classicData, categories, solveBoard, settings, modules, storedHintIds] = await Promise.all([
+  // solves (that would offer solved flags again as open), never the board
+  // without its stories ("no stories" would put every locked step on it), and
+  // never tiles without the category headings they are grouped under.
+  const [classicData, solveBoard, settings, modules, storedHintIds] = await Promise.all([
     Promise.all([
       // A hidden challenge (disabled, or not yet released) does not exist
       // here: it is left out before anything is built from the list, so no
@@ -89,11 +90,11 @@ export default async function FlagsPage() {
       listChallenges().then(visibleNow),
       playerId ? getViewerClassic(playerId) : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
       listStories(),
+      listCategories(),
     ]).catch((err: unknown) => {
-      console.error("flags page: challenge/viewer/story read failed:", errorLabel(err));
+      console.error("flags page: challenge/viewer/story/category read failed:", errorLabel(err));
       return null;
     }),
-    listCategories(),
     // Team counts (#595) and first blood (#188), from one read of the
     // members' solve rows. Null when that read failed: neither is shown.
     teamSolveBoard("classic"),
@@ -106,7 +107,7 @@ export default async function FlagsPage() {
     getClassicHintIds(),
   ]);
   const noViewer: ViewerClassic = { solved: {}, attempts: {} };
-  const [challenges, viewerClassic, stories] = classicData ?? [[], noViewer, []];
+  const [challenges, viewerClassic, stories, categories] = classicData ?? [[], noViewer, [], []];
   const visibleIds = new Set(challenges.map((c) => c.id));
   const hintIds = storedHintIds.filter((id) => visibleIds.has(id));
   // The team's solves decide which story steps are open; only read when a

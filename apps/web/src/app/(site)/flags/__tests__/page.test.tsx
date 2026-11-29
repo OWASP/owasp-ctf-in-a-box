@@ -275,8 +275,8 @@ describe("flags page view model", () => {
   });
 });
 
-// A failed challenge, viewer or story read renders the page around an
-// "unavailable" card: never the empty-board copy ("no challenges yet" is a
+// A failed challenge, viewer, story or category read renders the page around
+// an "unavailable" card: never the empty-board copy ("no challenges yet" is a
 // different fact), never tiles without the viewer's solves, and never tiles
 // without the stories that lock some of them.
 describe("flags page with a failed store read", () => {
@@ -309,6 +309,16 @@ describe("flags page with a failed store read", () => {
 
     const html = renderToStaticMarkup(await FlagsPage());
 
+    expect(html).not.toContain('href="/flags/c1"');
+    expect(html).toMatch(/challenges are unavailable right now/i);
+  });
+
+  it("withholds the board when the category read fails, rather than tiles with no headings", async () => {
+    listCategories.mockRejectedValueOnce(new Error("classic category read failed: NOAUTH"));
+
+    const html = renderToStaticMarkup(await FlagsPage());
+
+    expect(html).toContain("Round 2");
     expect(html).not.toContain('href="/flags/c1"');
     expect(html).toMatch(/challenges are unavailable right now/i);
   });

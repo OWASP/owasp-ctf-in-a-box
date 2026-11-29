@@ -362,6 +362,36 @@ describe("categories", () => {
     expect(await listCategories()).toEqual(["Web"]);
   });
 
+  // A failed GET is not "no categories yet": read as one, the admin panel
+  // loads an empty list and its next category save replaces the stored one.
+  it("throws on a per-command read error instead of returning no categories", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH Authentication required" }]);
+    await expect(listCategories()).rejects.toThrow(/classic category read failed: NOAUTH/);
+  });
+
+  it("makes a challenge save fail as a store error, not an unknown-category refusal, writing nothing", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH" }]);
+    const err = await upsertChallenge(challenge(), "CTF{x}").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(ClassicValidationError);
+    expect(mocks.upstashPipeline).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes a rename fail as a store error, not a missing-category refusal, writing nothing", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH" }]);
+    const err = await renameCategory("Web", "Webb").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(ClassicValidationError);
+    expect(mocks.upstashPipeline).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes exportBundle throw rather than export a board with no categories", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: row(challenge({ id: "a" })) }, { result: ["a", "CTF{a}"] }, { result: [] }]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH" }]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }]);
+    await expect(exportBundle()).rejects.toThrow(/classic category read failed: NOAUTH/);
+  });
+
   it("stores the trimmed list, deduped case-insensitively, order preserved", async () => {
     writeReply(1);
     const stored = await setCategories(["  Web  ", "Crypto", "web"]);

@@ -215,3 +215,17 @@ gate_scripts() {
   fi
   [ "$err" = "$want" ]
 }
+
+# The CSP check's header fetch runs inside $(...) under `set -e`: a transport
+# error there (the container died after wait_for_html answered) must print a
+# FAIL line, not end the run on the assignment. This runs the script's own
+# fetch, pointed at a port nothing listens on, and requires that line.
+@test "acceptance-app.sh's CSP header fetch reports a transport error" {
+  fetch="$(sed -n '/^CSP_HEADERS=\$(curl/,/exit 1; }/p' "$ROOT/scripts/acceptance-app.sh" | sed 's|http://localhost:3100/|http://127.0.0.1:1/|')"
+  out="$(TMPDIR="$BATS_TEST_TMPDIR" bash -c "set -euo pipefail"$'\n'"$fetch" 2>&1 || true)"
+  want="FAIL: could not fetch / for the CSP check"
+  if [ "$out" != "$want" ]; then
+    echo "output was [$out], wanted [$want]"
+  fi
+  [ "$out" = "$want" ]
+}

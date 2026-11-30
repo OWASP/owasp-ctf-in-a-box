@@ -73,7 +73,10 @@ HOME_HTML=$(wait_for_html http://localhost:3100/)
 # on its own scripts. That happens in the built server's render, which no
 # vitest suite reaches, so it is checked here against the production image.
 echo "--- every script on / carries the Report-Only CSP's per-request nonce; the enforced CSP is unchanged"
-CSP_HEADERS=$(curl -s -D - -o "${TMPDIR:-/tmp}/aa-csp-body.html" http://localhost:3100/)
+# A transport error (the container died after wait_for_html) would otherwise
+# end the run on this assignment under `set -e` with no reason in the log.
+CSP_HEADERS=$(curl -s -D - -o "${TMPDIR:-/tmp}/aa-csp-body.html" http://localhost:3100/) ||
+  { echo "FAIL: could not fetch / for the CSP check"; exit 1; }
 if ! grep -qi "^content-security-policy: frame-ancestors 'none'" <<< "$CSP_HEADERS"; then
   echo "FAIL: / is missing the enforced 'Content-Security-Policy: frame-ancestors 'none'' header"; exit 1
 fi

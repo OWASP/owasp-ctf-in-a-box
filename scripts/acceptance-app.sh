@@ -40,10 +40,13 @@ cleanup() {
 trap cleanup EXIT
 
 # Waits (up to ~60s) for a container to answer GET / and prints the body.
+# Every caller captures stdout with $(...), so the FAIL line goes to stderr:
+# on stdout it would land in the caller's variable, `set -e` would exit on
+# the assignment, and the log would stop with no reason.
 wait_for_html() {
   local url=$1 deadline=$((SECONDS + 60))
   until curl -sf "$url" 2>/dev/null; do
-    [ "$SECONDS" -ge "$deadline" ] && { echo "FAIL: $url never came up"; return 1; }
+    [ "$SECONDS" -ge "$deadline" ] && { echo "FAIL: $url never came up" >&2; return 1; }
     sleep 1
   done
 }

@@ -229,3 +229,20 @@ gate_scripts() {
   fi
   [ "$out" = "$want" ]
 }
+
+# Same failure mode at every other fetch: a bare `x=$(curl ...)` under
+# `set -e` ends the run on a transport error before the FAIL line that reads
+# its result can print. Every $(curl ...) assignment in acceptance-app.sh must
+# carry its own `||` guard.
+@test "every \$(curl ...) assignment in acceptance-app.sh is guarded with ||" {
+  bare="$(awk '
+    { line = $0; sub(/^[ \t]+/, "", line) }
+    line ~ /^#/ { next }
+    line ~ /^[A-Za-z_][A-Za-z_0-9]*="?\$\(curl / && line !~ /\|\|[ \t]*$/ { print FNR ": " $0 }
+  ' "$ROOT/scripts/acceptance-app.sh")"
+  if [ -n "$bare" ]; then
+    echo "UNGUARDED fetch(es) — add '|| { echo \"FAIL: could not fetch ...\"; exit 1; }':"
+    echo "$bare"
+  fi
+  [ -z "$bare" ]
+}

@@ -120,3 +120,29 @@ areas() {
   echo "$output"
   grep -qx 'shell=true' <<< "$output"
 }
+
+@test "the pause-interval corpus runs all three of its readers" {
+  areas test/fixtures/pause-interval-corpus.json
+  echo "$output"
+  grep -qx 'app=true' <<< "$output" || { echo "app did not run"; return 1; }
+  grep -qx 'scorer=true' <<< "$output" || { echo "scorer did not run"; return 1; }
+  grep -qx 'sync=true' <<< "$output"
+}
+
+@test "the v1 fingerprints fixture runs app, scorer, sync and shell" {
+  areas test/fixtures/v1-fingerprints.json
+  echo "$output"
+  grep -qx 'app=true' <<< "$output" || { echo "app did not run"; return 1; }
+  grep -qx 'scorer=true' <<< "$output" || { echo "scorer did not run"; return 1; }
+  grep -qx 'sync=true' <<< "$output" || { echo "sync did not run"; return 1; }
+  grep -qx 'shell=true' <<< "$output"
+}
+
+@test "the dotenv corpora run shell (dotenv.bats)" {
+  areas test/fixtures/dotenv-corpus.env
+  echo "$output"
+  grep -qx 'shell=true' <<< "$output" || { echo "shell did not run for the read corpus"; return 1; }
+  areas test/fixtures/dotenv-corpus-rejected.env
+  echo "$output"
+  grep -qx 'shell=true' <<< "$output"
+}

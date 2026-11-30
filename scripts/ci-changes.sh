@@ -69,22 +69,24 @@ emit() {
 #   (ctf-setup.sh forks with --fork-name derived from it); app and sync each
 #   keep a copy pinned to it by a differential test, which has to run on the
 #   commit that edits the tsv.
-# - The shared window corpora are read by the app, scorer AND sync suites, and
-#   the secure-dev-targets corpus by the app and sync suites: a corpus-only
-#   edit must run every reader.
+# - The shared window and pause-interval corpora are read by the app, scorer
+#   AND sync suites, and the secure-dev-targets corpus by the app and sync
+#   suites: a corpus-only edit must run every reader.
+# - test/fixtures/v1-fingerprints.json is read by the app, scorer and sync
+#   suites (and ctf_setup.bats, under shell): the same rule applies.
 # - caddy/ is here because security-headers.test.ts pins Caddy's header block
 #   to the values next.config.ts sends, and the app job runs `caddy validate`.
 # - The vendored rubric catalogues are here because apps-catalogue.test.ts
 #   pins apps.ts's static fallback counts to them.
-emit app '^apps/web/|^caddy/|^setup/targets\.tsv$|^scripts/acceptance-app\.sh|^test/fixtures/(scoring-)?window-corpus\.json$|^test/fixtures/secure-dev-targets-corpus\.json$|^scorer/rubric\.owasp/[^/]+/tests/challenges/catalogue\.[^/]+\.json$'"$CI"
+emit app '^apps/web/|^caddy/|^setup/targets\.tsv$|^scripts/acceptance-app\.sh|^test/fixtures/((scoring-)?window|pause-interval)-corpus\.json$|^test/fixtures/v1-fingerprints\.json$|^test/fixtures/secure-dev-targets-corpus\.json$|^scorer/rubric\.owasp/[^/]+/tests/challenges/catalogue\.[^/]+\.json$'"$CI"
 
 # scorer
 # sync/src/parse.js rides the scorer filter: acceptance-scorer.sh imports the
 # REAL parser as the one live cross-check of the marker/grammar contract.
-emit scorer '^scorer/|^sync/src/parse\.js$|^scripts/acceptance-scorer\.sh|^test/fixtures/(scoring-)?window-corpus\.json$'"$CI"
+emit scorer '^scorer/|^sync/src/parse\.js$|^scripts/acceptance-scorer\.sh|^test/fixtures/((scoring-)?window|pause-interval)-corpus\.json$|^test/fixtures/v1-fingerprints\.json$'"$CI"
 
 # sync — targets.tsv and the corpora for the reasons given under app.
-emit sync '^sync/|^setup/targets\.tsv|^test/fixtures/(scoring-)?window-corpus\.json$|^test/fixtures/secure-dev-targets-corpus\.json$'"$CI"
+emit sync '^sync/|^setup/targets\.tsv|^test/fixtures/((scoring-)?window|pause-interval)-corpus\.json$|^test/fixtures/v1-fingerprints\.json$|^test/fixtures/secure-dev-targets-corpus\.json$'"$CI"
 
 # shell
 # - deploy/fly's checks ARE shell: a bats suite plus a shellcheck'd script.
@@ -99,7 +101,9 @@ emit sync '^sync/|^setup/targets\.tsv|^test/fixtures/(scoring-)?window-corpus\.j
 #   check-docs-drift suite pins the ADR index and the local copies of the
 #   shell job's commands. .nvmrc and every workflow: its node-version rule.
 # - The audited apps/web/ files: check-comment-policy.bats asserts on them.
-emit shell '^scripts/|^setup/|^deploy/fly/|^deploy/aws-terraform/deploy\.sh$|^deploy/aws-terraform/test/|^sync/Dockerfile$|^sync/docker-entrypoint\.sh$|^docker-compose\.yml$|^docker-compose\.smoke\.yml$|^scorer/consumer-workflow\.example\.yml$|^scorer/entrypoint|^docs/decisions\.md$|^Makefile$|^AGENTS\.md$|^CONTRIBUTING\.md$|^\.nvmrc$|^\.github/workflows/|^apps/web/src/lib/classic-store\.ts$|^apps/web/src/lib/admin-store\.ts$|^apps/web/src/lib/modules\.ts$|^apps/web/src/lib/quiz-store\.ts$|^apps/web/src/lib/leaderboard/module-contributions\.ts$|^apps/web/src/app/\(site\)/admin/admin-controls\.tsx$|^apps/web/src/lib/event-store\.ts$|^apps/web/src/lib/metrics-store\.ts$|^apps/web/src/lib/__tests__/admin-store\.seed\.test\.ts$|^apps/web/src/lib/leaderboard/__tests__/module-contributions\.test\.ts$|^apps/web/src/lib/team-store\.ts$|^apps/web/src/app/\(site\)/admin/__tests__/admin-controls\.test\.tsx$|^apps/web/src/lib/admin-ops-store\.ts$|^apps/web/src/lib/demo-seed\.ts$|^apps/web/src/app/\(site\)/admin/use-admin-settings\.ts$|^apps/web/src/app/\(site\)/admin/use-admin-nav\.ts$|^apps/web/src/app/\(site\)/admin/admin-danger-actions\.ts$|^apps/web/src/lib/module-defs/secure-development\.ts$|^apps/web/src/lib/module-defs/quiz\.ts$|^apps/web/src/lib/module-defs/classic\.ts$|^apps/web/src/lib/admin-audit-keys\.ts$|^apps/web/src/lib/module-urls\.ts$|^apps/web/src/lib/redis-decode\.ts$|^apps/web/src/app/\(site\)/admin/use-admin-restamp\.ts$|^apps/web/src/app/\(site\)/admin/admin-changed-at\.tsx$|^scripts/lib/acceptance-lib\.sh$'"$CI"
+# - test/fixtures/dotenv-corpus*.env: dotenv.bats runs them; v1-fingerprints.json:
+#   ctf_setup.bats reads it.
+emit shell '^scripts/|^setup/|^test/fixtures/dotenv-corpus[^/]*\.env$|^test/fixtures/v1-fingerprints\.json$|^deploy/fly/|^deploy/aws-terraform/deploy\.sh$|^deploy/aws-terraform/test/|^sync/Dockerfile$|^sync/docker-entrypoint\.sh$|^docker-compose\.yml$|^docker-compose\.smoke\.yml$|^scorer/consumer-workflow\.example\.yml$|^scorer/entrypoint|^docs/decisions\.md$|^Makefile$|^AGENTS\.md$|^CONTRIBUTING\.md$|^\.nvmrc$|^\.github/workflows/|^apps/web/src/lib/classic-store\.ts$|^apps/web/src/lib/admin-store\.ts$|^apps/web/src/lib/modules\.ts$|^apps/web/src/lib/quiz-store\.ts$|^apps/web/src/lib/leaderboard/module-contributions\.ts$|^apps/web/src/app/\(site\)/admin/admin-controls\.tsx$|^apps/web/src/lib/event-store\.ts$|^apps/web/src/lib/metrics-store\.ts$|^apps/web/src/lib/__tests__/admin-store\.seed\.test\.ts$|^apps/web/src/lib/leaderboard/__tests__/module-contributions\.test\.ts$|^apps/web/src/lib/team-store\.ts$|^apps/web/src/app/\(site\)/admin/__tests__/admin-controls\.test\.tsx$|^apps/web/src/lib/admin-ops-store\.ts$|^apps/web/src/lib/demo-seed\.ts$|^apps/web/src/app/\(site\)/admin/use-admin-settings\.ts$|^apps/web/src/app/\(site\)/admin/use-admin-nav\.ts$|^apps/web/src/app/\(site\)/admin/admin-danger-actions\.ts$|^apps/web/src/lib/module-defs/secure-development\.ts$|^apps/web/src/lib/module-defs/quiz\.ts$|^apps/web/src/lib/module-defs/classic\.ts$|^apps/web/src/lib/admin-audit-keys\.ts$|^apps/web/src/lib/module-urls\.ts$|^apps/web/src/lib/redis-decode\.ts$|^apps/web/src/app/\(site\)/admin/use-admin-restamp\.ts$|^apps/web/src/app/\(site\)/admin/admin-changed-at\.tsx$|^scripts/lib/acceptance-lib\.sh$'"$CI"
 
 # smoke
 # - sync/: smoke runs the REAL sync service (docker-compose.smoke.yml

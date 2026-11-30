@@ -74,11 +74,15 @@ CSP_HEADERS=$(curl -s -D - -o "${TMPDIR:-/tmp}/aa-csp-body.html" http://localhos
 if ! grep -qi "^content-security-policy: frame-ancestors 'none'" <<< "$CSP_HEADERS"; then
   echo "FAIL: / is missing the enforced 'Content-Security-Policy: frame-ancestors 'none'' header"; exit 1
 fi
-CSP_NONCE=$(grep -i "^content-security-policy-report-only:" <<< "$CSP_HEADERS" | sed -E "s/.*'nonce-([A-Za-z0-9+\/=_-]+)'.*/\1/" | tr -d '\r')
+# `|| true` on each grep that may match nothing: under `pipefail` a no-match
+# grep fails the whole substitution and `set -e` exits on the assignment, so
+# the FAIL lines below would never print and the log would just stop. `sed -n
+# .../p` keeps a Report-Only header without a nonce from passing through whole.
+CSP_NONCE=$({ grep -i "^content-security-policy-report-only:" <<< "$CSP_HEADERS" || true; } | sed -nE "s/.*'nonce-([A-Za-z0-9+\/=_-]+)'.*/\1/p" | tr -d '\r')
 if [ -z "$CSP_NONCE" ]; then
   echo "FAIL: / has no Content-Security-Policy-Report-Only header with a nonce"; exit 1
 fi
-CSP_SCRIPTS=$(grep -o "<script" "${TMPDIR:-/tmp}/aa-csp-body.html" | wc -l | tr -d ' ')
+CSP_SCRIPTS=$({ grep -o "<script" "${TMPDIR:-/tmp}/aa-csp-body.html" || true; } | wc -l | tr -d ' ')
 CSP_STAMPED=$(grep -o "<script[^>]*>" "${TMPDIR:-/tmp}/aa-csp-body.html" | grep -cF "nonce=\"$CSP_NONCE\"" || true)
 rm -f "${TMPDIR:-/tmp}/aa-csp-body.html"
 if [ "$CSP_SCRIPTS" -eq 0 ] || [ "$CSP_STAMPED" -lt "$CSP_SCRIPTS" ]; then

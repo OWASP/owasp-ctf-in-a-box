@@ -201,3 +201,17 @@ gate_scripts() {
   fi
   [ -z "$bad" ]
 }
+
+# acceptance-app.sh runs wait_for_html inside $(...) under `set -e`, so a FAIL
+# line on stdout is captured into the variable and the run ends with no reason
+# in the log. This runs the script's own function (deadline cut to 1s) against
+# a port nothing listens on and requires the FAIL line on stderr.
+@test "acceptance-app.sh's wait_for_html reports a dead container on stderr" {
+  fn="$(sed -n '/^wait_for_html() {/,/^}/p' "$ROOT/scripts/acceptance-app.sh" | sed 's/SECONDS + 60/SECONDS + 1/')"
+  err="$(bash -c "$fn"$'\n''got=$(wait_for_html http://127.0.0.1:1/) || true' 2>&1 >/dev/null)"
+  want="FAIL: http://127.0.0.1:1/ never came up"
+  if [ "$err" != "$want" ]; then
+    echo "stderr was [$err], wanted [$want]"
+  fi
+  [ "$err" = "$want" ]
+}

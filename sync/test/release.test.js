@@ -356,6 +356,27 @@ test("a held score whose target is not its repo's leaves the hold as a drop and 
   assert.equal(r.accepted, 2);
 });
 
+test("a failed removal of one misfiled entry keeps only that entry, and the counts say so", async () => {
+  const second = { ...misfiled, pr: 12, sha: "fff000", at: "2026-11-13T09:10:00Z" };
+  const held = { octocat: { "9@2026-11-13T09:00:00Z": JSON.stringify(misfiled), "12@2026-11-13T09:10:00Z": JSON.stringify(second) } };
+  const base = fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held });
+  const redis = {
+    ...base,
+    releaseHeld: async (login, field) => {
+      if (field.startsWith("12@")) throw new Error("upstash: NOAUTH");
+      return base.releaseHeld(login, field);
+    },
+  };
+  const { posts, fetchImpl } = scorer();
+  const r = await releaseHeldScores({ cfg: CFG, redis, fetchImpl, log: () => {} });
+  assert.deepEqual(posts, []);
+  assert.deepEqual(Object.keys(base.held.octocat), ["12@2026-11-13T09:10:00Z"], "the removed entry stays removed; the failed one stays held");
+  assert.deepEqual(
+    { released: r.released, misfiled: r.misfiled, kept: r.kept, retried: r.retried },
+    { released: 1, misfiled: 1, kept: 1, retried: 1 },
+  );
+});
+
 test("a misfiled held score is counted as dropped by the tick, even for a target it does not poll", async () => {
   const order = [];
   const { posts, fetchImpl } = tickFetch(order);

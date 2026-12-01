@@ -105,6 +105,17 @@ test("a marker naming another target than its repo is a drop, not a score for th
   assert.equal(state.dropped, 1);
 });
 
+// With DVWA the only enabled target, the marker names a target the tick does
+// not poll at all: it must still be reported as misfiled, by name, not as an
+// unreadable marker an organizer cannot act on.
+test("a marker naming a target that is not enabled is reported as misfiled, with both targets", async () => {
+  const misfiled = ghComment(7, `<!-- ctf-score: {"author":"octocat","target":"juice-shop","solved":["reflected-xss-search"],"pr":9,"sha":"abc"} -->`);
+  const { state, posts } = await run([misfiled]);
+  assert.deepEqual(posts, []);
+  assert.equal(state.dropped, 1);
+  assert.match(state.lastDrop, /DVWA: comment 7 scores target juice-shop, not dvwa/);
+});
+
 // The counter is only useful if it stays at zero through normal operation.
 // A "dropped" figure that ticks up on every placeholder and every boundary
 // re-read is one an organizer learns to ignore, which would leave us exactly

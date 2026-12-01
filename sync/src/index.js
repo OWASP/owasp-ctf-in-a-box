@@ -115,6 +115,8 @@ export function linkAfterClose(link, endsAt) {
   return Number.isFinite(endMs) && (link.linkedAt ?? Infinity) >= endMs;
 }
 
+const KNOWN_TARGETS = Object.keys(REPO_NAMES);
+
 const freshRelease = () => ({ released: 0, accepted: 0, refused: 0, rejected: 0, misfiled: 0, kept: 0, retried: 0, unreadable: 0 });
 
 /**
@@ -209,8 +211,17 @@ export async function releaseHeldScores({
         // refuses (it can have been held before that check existed): it leaves
         // the hold as a drop and is never posted. An entry with no `repo`
         // cannot be judged and is released as before.
+        // Its removal is handled per entry: a failure keeps this one entry
+        // for the next tick and leaves the author's other entries to go on.
         if (typeof entry.repo === "string" && REPO_NAMES[entry.target] !== entry.repo) {
-          await redis.releaseHeld(login, field);
+          try {
+            await redis.releaseHeld(login, field);
+          } catch (err) {
+            counts.retried++;
+            counts.kept++;
+            log(`release: retrying next tick (${err.message})`);
+            continue;
+          }
           counts.released++;
           counts.misfiled++;
           await recordHeldEvent(redis, log, "released", {
@@ -405,7 +416,11 @@ export async function tick(cfg, state, deps = {}) {
         tally.preReset++;
         continue;
       }
-      const payload = parseScoreComment(c.body, { targets });
+      // Parsed against every known target, not only the enabled ones, so a
+      // marker naming another target reaches the repo check below and is
+      // reported as misfiled rather than as unreadable. Whatever passes that
+      // check names this repo's target, which is enabled.
+      const payload = parseScoreComment(c.body, { targets: KNOWN_TARGETS });
       if (!payload) {
         // A marker that is PRESENT and unusable is a real loss — the workflow
         // meant to report a score and the poller cannot read it. A comment

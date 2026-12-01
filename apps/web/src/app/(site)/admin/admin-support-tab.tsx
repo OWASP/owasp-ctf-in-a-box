@@ -373,6 +373,9 @@ export default function AdminSupportTab({
    *  held scores (after a failed read, say) instead of keeping the old view. */
   const [searchGen, setSearchGen] = useState(0);
   const [detail, setDetail] = useState<UserDetail | null>(null);
+  /** Set when a reload of the player on the card fails. The card and its
+   *  notice stay; this is the only sign the figures were not re-read. */
+  const [cardStale, setCardStale] = useState(false);
   /** The id on the card right now. An action closes over the player it
    *  changed; this is how that callback tells they are still the one shown. */
   const shownId = useRef<string | undefined>(undefined);
@@ -489,6 +492,7 @@ export default function AdminSupportTab({
     } else {
       setDetail(out.value.data);
       setRenameTo(out.value.data.name);
+      setCardStale(false);
     }
     setPending(false);
   }
@@ -502,9 +506,14 @@ export default function AdminSupportTab({
       return { ok: res.ok, data };
     });
     // A newer lookup, or a different player now on the card, owns the screen.
-    if (!out.current || shownId.current !== id || !out.ok || !out.value.ok) return;
+    if (!out.current || shownId.current !== id) return;
+    if (!out.ok || !out.value.ok) {
+      setCardStale(true);
+      return;
+    }
     setDetail(out.value.data);
     setRenameTo(out.value.data.name);
+    setCardStale(false);
   };
 
   /** Warnings the server returns (the Secure Development re-ingest caveat)
@@ -576,6 +585,11 @@ export default function AdminSupportTab({
               </span>
             )}
           </div>
+          {cardStale && (
+            <p className="text-sm text-muted">
+              Couldn&apos;t reload this player, so these values may be out of date. Pick the player again to refresh.
+            </p>
+          )}
 
           <p className="text-sm text-zinc-400">
             {detail.team ? (

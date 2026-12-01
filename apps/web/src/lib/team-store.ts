@@ -205,6 +205,14 @@ end
 // was derived from, so its slug key holds that name. Prefixed to the create
 // and rename scripts, which read and write TEAM_NAMES_KEY by name, like the
 // deadline guard reads the settings hash.
+//
+// FAIL DIRECTION: closed. The check and the write are one EVAL, so a Redis
+// error (transport, NOAUTH, WRONGTYPE on the index) makes `upstashEval` throw
+// before or instead of any write: createTeam, createSoloTeam and renameTeam
+// do not catch it, so the action is refused and nothing is logged. Closed
+// because the guard exists to stop one team taking another's name; letting a
+// create or rename through unchecked on a blip is exactly that, while a
+// refused one only costs the player a retry.
 export const TEAM_NAME_HOLDER_LUA = `
 local function nameHolder(key)
   local owner = redis.call('HGET', '${TEAM_NAMES_KEY}', key)
@@ -495,7 +503,8 @@ export async function createTeam(playerId: string, name: string): Promise<TeamAc
     if (guarded) return { ok: false, error: guarded };
   }
   if (verdict === "already-on-team") return { ok: false, error: "Leave your current team before creating one" };
-  if (verdict === NAME_TAKEN) return { ok: false, error: `Team "${slug}" already exists. Join it instead` };
+  // The typed name, not its slug: the team showing it may hold another slug.
+  if (verdict === NAME_TAKEN) return { ok: false, error: `Team "${trimmed}" already exists. Join it instead` };
   if (verdict === JOIN_CODE_EXHAUSTED) {
     return { ok: false, error: JOIN_CODE_EXHAUSTED_ERROR };
   }
@@ -689,7 +698,6 @@ export async function renameTeam(captainId: string, slug: string, newName: strin
   const checked = checkTeamName(newName);
   if (!checked.ok) return checked;
   const trimmed = checked.name;
-  const shown = slugify(trimmed) || trimmed;
   const { error: closed, guardArgs } = await teamWindowError();
   if (closed) return { ok: false, error: closed };
 
@@ -697,7 +705,7 @@ export async function renameTeam(captainId: string, slug: string, newName: strin
   const renameGuard = guardError(verdict);
   if (renameGuard) return { ok: false, error: renameGuard };
   if (verdict === "not-captain") return { ok: false, error: "Only the team captain can do that" };
-  if (verdict === "name-taken") return { ok: false, error: `Team "${shown}" already exists. Choose another name` };
+  if (verdict === "name-taken") return { ok: false, error: `Team "${trimmed}" already exists. Choose another name` };
   if (verdict !== "ok") return { ok: false, error: "Team update failed. Try again" };
   await logActivity("team-rename", captainId, slug);
   return { ok: true, team: slug };

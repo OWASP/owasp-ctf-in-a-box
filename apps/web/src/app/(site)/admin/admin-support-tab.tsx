@@ -502,7 +502,7 @@ export default function AdminSupportTab({
     if (!id || shownId.current !== id) return;
     const out = await latestOnly(lookupSeq, async () => {
       const res = await fetch(lookupUrl(id));
-      const data = (await res.json().catch(() => ({}))) as UserDetail & { error?: string };
+      const data = (await res.json()) as UserDetail & { error?: string };
       return { ok: res.ok, data };
     });
     // A newer lookup, or a different player now on the card, owns the screen.
@@ -524,7 +524,8 @@ export default function AdminSupportTab({
     return warnings.length ? `${base} — ${warnings.join(" ")}` : base;
   };
 
-  const unlinkBlock = detail?.github ? unlinkGithubBlockReason(detail.hasUsername, detail.hasPassword) : null;
+  const unlinkBlock =
+    detail && canUnlinkGithub(detail) ? unlinkGithubBlockReason(detail.hasUsername, detail.hasPassword) : null;
 
   return (
     <div className="flex flex-col gap-6">

@@ -187,17 +187,27 @@ describe("Unlink GitHub", () => {
 describe("Unlink GitHub with no recorded link (#769)", () => {
   async function card(answer: UserDetail) {
     lookupAnswer = answer;
-    stubFetch(async () => json({ login: null }));
+    const posts = stubFetch(async () => json({ login: null }));
     render(<AdminSupportTab setConfirm={() => {}} />);
     fireEvent.change(screen.getByLabelText("Name or GitHub login"), { target: { value: "octo" } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     fireEvent.click(await screen.findByRole("button", { name: /octocat/ }));
     await screen.findByRole("button", { name: "Reset password" });
+    return posts;
   }
 
   it("is offered for a GitHub account row a refused link left behind", async () => {
     await card({ ...detail, github: null, githubAccount: true });
-    expect(screen.getByRole("button", { name: "Unlink GitHub" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Unlink GitHub" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("stays disabled for an account row when the player has no password", async () => {
+    const posts = await card({ ...detail, github: null, githubAccount: true, hasPassword: false });
+    const control = screen.getByRole("button", { name: "Unlink GitHub" }) as HTMLButtonElement;
+    expect(control.disabled).toBe(true);
+    expect(document.body.textContent).toContain("give them a reset code so they can set a password");
+    fireEvent.click(control);
+    expect(posts).toEqual([]);
   });
 
   it("is not offered when the player has no GitHub account at all", async () => {
@@ -523,5 +533,33 @@ describe("action results that outlive their control", () => {
     fireEvent.click(screen.getByRole("button", { pressed: true }));
     await waitFor(() => expect(document.body.textContent).not.toContain(stale));
     expect(document.body.textContent).toContain("Added −10 to red-team.");
+  });
+
+  it("marks the card stale when the reload body cannot be read", async () => {
+    let reload = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && String(url).includes("/api/admin/ops/user")) return json({});
+        if (String(url).startsWith("/api/admin/players")) return json({ players: [{ id: OCTO, name: "octocat", image: null }] });
+        if (String(url).startsWith("/api/admin/sd/held")) return json({ entries: [] });
+        if (String(url).startsWith("/api/admin/adjustments")) return json({ adjustments: [] });
+        if (String(url).startsWith("/api/admin/ops/user") && !reload) {
+          return { ok: true, json: async () => { throw new SyntaxError("Unexpected token"); } } as Response;
+        }
+        return json(detail);
+      }),
+    );
+    const confirms = await pickOcto();
+    fireEvent.click(screen.getByRole("button", { name: "Unlink GitHub" }));
+    reload = false;
+    await act(async () => {
+      await confirms.at(-1)!.onConfirm();
+    });
+    expect(document.body.textContent).toContain("Unlinked GitHub from octocat.");
+    expect(document.body.textContent).toContain(
+      "Couldn't reload this player, so these values may be out of date. Pick the player again to refresh.",
+    );
+    expect(screen.getByRole("button", { name: "Reset password" })).toBeTruthy();
   });
 });

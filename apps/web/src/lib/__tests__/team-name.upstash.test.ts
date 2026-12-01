@@ -5,6 +5,9 @@
 // it — including two renames racing for one name, and teams created before
 // the index existed (no `nameKey` field).
 //
+// Every test creates its own players and teams under its own names, so each
+// one runs alone as well as in the suite.
+//
 // Gating comes from live-redis.ts: skipped without the env, a FAILURE when
 // CTF_LUA_SUITES_REQUIRED is set.
 
@@ -18,8 +21,6 @@ vi.mock("next/headers", () => ({
   },
 }));
 
-const P = ["a", "b", "c", "d", "e", "f", "g", "h"].map((p) => `vn-${RUN}-${p}`);
-const USER_KEYS = P.map((p) => `ctf:user:${p}`);
 const TAG = RUN.replace(/[^a-z0-9]/g, "").slice(-6);
 /** The app's slugify, for the TEAM_NAMES_KEY fields cleanup removes. */
 const keyOf = (name: string) =>
@@ -39,7 +40,16 @@ describe.skipIf(!liveConfigured)("team names are unique, across renames (live Re
   let pipeline: (typeof import("@/lib/upstash"))["upstashPipeline"];
   /** [captain, slug] of every team a test created, for cleanup. */
   const made: [string, string][] = [];
+  const players = new Set<string>();
+  const extraKeys: string[] = [];
   const nameKeys = new Set<string>();
+
+  /** A run-unique player id for this suite; cleanup removes its record. */
+  function player(label: string): string {
+    const id = `vn-${RUN}-${label}`;
+    players.add(id);
+    return id;
+  }
 
   /** One pipeline whose every reply must be a result: a per-command error
    *  throws, so it can never read as an absent value. */
@@ -56,83 +66,92 @@ describe.skipIf(!liveConfigured)("team names are unique, across renames (live Re
     return name;
   }
 
-  async function create(player: string, name: string) {
-    const res = await store.createTeam(player, name);
-    if (res.ok && res.team) made.push([player, res.team]);
+  async function create(captain: string, name: string) {
     nameKeys.add(keyOf(name));
+    const res = await store.createTeam(captain, name);
+    if (res.ok && res.team) made.push([captain, res.team]);
     return res;
   }
 
-  async function rename(player: string, slug: string, name: string) {
+  async function rename(captain: string, slug: string, name: string) {
     nameKeys.add(keyOf(name));
-    return store.renameTeam(player, slug, name);
+    return store.renameTeam(captain, slug, name);
   }
 
   beforeAll(async () => {
     vi.stubEnv("TEAM_WRITES_ENABLED", "true");
     store = await import("@/lib/team-store");
     ({ upstashPipeline: pipeline } = await import("@/lib/upstash"));
-    await run([["DEL", ...USER_KEYS]]);
   });
 
   afterAll(async () => {
     for (const [captain, slug] of made) await store.disbandTeam(captain, slug).catch(() => {});
-    await run([
-      ["DEL", ...USER_KEYS, `ctf:team:legacy-${TAG}`, `ctf:team:legacy-${TAG}:members`],
-      ["HDEL", NAMES_KEY, ...nameKeys],
-    ]);
+    const commands: (string | number)[][] = [["DEL", ...[...players].map((p) => `ctf:user:${p}`), ...extraKeys]];
+    if (nameKeys.size > 0) commands.push(["HDEL", NAMES_KEY, ...nameKeys]);
+    await run(commands);
     vi.unstubAllEnvs();
   });
 
   it("a renamed team's new name is reserved: no rename or create can take it", async () => {
-    const a = slugOf(await create(P[0], `Alpha ${TAG}`));
-    const b = slugOf(await create(P[1], `Bravo ${TAG}`));
+    const [ca, cb, cc] = [player("1a"), player("1b"), player("1c")];
+    const a = slugOf(await create(ca, `One A ${TAG}`));
+    const b = slugOf(await create(cb, `One B ${TAG}`));
 
-    expect(await rename(P[0], a, `Champs ${TAG}`)).toEqual({ ok: true, team: a });
-    expect(await rename(P[1], b, `champs  ${TAG}!`)).toMatchObject({ ok: false });
-    expect(await create(P[2], `Champs ${TAG}`)).toMatchObject({ ok: false });
-    expect(await nameOf(b)).toBe(`Bravo ${TAG}`);
+    expect(await rename(ca, a, `One Champs ${TAG}`)).toEqual({ ok: true, team: a });
+    expect(await rename(cb, b, `one  champs ${TAG}!`)).toMatchObject({ ok: false });
+    expect(await create(cc, `One Champs ${TAG}`)).toMatchObject({ ok: false });
+    expect(await nameOf(b)).toBe(`One B ${TAG}`);
   });
 
   it("a renamed team's old name is free again, under a new slug when its slug is still held", async () => {
-    const d = slugOf(await create(P[3], `Alpha ${TAG}`));
-    expect(d).not.toBe(`alpha-${TAG}`);
-    expect(await nameOf(d)).toBe(`Alpha ${TAG}`);
+    const [holderCaptain, newCaptain] = [player("2a"), player("2b")];
+    const holder = slugOf(await create(holderCaptain, `Two Old ${TAG}`));
+    expect(holder).toBe(keyOf(`Two Old ${TAG}`));
+    expect(await rename(holderCaptain, holder, `Two New ${TAG}`)).toMatchObject({ ok: true });
+
+    const reused = slugOf(await create(newCaptain, `Two Old ${TAG}`));
+    expect(reused).not.toBe(holder);
+    expect(await nameOf(reused)).toBe(`Two Old ${TAG}`);
 
     // The original holder cannot rename back onto it now.
-    expect(await rename(P[0], `alpha-${TAG}`, `Alpha ${TAG}`)).toMatchObject({ ok: false });
-    expect(await nameOf(`alpha-${TAG}`)).toBe(`Champs ${TAG}`);
+    expect(await rename(holderCaptain, holder, `Two Old ${TAG}`)).toMatchObject({ ok: false });
+    expect(await nameOf(holder)).toBe(`Two New ${TAG}`);
   });
 
   it("two teams renaming to one name at once: exactly one lands", async () => {
-    const e = slugOf(await create(P[4], `Echo ${TAG}`));
-    const f = slugOf(await create(P[5], `Foxtrot ${TAG}`));
-    const results = await Promise.all([rename(P[4], e, `Race ${TAG}`), rename(P[5], f, `Race ${TAG}`)]);
+    const [ce, cf] = [player("3a"), player("3b")];
+    const e = slugOf(await create(ce, `Three E ${TAG}`));
+    const f = slugOf(await create(cf, `Three F ${TAG}`));
+    const results = await Promise.all([rename(ce, e, `Three Race ${TAG}`), rename(cf, f, `Three Race ${TAG}`)]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     const names = [await nameOf(e), await nameOf(f)];
-    expect(names.filter((n) => n === `Race ${TAG}`)).toHaveLength(1);
+    expect(names.filter((n) => n === `Three Race ${TAG}`)).toHaveLength(1);
   });
 
   it("a team created before the index still holds its name until it renames, then frees it", async () => {
-    const legacy = `legacy-${TAG}`;
+    const [legacyCaptain, cg] = [player("4a"), player("4b")];
+    const legacyName = `Four Legacy ${TAG}`;
+    const legacy = keyOf(legacyName);
+    extraKeys.push(`ctf:team:${legacy}`, `ctf:team:${legacy}:members`);
     await run([
-      ["HSET", `ctf:team:${legacy}`, "name", `Legacy ${TAG}`, "captain", P[6], "createdAt", new Date().toISOString()],
-      ["SADD", `ctf:team:${legacy}:members`, P[6]],
-      ["HSET", `ctf:user:${P[6]}`, "team", legacy],
+      ["HSET", `ctf:team:${legacy}`, "name", legacyName, "captain", legacyCaptain, "createdAt", new Date().toISOString()],
+      ["SADD", `ctf:team:${legacy}:members`, legacyCaptain],
+      ["HSET", `ctf:user:${legacyCaptain}`, "team", legacy],
     ]);
-    const g = slugOf(await create(P[7], `Golf ${TAG}`));
+    const g = slugOf(await create(cg, `Four Golf ${TAG}`));
 
-    expect(await rename(P[7], g, `Legacy ${TAG}`)).toMatchObject({ ok: false });
-    expect(await rename(P[6], legacy, `Hotel ${TAG}`)).toMatchObject({ ok: true });
-    expect(await rename(P[7], g, `Legacy ${TAG}`)).toMatchObject({ ok: true });
+    expect(await rename(cg, g, legacyName)).toMatchObject({ ok: false });
+    expect(await rename(legacyCaptain, legacy, `Four Hotel ${TAG}`)).toMatchObject({ ok: true });
+    expect(await rename(cg, g, legacyName)).toMatchObject({ ok: true });
   });
 
   it("a disbanded team's name is free", async () => {
-    const [captain, slug] = made.find(([, s]) => s === `echo-${TAG}` || s === `foxtrot-${TAG}`)!;
+    const captain = player("5a");
+    const slug = slugOf(await create(captain, `Five ${TAG}`));
     const shown = await nameOf(slug);
     if (!shown) throw new Error(`team ${slug} has no name to reuse`);
     expect(await store.disbandTeam(captain, slug)).toMatchObject({ ok: true });
-    // Its own slug key is gone too, so the name's plain slug is free.
+    // Its slug key is gone too, so the name's plain slug is free.
     expect(slugOf(await create(captain, shown))).toBe(keyOf(shown));
   });
 });

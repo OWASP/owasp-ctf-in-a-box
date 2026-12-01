@@ -398,6 +398,15 @@ export async function tick(cfg, state, deps = {}) {
         }
         continue;
       }
+      // The marker's target must be this repo's. Each repo's workflow names its
+      // own target, so a mismatch is a workflow copied into the wrong repo, and
+      // scoring it would credit another target's challenges. Final, like any
+      // other unusable marker: re-reading the comment cannot change it.
+      if (payload.target !== target) {
+        tally.invalid++;
+        drop(`submit ${repo}: comment ${c.id} scores target ${payload.target}, not ${target}, dropped`);
+        continue;
+      }
       // The verdict's own time: the judge's judgedAt, unless it is missing
       // (an older scorer image) or later than the comment, which no honest
       // run produces. updated_at has whole-second precision, so a judgedAt in

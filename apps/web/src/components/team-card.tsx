@@ -318,8 +318,10 @@ export default function TeamCard({
               </div>
               {/* Play solo makes an ordinary team of one: it has a join
                   code and room for more, so say that rather than leave
-                  "1 / 4 players" reading like a half-empty team. */}
-              {team.members.length === 1 && (
+                  "1 / 4 players" reading like a half-empty team. Shown only
+                  while registration is open, since the join route refuses
+                  new members once it closes. */}
+              {team.members.length === 1 && registrationOpen && (
                 <p className="text-xs text-muted">
                   You&rsquo;re on your own team. Share the join code if someone wants to join you.
                 </p>

@@ -363,6 +363,22 @@ describe("TeamCard solo copy (#828)", () => {
     expect(html).toContain("re on your own team. Share the join code if someone wants to join you.");
   });
 
+  it("does not suggest sharing the join code while registration is closed", () => {
+    const html = renderToStaticMarkup(
+      <TeamCard
+        team={{ slug: "alice", name: "alice", members: ["alice"] }}
+        writesEnabled
+        maxMembers={4}
+        isCaptain
+        captain="alice"
+        joinCode="ab12cd"
+        registrationOpen={false}
+      />,
+    );
+    expect(html).toContain("1 / 4 players");
+    expect(html).not.toContain("Share the join code if someone wants to join you");
+  });
+
   it("does not say it once a second player joins", () => {
     const html = renderToStaticMarkup(
       <TeamCard

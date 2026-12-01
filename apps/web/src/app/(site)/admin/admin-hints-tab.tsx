@@ -38,11 +38,13 @@ type AdminHintsTabProps = {
   classicChallenges?: number;
 };
 
-/** The warning for a "solves required" no Jeopardy hint can ever meet, or
- *  null. The gate counts a player's solves across the whole board
- *  (hint-store.ts `countSolves`), and the challenge a player wants a hint for
- *  is one they haven't solved, so a hint can only be bought when the board has
- *  more challenges than the value. */
+/** The warning for a "solves required" that no Jeopardy hint on the current
+ *  board can meet without earlier solves, or null. The gate counts all of a
+ *  player's solves (hint-store.ts `countSolves`), including solves on
+ *  challenges since disabled or deleted, and the challenge a player wants a
+ *  hint for is one they haven't solved. So a player whose solves are all on
+ *  the board can only buy a hint when the board has more challenges than the
+ *  value, and the copy speaks of that player rather than of everyone. */
 export function hintThresholdWarning(
   challenges: number | undefined,
   minSolves: number,
@@ -54,7 +56,7 @@ export function hintThresholdWarning(
   const board = `The Jeopardy board has ${challenges} ${challenges === 1 ? "challenge" : "challenges"}`;
   const need = `${minSolves} other ${minSolves === 1 ? "challenge" : "challenges"}`;
   const fix = challenges - 1 === 0 ? "0 (no gate)" : `${challenges - 1} or lower`;
-  return `${board}, so with "solves required" at ${minSolves} nobody can buy a hint for a challenge they haven't solved yet: they must first solve ${need}. Set it to ${fix}, or add challenges.`;
+  return `${board}, so with "solves required" at ${minSolves} a player who has solved nothing else can't buy a hint for a challenge they haven't solved yet: they must first solve ${need}. Set it to ${fix}, or add challenges.`;
 }
 
 export default function AdminHintsTab({

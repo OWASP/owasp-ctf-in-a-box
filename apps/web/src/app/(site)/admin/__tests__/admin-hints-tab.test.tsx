@@ -97,13 +97,13 @@ describe("AdminHintsTab", () => {
 });
 
 
-// #828: "Hints: solves required" counts a player's solves across the whole
-// Jeopardy board, so a board with no more challenges than the value can never
-// sell a hint for a challenge the player hasn't solved.
+// #828: "Hints: solves required" counts all of a player's solves, so a board
+// with no more challenges than the value can't sell a hint to a player whose
+// solves are all on that board.
 describe("hintThresholdWarning", () => {
   it("warns when the board has no more challenges than the solves required", () => {
     expect(hintThresholdWarning(1, 1, true)).toBe(
-      'The Jeopardy board has 1 challenge, so with "solves required" at 1 nobody can buy a hint for a challenge they haven\'t solved yet: they must first solve 1 other challenge. Set it to 0 (no gate), or add challenges.',
+      'The Jeopardy board has 1 challenge, so with "solves required" at 1 a player who has solved nothing else can\'t buy a hint for a challenge they haven\'t solved yet: they must first solve 1 other challenge. Set it to 0 (no gate), or add challenges.',
     );
     expect(hintThresholdWarning(3, 5, true)).toMatch(/has 3 challenges, .* at 5 .*solve 5 other challenges\. Set it to 2 or lower/);
     expect(hintThresholdWarning(2, 2, true)).toMatch(/Set it to 1 or lower/);
@@ -126,7 +126,7 @@ describe("AdminHintsTab threshold warning", () => {
   });
 
   it("reads the saved value, not the default, and stays quiet once the board is big enough", () => {
-    expect(render({ hintsMinSolves: 3 }, undefined, 3)).toContain("at 3 nobody can buy");
+    expect(render({ hintsMinSolves: 3 }, undefined, 3)).toContain("at 3 a player who has solved nothing else can");
     expect(render({ hintsMinSolves: 3 }, undefined, 4)).not.toContain("The Jeopardy board has");
     expect(render({}, undefined, undefined)).not.toContain("The Jeopardy board has");
     expect(render({ hintsEnabled: false }, undefined, 1)).not.toContain("The Jeopardy board has");

@@ -174,9 +174,11 @@ Work down this list — each item is a different subsystem:
    `ctf:admin:settings` — it waits rather than guessing, so fix Redis and the
    next tick catches up. A tick log with `dropped` counts names why a comment
    was refused (forged author, unknown target, malformed marker, a marker
-   whose target is not the repo it was posted in, or a rejected release of a
-   held score). `scores target <x>, not <y>` means that repo's scoring
-   workflow names the wrong target: fix its `<TARGET>` and re-run the PRs. A PR author who has not linked GitHub is
+   whose target is not the repo it was posted in, or a held score that was
+   rejected on release or whose target is not its repo's).
+   `scores target <x>, not <y>` means that repo's scoring workflow names the
+   wrong target: fix its `<TARGET>` and re-run the PRs.
+   A PR author who has not linked GitHub is
    not a drop: the score is **held** (`held` count, listed on the Secure
    Development admin tab) and released on a later tick once the author links
    before Scoring closes; one linked at or after the close shows as

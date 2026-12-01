@@ -455,6 +455,26 @@ test("team ranking: equal points break by earlier lastSolveAt", async () => {
   );
 });
 
+test("team ranking: equal points, time and name break by slug, whatever order the teams are read in", async () => {
+  const teamsIn = [
+    { slug: "champs-x7k", name: "Champs", captain: pid("x"), members: [pid("x")] },
+    { slug: "alpha", name: "Champs", captain: pid("y"), members: [pid("y")] },
+  ];
+  for (const order of [teamsIn, [...teamsIn].reverse()]) {
+    const store = teamStore(order);
+    await store.recordSolves("dvwa", pid("x"), ["sqli-low"], T[0]);
+    await store.recordSolves("dvwa", pid("y"), ["sqli-low"], T[0]);
+    const { teams } = await buildLeaderboard({ store, rubric: RUBRIC, targets: TARGETS });
+    assert.deepEqual(
+      teams.map((tm) => [tm.rank, tm.slug]),
+      [
+        [1, "alpha"],
+        [2, "champs-x7k"],
+      ],
+    );
+  }
+});
+
 test("team rollup is additive: individual entries/series are unchanged by the team columns", async () => {
   const seed = async (store) => {
     await store.recordSolves("juice-shop", pid("alice"), ["reflected-xss-search"], T[0]);

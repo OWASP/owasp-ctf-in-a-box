@@ -6,7 +6,7 @@ import { logActivity } from "@/lib/activity-log";
 import { TEAM_MAX_MEMBERS } from "@/lib/team-limits";
 import { ADMIN_SETTINGS_KEY, outsideWindow } from "@/lib/admin-store";
 import { errorLabel } from "@/lib/error-label";
-import { joinCodeKey, membersKey, teamKey, userKey } from "@/lib/team-keys";
+import { joinCodeKey, membersKey, TEAM_NAMES_KEY, teamKey, userKey } from "@/lib/team-keys";
 import { AUTH_PREFIX, rowsKey } from "@/lib/auth-store/keys";
 import { displayNameOf, type NameParts } from "@/lib/display-name";
 
@@ -148,6 +148,14 @@ function slugify(value: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+/** The TEAM_NAMES_KEY field a display name claims: its slug, so names that
+ *  differ only in case or punctuation are one name, as create has always
+ *  treated them. A name with no a-z or 0-9 (a rename to "赤") is keyed by
+ *  itself, lowercased, behind a `~` no slug starts with. */
+function teamNameKey(name: string): string {
+  return slugify(name) || `~${name.toLowerCase()}`;
+}
+
 // Base32-ish alphabet with ambiguous characters (0/O, 1/l/I) removed so codes
 // are easy to read aloud/type. Not cryptographically secret — just short and
 // hard to guess/enumerate.
@@ -190,11 +198,38 @@ if deadline ~= '' then
 end
 `;
 
-const CREATE_SCRIPT = SCORING_DEADLINE_GUARD + `
+// Which team shows the name keyed ARGV-side `key` (see `teamNameKey`), or nil.
+// An index entry counts only while its team still carries that `nameKey`, so
+// a team deleted or renamed by any path frees the name with no cleanup. A
+// team with no `nameKey` predates the index and still shows the name its slug
+// was derived from, so its slug key holds that name. Prefixed to the create
+// and rename scripts, which read and write TEAM_NAMES_KEY by name, like the
+// deadline guard reads the settings hash.
+export const TEAM_NAME_HOLDER_LUA = `
+local function nameHolder(key)
+  local owner = redis.call('HGET', '${TEAM_NAMES_KEY}', key)
+  if owner and redis.call('HGET', 'ctf:team:' .. owner, 'nameKey') == key then return owner end
+  local legacy = 'ctf:team:' .. key
+  if redis.call('EXISTS', legacy) == 1 then
+    local held = redis.call('HGET', legacy, 'nameKey')
+    if not held or held == key then return key end
+  end
+  return nil
+end
+`;
+
+// ARGV: [1]=player [2]=name [3]=slug [4]=createdAt [5]=joinCode [6]=name key,
+// then the deadline guard's two. The name is checked before the slug:
+// 'name-taken' means another team shows this name; 'slug-taken' means the
+// slug's team has renamed away, so the name is free and the caller retries
+// under a suffixed slug.
+const CREATE_SCRIPT = SCORING_DEADLINE_GUARD + TEAM_NAME_HOLDER_LUA + `
 if redis.call('HEXISTS', KEYS[1], 'team') == 1 then return 'already-on-team' end
-if redis.call('EXISTS', KEYS[2]) == 1 then return 'name-taken' end
+if nameHolder(ARGV[6]) then return 'name-taken' end
+if redis.call('EXISTS', KEYS[2]) == 1 then return 'slug-taken' end
 if not redis.call('SET', KEYS[4], ARGV[3], 'NX') then return 'code-taken' end
-redis.call('HSET', KEYS[2], 'name', ARGV[2], 'captain', ARGV[1], 'createdAt', ARGV[4], 'joinCode', ARGV[5])
+redis.call('HSET', KEYS[2], 'name', ARGV[2], 'captain', ARGV[1], 'createdAt', ARGV[4], 'joinCode', ARGV[5], 'nameKey', ARGV[6])
+redis.call('HSET', '${TEAM_NAMES_KEY}', ARGV[6], ARGV[3])
 redis.call('SADD', KEYS[3], ARGV[1])
 redis.call('HSET', KEYS[1], 'team', ARGV[3], 'joinedAt', ARGV[4])
 redis.call('HSETNX', KEYS[1], 'firstTeamAt', ARGV[4])
@@ -229,10 +264,19 @@ redis.call('SREM', KEYS[2], ARGV[2])
 redis.call('HDEL', KEYS[3], 'team', 'joinedAt')
 return 'ok'`;
 
-const RENAME_SCRIPT = SCORING_DEADLINE_GUARD + `
+// ARGV: [1]=captain [2]=name [3]=name key [4]=the team's slug, then the
+// deadline guard's two. Claims the new name and releases the old one in the
+// same step, so two renames to one name cannot both land.
+const RENAME_SCRIPT = SCORING_DEADLINE_GUARD + TEAM_NAME_HOLDER_LUA + `
 if redis.call('HGET', KEYS[1], 'captain') ~= ARGV[1] then return 'not-captain' end
-if KEYS[2] ~= KEYS[1] and redis.call('EXISTS', KEYS[2]) == 1 then return 'name-taken' end
-redis.call('HSET', KEYS[1], 'name', ARGV[2])
+local holder = nameHolder(ARGV[3])
+if holder and holder ~= ARGV[4] then return 'name-taken' end
+local old = redis.call('HGET', KEYS[1], 'nameKey') or ARGV[4]
+if old ~= ARGV[3] and redis.call('HGET', '${TEAM_NAMES_KEY}', old) == ARGV[4] then
+  redis.call('HDEL', '${TEAM_NAMES_KEY}', old)
+end
+redis.call('HSET', KEYS[1], 'name', ARGV[2], 'nameKey', ARGV[3])
+redis.call('HSET', '${TEAM_NAMES_KEY}', ARGV[3], ARGV[4])
 return 'ok'`;
 
 const TRANSFER_CAPTAIN_SCRIPT = `
@@ -393,6 +437,11 @@ export async function hasTeam(playerId: string): Promise<boolean> {
  *  user-facing error string. */
 const NAME_TAKEN = "name-taken";
 
+/** CREATE_SCRIPT's verdict for a free name whose slug a renamed team still
+ *  holds; the caller retries under a suffixed slug, up to SLUG_MAX_ATTEMPTS. */
+const SLUG_TAKEN = "slug-taken";
+const SLUG_MAX_ATTEMPTS = 4;
+
 const JOIN_CODE_EXHAUSTED = "code-exhausted";
 const JOIN_CODE_EXHAUSTED_ERROR = "Couldn't generate a unique join code. Try again";
 
@@ -409,7 +458,7 @@ async function attemptCreate(playerId: string, name: string, slug: string, guard
     const verdict = await upstashEval(
       CREATE_SCRIPT,
       [userKey(playerId), teamKey(slug), membersKey(slug), joinCodeKey(joinCode)],
-      [playerId, name, slug, createdAt, joinCode, ...guardArgs],
+      [playerId, name, slug, createdAt, joinCode, teamNameKey(name), ...guardArgs],
     );
 
     if (verdict === "code-taken") continue;
@@ -431,7 +480,16 @@ export async function createTeam(playerId: string, name: string): Promise<TeamAc
   const { error: closed, guardArgs } = await teamWindowError();
   if (closed) return { ok: false, error: closed };
 
-  const verdict = await attemptCreate(playerId, trimmed, slug, guardArgs);
+  // The name is free but its slug belongs to a team that has renamed away
+  // ('slug-taken'): the new team takes a suffixed slug instead. The id only
+  // shows in URLs; the name the contestant chose is unchanged.
+  let teamSlug = slug;
+  let verdict = "";
+  for (let attempt = 0; attempt < SLUG_MAX_ATTEMPTS; attempt++) {
+    teamSlug = attempt === 0 ? slug : `${slug.slice(0, 36).replace(/-+$/, "")}-${generateJoinCodeCandidate().slice(0, 3)}`;
+    verdict = await attemptCreate(playerId, trimmed, teamSlug, guardArgs);
+    if (verdict !== SLUG_TAKEN) break;
+  }
   {
     const guarded = guardError(verdict);
     if (guarded) return { ok: false, error: guarded };
@@ -441,11 +499,12 @@ export async function createTeam(playerId: string, name: string): Promise<TeamAc
   if (verdict === JOIN_CODE_EXHAUSTED) {
     return { ok: false, error: JOIN_CODE_EXHAUSTED_ERROR };
   }
+  if (verdict === SLUG_TAKEN) return { ok: false, error: "Couldn't create the team. Try again" };
   // Activity log, success paths only, real writes only (the mock
   // cookie path above records a browser-local choice, not an event fact).
   // Fail-open — a lost log line never fails the mutation it describes.
-  await logActivity("team-create", playerId, slug);
-  return { ok: true, team: slug };
+  await logActivity("team-create", playerId, teamSlug);
+  return { ok: true, team: teamSlug };
 }
 
 /** How many names `createSoloTeam` tries before giving up and asking the
@@ -493,7 +552,7 @@ export async function createSoloTeam(playerId: string, name: string): Promise<Te
       const guarded = guardError(verdict);
       if (guarded) return { ok: false, error: guarded };
     }
-    if (verdict === NAME_TAKEN) continue;
+    if (verdict === NAME_TAKEN || verdict === SLUG_TAKEN) continue;
     if (verdict === "already-on-team") {
       return { ok: false, error: "Leave your current team before creating one" };
     }
@@ -622,22 +681,23 @@ export async function removeMember(
 }
 
 /** Captain-only: renames the team's display name. The slug/key is unchanged
- *  (join codes and membership keep working), but the new name still can't
- *  collide with another team's slug. */
+ *  (join codes and membership keep working). The new name is refused while
+ *  another team shows it, and the old one is free for others once this lands
+ *  (TEAM_NAMES_KEY). */
 export async function renameTeam(captainId: string, slug: string, newName: string): Promise<TeamActionResult> {
   if (!TEAM_WRITES_ENABLED) return { ok: false, error: NOT_AVAILABLE_IN_DEMO_MODE };
   const checked = checkTeamName(newName);
   if (!checked.ok) return checked;
   const trimmed = checked.name;
-  const newSlug = slugify(trimmed) || slug;
+  const shown = slugify(trimmed) || trimmed;
   const { error: closed, guardArgs } = await teamWindowError();
   if (closed) return { ok: false, error: closed };
 
-  const verdict = await upstashEval(RENAME_SCRIPT, [teamKey(slug), teamKey(newSlug)], [captainId, trimmed, ...guardArgs]);
+  const verdict = await upstashEval(RENAME_SCRIPT, [teamKey(slug)], [captainId, trimmed, teamNameKey(trimmed), slug, ...guardArgs]);
   const renameGuard = guardError(verdict);
   if (renameGuard) return { ok: false, error: renameGuard };
   if (verdict === "not-captain") return { ok: false, error: "Only the team captain can do that" };
-  if (verdict === "name-taken") return { ok: false, error: `Team "${newSlug}" already exists. Choose another name` };
+  if (verdict === "name-taken") return { ok: false, error: `Team "${shown}" already exists. Choose another name` };
   if (verdict !== "ok") return { ok: false, error: "Team update failed. Try again" };
   await logActivity("team-rename", captainId, slug);
   return { ok: true, team: slug };

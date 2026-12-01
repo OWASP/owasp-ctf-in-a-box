@@ -805,8 +805,34 @@ describe("captain roster actions", () => {
     const result = await store.renameTeam("captain", "red-team", "Crimson Squad");
     expect(result).toEqual({ ok: true, team: "red-team" });
     const [, keys, args] = mocks.upstashEval.mock.calls[0];
-    expect(keys).toEqual(["ctf:team:red-team", "ctf:team:crimson-squad"]);
-    expect(args).toEqual(["captain", "Crimson Squad", "", ""]);
+    expect(keys).toEqual(["ctf:team:red-team"]);
+    // [captain, name, the name's TEAM_NAMES_KEY field, the team's own slug, deadline guard x2]
+    expect(args).toEqual(["captain", "Crimson Squad", "crimson-squad", "red-team", "", ""]);
+  });
+
+  it("creates under a suffixed slug when the name is free but a renamed team still holds its slug", async () => {
+    const store = await loadStore(true);
+    mockRegistrationOpen();
+    mocks.upstashEval.mockResolvedValueOnce("slug-taken").mockResolvedValueOnce("ok");
+    const result = await store.createTeam("octocat", "Red Team");
+    expect(result.ok).toBe(true);
+    expect(result.team).toMatch(/^red-team-[a-z2-9]{3}$/);
+    const [, firstKeys, firstArgs] = mocks.upstashEval.mock.calls[0];
+    const [, keys, args] = mocks.upstashEval.mock.calls[1];
+    expect(firstKeys[1]).toBe("ctf:team:red-team");
+    expect(keys[1]).toBe(`ctf:team:${result.team}`);
+    // The name and the name it claims are the contestant's, whatever the slug.
+    expect(firstArgs[5]).toBe("red-team");
+    expect([args[1], args[2], args[5]]).toEqual(["Red Team", result.team, "red-team"]);
+  });
+
+  it("gives up after four slugs held by renamed teams, without claiming success", async () => {
+    const store = await loadStore(true);
+    mockRegistrationOpen();
+    mocks.upstashEval.mockResolvedValue("slug-taken");
+    expect(await store.createTeam("octocat", "Red Team")).toEqual({ ok: false, error: "Couldn't create the team. Try again" });
+    expect(mocks.upstashEval).toHaveBeenCalledTimes(4);
+    expect(mocks.logActivity).not.toHaveBeenCalled();
   });
 
   it("rejects a name collision with another team", async () => {

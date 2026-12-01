@@ -26,6 +26,14 @@ const keyOf = (name: string) =>
   name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "");
 const NAMES_KEY = "ctf:team:_names";
 
+type TeamResult = Awaited<ReturnType<(typeof import("@/lib/team-store"))["createTeam"]>>;
+
+/** The slug a successful action returned, or a throw naming the result. */
+function slugOf(res: TeamResult): string {
+  if (!res.ok || !res.team) throw new Error(`expected a team: ${JSON.stringify(res)}`);
+  return res.team;
+}
+
 describe.skipIf(!liveConfigured)("team names are unique, across renames (live Redis)", () => {
   let store: typeof import("@/lib/team-store");
   let pipeline: (typeof import("@/lib/upstash"))["upstashPipeline"];
@@ -33,9 +41,19 @@ describe.skipIf(!liveConfigured)("team names are unique, across renames (live Re
   const made: [string, string][] = [];
   const nameKeys = new Set<string>();
 
-  async function nameOf(slug: string): Promise<unknown> {
-    const [r] = await pipeline([["HGET", `ctf:team:${slug}`, "name"]]);
-    return r.result;
+  /** One pipeline whose every reply must be a result: a per-command error
+   *  throws, so it can never read as an absent value. */
+  async function run(commands: (string | number)[][]) {
+    const replies = await pipeline(commands);
+    const bad = replies.find((r) => r.error);
+    if (bad) throw new Error(`redis: ${bad.error}`);
+    return replies.map((r) => r.result);
+  }
+
+  async function nameOf(slug: string): Promise<string | null> {
+    const [name] = await run([["HGET", `ctf:team:${slug}`, "name"]]);
+    if (name !== null && typeof name !== "string") throw new Error(`HGET name answered ${JSON.stringify(name)}`);
+    return name;
   }
 
   async function create(player: string, name: string) {
@@ -54,12 +72,12 @@ describe.skipIf(!liveConfigured)("team names are unique, across renames (live Re
     vi.stubEnv("TEAM_WRITES_ENABLED", "true");
     store = await import("@/lib/team-store");
     ({ upstashPipeline: pipeline } = await import("@/lib/upstash"));
-    await pipeline([["DEL", ...USER_KEYS]]);
+    await run([["DEL", ...USER_KEYS]]);
   });
 
   afterAll(async () => {
     for (const [captain, slug] of made) await store.disbandTeam(captain, slug).catch(() => {});
-    await pipeline([
+    await run([
       ["DEL", ...USER_KEYS, `ctf:team:legacy-${TAG}`, `ctf:team:legacy-${TAG}:members`],
       ["HDEL", NAMES_KEY, ...nameKeys],
     ]);
@@ -67,21 +85,19 @@ describe.skipIf(!liveConfigured)("team names are unique, across renames (live Re
   });
 
   it("a renamed team's new name is reserved: no rename or create can take it", async () => {
-    const a = await create(P[0], `Alpha ${TAG}`);
-    const b = await create(P[1], `Bravo ${TAG}`);
-    if (!a.team || !b.team) throw new Error(`setup failed: ${JSON.stringify([a, b])}`);
+    const a = slugOf(await create(P[0], `Alpha ${TAG}`));
+    const b = slugOf(await create(P[1], `Bravo ${TAG}`));
 
-    expect(await rename(P[0], a.team, `Champs ${TAG}`)).toEqual({ ok: true, team: a.team });
-    expect(await rename(P[1], b.team, `champs  ${TAG}!`)).toMatchObject({ ok: false });
+    expect(await rename(P[0], a, `Champs ${TAG}`)).toEqual({ ok: true, team: a });
+    expect(await rename(P[1], b, `champs  ${TAG}!`)).toMatchObject({ ok: false });
     expect(await create(P[2], `Champs ${TAG}`)).toMatchObject({ ok: false });
-    expect(await nameOf(b.team)).toBe(`Bravo ${TAG}`);
+    expect(await nameOf(b)).toBe(`Bravo ${TAG}`);
   });
 
   it("a renamed team's old name is free again, under a new slug when its slug is still held", async () => {
-    const d = await create(P[3], `Alpha ${TAG}`);
-    expect(d).toMatchObject({ ok: true });
-    expect(d.team).not.toBe(`alpha-${TAG}`);
-    expect(await nameOf(d.team!)).toBe(`Alpha ${TAG}`);
+    const d = slugOf(await create(P[3], `Alpha ${TAG}`));
+    expect(d).not.toBe(`alpha-${TAG}`);
+    expect(await nameOf(d)).toBe(`Alpha ${TAG}`);
 
     // The original holder cannot rename back onto it now.
     expect(await rename(P[0], `alpha-${TAG}`, `Alpha ${TAG}`)).toMatchObject({ ok: false });
@@ -89,34 +105,34 @@ describe.skipIf(!liveConfigured)("team names are unique, across renames (live Re
   });
 
   it("two teams renaming to one name at once: exactly one lands", async () => {
-    const e = await create(P[4], `Echo ${TAG}`);
-    const f = await create(P[5], `Foxtrot ${TAG}`);
-    if (!e.team || !f.team) throw new Error("setup failed");
-    const results = await Promise.all([rename(P[4], e.team, `Race ${TAG}`), rename(P[5], f.team, `Race ${TAG}`)]);
+    const e = slugOf(await create(P[4], `Echo ${TAG}`));
+    const f = slugOf(await create(P[5], `Foxtrot ${TAG}`));
+    const results = await Promise.all([rename(P[4], e, `Race ${TAG}`), rename(P[5], f, `Race ${TAG}`)]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
-    const names = [await nameOf(e.team), await nameOf(f.team)];
+    const names = [await nameOf(e), await nameOf(f)];
     expect(names.filter((n) => n === `Race ${TAG}`)).toHaveLength(1);
   });
 
   it("a team created before the index still holds its name until it renames, then frees it", async () => {
     const legacy = `legacy-${TAG}`;
-    await pipeline([
+    await run([
       ["HSET", `ctf:team:${legacy}`, "name", `Legacy ${TAG}`, "captain", P[6], "createdAt", new Date().toISOString()],
       ["SADD", `ctf:team:${legacy}:members`, P[6]],
       ["HSET", `ctf:user:${P[6]}`, "team", legacy],
     ]);
-    const g = await create(P[7], `Golf ${TAG}`);
-    if (!g.team) throw new Error("setup failed");
+    const g = slugOf(await create(P[7], `Golf ${TAG}`));
 
-    expect(await rename(P[7], g.team, `Legacy ${TAG}`)).toMatchObject({ ok: false });
+    expect(await rename(P[7], g, `Legacy ${TAG}`)).toMatchObject({ ok: false });
     expect(await rename(P[6], legacy, `Hotel ${TAG}`)).toMatchObject({ ok: true });
-    expect(await rename(P[7], g.team, `Legacy ${TAG}`)).toMatchObject({ ok: true });
+    expect(await rename(P[7], g, `Legacy ${TAG}`)).toMatchObject({ ok: true });
   });
 
   it("a disbanded team's name is free", async () => {
     const [captain, slug] = made.find(([, s]) => s === `echo-${TAG}` || s === `foxtrot-${TAG}`)!;
-    const shown = String(await nameOf(slug));
+    const shown = await nameOf(slug);
+    if (!shown) throw new Error(`team ${slug} has no name to reuse`);
     expect(await store.disbandTeam(captain, slug)).toMatchObject({ ok: true });
-    expect(await create(captain, shown)).toMatchObject({ ok: true });
+    // Its own slug key is gone too, so the name's plain slug is free.
+    expect(slugOf(await create(captain, shown))).toBe(keyOf(shown));
   });
 });

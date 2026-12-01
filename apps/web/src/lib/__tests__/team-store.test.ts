@@ -815,7 +815,7 @@ describe("captain roster actions", () => {
     mockRegistrationOpen();
     mocks.upstashEval.mockResolvedValueOnce("slug-taken").mockResolvedValueOnce("ok");
     const result = await store.createTeam("octocat", "Red Team");
-    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(`expected a team: ${result.error}`);
     expect(result.team).toMatch(/^red-team-[a-z2-9]{3}$/);
     const [, firstKeys, firstArgs] = mocks.upstashEval.mock.calls[0];
     const [, keys, args] = mocks.upstashEval.mock.calls[1];

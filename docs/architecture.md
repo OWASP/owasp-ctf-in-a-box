@@ -743,10 +743,14 @@ See [ADR 68](decisions.md#adr-68-a-jeopardy-challenge-can-be-hidden-or-scheduled
   explains why one field could not serve both: reusing `joinedAt` for the
   engagement funnel would report every team-switcher's conversion at their
   *latest* join.
-- **`ctf:team:<slug>`** — `name`, `captain`, `createdAt`, `joinCode`; with
-  **`ctf:team:<slug>:members`** (a SET) and **`ctf:joincode:<code>`** (the
-  reverse index that makes `/join/<code>` resolvable, ADR 45's shareable
-  invite).
+- **`ctf:team:<slug>`** — `name`, `captain`, `createdAt`, `joinCode`,
+  `nameKey`; with **`ctf:team:<slug>:members`** (a SET) and
+  **`ctf:joincode:<code>`** (the reverse index that makes `/join/<code>`
+  resolvable, ADR 45's shareable invite). **`ctf:team:_names`** is a hash
+  of name key → slug that keeps display names unique: a team keeps its
+  creation slug when it renames, so the create and rename scripts claim and
+  release names there, and an entry counts only while its team's `nameKey`
+  still matches, so a deleted team frees its name with no cleanup.
 - **`ctf:user:<id>:hints`** — a SET of `<target>/<challengeId>` the
   contestant bought, where `<target>` is a secure-development app id or the
   literal `classic` (`hint-store.ts`'s `HintTarget`; classic hints

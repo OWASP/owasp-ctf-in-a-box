@@ -414,7 +414,11 @@ export async function buildLeaderboard({ store, rubric, targets }) {
     (x, y) =>
       y.points - x.points ||
       compareLastSolve(x.lastSolveAt, y.lastSolveAt) ||
-      (x.name < y.name ? -1 : x.name > y.name ? 1 : 0),
+      (x.name < y.name ? -1 : x.name > y.name ? 1 : 0) ||
+      // Names are not guaranteed unique (a team renamed before the app indexed
+      // names keeps its old claim), and getTeams' order is SCAN order: the
+      // slug makes the rank stable.
+      (x.slug < y.slug ? -1 : x.slug > y.slug ? 1 : 0),
   );
   const rankedTeams = teamEntries.map((e, i) => ({ rank: i + 1, ...e }));
 

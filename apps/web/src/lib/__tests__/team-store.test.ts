@@ -805,8 +805,74 @@ describe("captain roster actions", () => {
     const result = await store.renameTeam("captain", "red-team", "Crimson Squad");
     expect(result).toEqual({ ok: true, team: "red-team" });
     const [, keys, args] = mocks.upstashEval.mock.calls[0];
-    expect(keys).toEqual(["ctf:team:red-team", "ctf:team:crimson-squad"]);
-    expect(args).toEqual(["captain", "Crimson Squad", "", ""]);
+    expect(keys).toEqual(["ctf:team:red-team"]);
+    // [captain, name, the name's TEAM_NAMES_KEY field, the team's own slug, deadline guard x2]
+    expect(args).toEqual(["captain", "Crimson Squad", "crimson-squad", "red-team", "", ""]);
+  });
+
+  it("creates under a suffixed slug when the name is free but a renamed team still holds its slug", async () => {
+    const store = await loadStore(true);
+    mockRegistrationOpen();
+    mocks.upstashEval.mockResolvedValueOnce("slug-taken").mockResolvedValueOnce("ok");
+    const result = await store.createTeam("octocat", "Red Team");
+    if (!result.ok) throw new Error(`expected a team: ${result.error}`);
+    expect(result.team).toMatch(/^red-team-[a-z2-9]{3}$/);
+    const [, firstKeys, firstArgs] = mocks.upstashEval.mock.calls[0];
+    const [, keys, args] = mocks.upstashEval.mock.calls[1];
+    expect(firstKeys[1]).toBe("ctf:team:red-team");
+    expect(keys[1]).toBe(`ctf:team:${result.team}`);
+    // The name and the name it claims are the contestant's, whatever the slug.
+    expect(firstArgs[5]).toBe("red-team");
+    expect([args[1], args[2], args[5]]).toEqual(["Red Team", result.team, "red-team"]);
+  });
+
+  it("gives up after four slugs held by renamed teams, without claiming success", async () => {
+    const store = await loadStore(true);
+    mockRegistrationOpen();
+    mocks.upstashEval.mockResolvedValue("slug-taken");
+    expect(await store.createTeam("octocat", "Red Team")).toEqual({ ok: false, error: "Couldn't create the team. Try again" });
+    expect(mocks.upstashEval).toHaveBeenCalledTimes(4);
+    expect(mocks.logActivity).not.toHaveBeenCalled();
+  });
+
+  it("create names the taken name as typed, not its slug", async () => {
+    const store = await loadStore(true);
+    mockRegistrationOpen();
+    mocks.upstashEval.mockResolvedValueOnce("name-taken");
+    expect(await store.createTeam("octocat", "The Champs!")).toEqual({ ok: false, error: 'Team "The Champs!" already exists. Join it instead' });
+  });
+
+  // The name check runs inside the create/rename script, so a Redis error is
+  // the EVAL throwing: fail closed, nothing written past it, nothing logged.
+  describe("a store error in the name check refuses the action (fail closed)", () => {
+    const down = () => mocks.upstashEval.mockRejectedValue(new Error("upstash: NOAUTH"));
+
+    it("createTeam", async () => {
+      const store = await loadStore(true);
+      mockRegistrationOpen();
+      down();
+      await expect(store.createTeam("octocat", "Red Team")).rejects.toThrow(/NOAUTH/);
+      expect(mocks.upstashEval).toHaveBeenCalledTimes(1);
+      expect(mocks.logActivity).not.toHaveBeenCalled();
+    });
+
+    it("createSoloTeam", async () => {
+      const store = await loadStore(true);
+      mockRegistrationOpen();
+      down();
+      await expect(store.createSoloTeam(MEMBER_ID, "octocat")).rejects.toThrow(/NOAUTH/);
+      expect(mocks.upstashEval).toHaveBeenCalledTimes(1);
+      expect(mocks.logActivity).not.toHaveBeenCalled();
+    });
+
+    it("renameTeam", async () => {
+      const store = await loadStore(true);
+      mockRegistrationOpen();
+      down();
+      await expect(store.renameTeam("captain", "red-team", "Crimson Squad")).rejects.toThrow(/NOAUTH/);
+      expect(mocks.upstashEval).toHaveBeenCalledTimes(1);
+      expect(mocks.logActivity).not.toHaveBeenCalled();
+    });
   });
 
   it("rejects a name collision with another team", async () => {
@@ -814,7 +880,7 @@ describe("captain roster actions", () => {
     mockRegistrationOpen();
     mocks.upstashEval.mockResolvedValueOnce("name-taken");
     const result = await store.renameTeam("captain", "red-team", "Blue Team");
-    expect(result).toEqual({ ok: false, error: 'Team "blue-team" already exists. Choose another name' });
+    expect(result).toEqual({ ok: false, error: 'Team "Blue Team" already exists. Choose another name' });
   });
 
   it("caps the new name length without calling Upstash", async () => {

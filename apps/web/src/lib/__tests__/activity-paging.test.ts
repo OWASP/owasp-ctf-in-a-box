@@ -126,4 +126,11 @@ describe("Activity tab paging past unreadable rows", () => {
     expect(after.entries.map((x) => x.name)).toEqual(["row 1", "row 2", "row 3"]);
     expect(after.hidden).toBe(1);
   });
+
+  it("applyLoad keeps two players' rows that differ only by name, as legacy rows with no player id do", () => {
+    const legacy = (name: string): ActivityEntry => ({ at: "2026-12-01T10:00:00Z", type: "login", userId: null, name });
+    const after = applyLoad({ entries: [legacy("octocat")], hidden: 0 }, false, [legacy("mona")], 1, 2);
+    expect(after.entries.map((x) => x.name)).toEqual(["octocat", "mona"]);
+    expect(after.hidden).toBe(0);
+  });
 });

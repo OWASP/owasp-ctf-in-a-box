@@ -50,7 +50,9 @@ export function rowsRead(offset: number, page: { entries: readonly unknown[]; ne
   return typeof page.next === "number" && page.next >= offset + shownRows ? page.next - offset : shownRows;
 }
 
-const entryKey = (e: ActivityEntry) => `${e.at}\u0000${e.type}\u0000${e.userId}\u0000${e.detail ?? ""}`;
+// `name` is part of it: a row written before entries carried a player id has
+// `userId` null, so two players' sign-ins at one instant differ only by name.
+const entryKey = (e: ActivityEntry) => `${e.at}\u0000${e.type}\u0000${e.userId}\u0000${e.name}\u0000${e.detail ?? ""}`;
 
 /** What a refresh from the top leaves on screen. The fresh page replaces
  *  everything it covers; rows the organizer had loaded that it did NOT reach

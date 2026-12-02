@@ -265,7 +265,7 @@ test("nothing held: one read, nothing else", async () => {
   const redis = { ...fakeRedis(), readScoringWindow: async () => { windowReads++; return { startsAt: "", endsAt: END }; } };
   const r = await releaseHeldScores({ cfg: CFG, redis, fetchImpl: scorer().fetchImpl, log: () => {} });
   assert.equal(windowReads, 0);
-  assert.deepEqual(r, { released: 0, accepted: 0, refused: 0, rejected: 0, kept: 0, retried: 0, unreadable: 0 });
+  assert.deepEqual(r, { released: 0, accepted: 0, refused: 0, rejected: 0, misfiled: 0, kept: 0, retried: 0, unreadable: 0 });
 });
 
 test("linkAfterClose: the one close rule, end-exclusive for a link", () => {
@@ -330,6 +330,63 @@ test("a held score the scorer rejects on release is counted as dropped", async (
   assert.equal(state.dropped, 1);
   assert.match(state.lastDrop, /^release: 1 held score rejected \(4xx\), dropped$/);
   assert.equal(state.ingested, 1);
+});
+
+// A score held before sync compared a marker's target with its repo can be
+// misfiled: read from DVWA, naming juice-shop. Releasing it would credit the
+// wrong target, the very thing the comment pass now refuses.
+const misfiled = { target: "juice-shop", solved: ["restfulXss"], pr: 11, sha: "fff999", at: "2026-11-13T09:00:00Z", repo: "DVWA" };
+const noRepo = { target: "vampi", solved: ["bola"], pr: 13, sha: "ddd444", at: "2026-11-13T09:30:00Z" };
+
+test("a held score whose target is not its repo's leaves the hold as a drop and is never posted", async () => {
+  const held = {
+    octocat: {
+      "9@2026-11-13T09:00:00Z": JSON.stringify(misfiled),
+      "1@2026-11-13T10:00:00Z": JSON.stringify(entryA),
+      "13@2026-11-13T09:30:00Z": JSON.stringify(noRepo),
+    },
+  };
+  const redis = fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held });
+  const { posts, fetchImpl } = scorer();
+  const r = await releaseHeldScores({ cfg: CFG, redis, fetchImpl, log: () => {} });
+  assert.deepEqual(posts.map((p) => p.sha), ["ddd444", "aaa111"], "the misfiled entry is never posted; one with no repo cannot be judged and releases as before");
+  assert.deepEqual(redis.held, {}, "the misfiled entry is deleted, so no later tick posts it either");
+  assert.equal(r.misfiled, 1);
+  assert.equal(r.released, 3);
+  assert.equal(r.accepted, 2);
+});
+
+test("a failed removal of one misfiled entry keeps only that entry, and the counts say so", async () => {
+  const second = { ...misfiled, pr: 12, sha: "fff000", at: "2026-11-13T09:10:00Z" };
+  const held = { octocat: { "9@2026-11-13T09:00:00Z": JSON.stringify(misfiled), "12@2026-11-13T09:10:00Z": JSON.stringify(second) } };
+  const base = fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held });
+  const redis = {
+    ...base,
+    releaseHeld: async (login, field) => {
+      if (field.startsWith("12@")) throw new Error("upstash: NOAUTH");
+      return base.releaseHeld(login, field);
+    },
+  };
+  const { posts, fetchImpl } = scorer();
+  const r = await releaseHeldScores({ cfg: CFG, redis, fetchImpl, log: () => {} });
+  assert.deepEqual(posts, []);
+  assert.deepEqual(Object.keys(base.held.octocat), ["12@2026-11-13T09:10:00Z"], "the removed entry stays removed; the failed one stays held");
+  assert.deepEqual(
+    { released: r.released, misfiled: r.misfiled, kept: r.kept, retried: r.retried },
+    { released: 1, misfiled: 1, kept: 1, retried: 1 },
+  );
+});
+
+test("a misfiled held score is counted as dropped by the tick, even for a target it does not poll", async () => {
+  const order = [];
+  const { posts, fetchImpl } = tickFetch(order);
+  const state = { repos: {} };
+  const redis = tickRedis(fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held: { octocat: { "9@2026-11-13T09:00:00Z": JSON.stringify(misfiled) } } }));
+  await tick(CFG, state, { redis, fetchImpl, log: () => {} });
+  assert.ok(posts.every((p) => p.target !== "juice-shop"), "nothing reaches the scorer for juice-shop");
+  assert.equal(state.dropped, 1);
+  assert.match(state.lastDrop, /^release: 1 held score for a target other than its repo's, dropped$/);
+  assert.deepEqual(redis.held, {});
 });
 
 // The author index, which only the release step reads. (An unreadable window

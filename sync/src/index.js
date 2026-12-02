@@ -56,10 +56,12 @@ async function writeStatusSafely(redis, log, status) {
  * Held scores are released before the repos are polled, so they have their
  * own line (`release: …`) rather than a per-repo bucket:
  *
- *   - `released` is a held score the scorer has judged and that is gone from
- *     the hold: `accepted` (scored, counted in `ingested`), `refused` (the
+ *   - `released` is a held score that is gone from the hold: judged by the
+ *     scorer as `accepted` (scored, counted in `ingested`), `refused` (the
  *     scorer's final verdict on its comment time) or `rejected` (counted as
- *     dropped, like a rejected comment).
+ *     dropped, like a rejected comment), or `misfiled` (its target is not
+ *     the repo it was read from: never posted, counted as dropped, like the
+ *     comment pass's `invalid`).
  *   - `kept` stays held for a later tick: its author is unlinked, linked at
  *     or after the scoring close, behind a transient failure (`retried`), or
  *     the entry itself does not parse (`unreadable`, which no tick releases).
@@ -113,7 +115,9 @@ export function linkAfterClose(link, endsAt) {
   return Number.isFinite(endMs) && (link.linkedAt ?? Infinity) >= endMs;
 }
 
-const freshRelease = () => ({ released: 0, accepted: 0, refused: 0, rejected: 0, kept: 0, retried: 0, unreadable: 0 });
+const KNOWN_TARGETS = Object.keys(REPO_NAMES);
+
+const freshRelease = () => ({ released: 0, accepted: 0, refused: 0, rejected: 0, misfiled: 0, kept: 0, retried: 0, unreadable: 0 });
 
 /**
  * Posts the scores held for PR authors who have since linked a kit account,
@@ -200,6 +204,30 @@ export async function releaseHeldScores({
         if (!Number.isFinite(atMs)) {
           counts.unreadable++;
           counts.kept++;
+          continue;
+        }
+        // A held entry records the repo its comment was read from. One whose
+        // target is not that repo's is the misfiled score the comment pass
+        // refuses (it can have been held before that check existed): it leaves
+        // the hold as a drop and is never posted. An entry with no `repo`
+        // cannot be judged and is released as before.
+        // Its removal is handled per entry: a failure keeps this one entry
+        // for the next tick and leaves the author's other entries to go on.
+        if (typeof entry.repo === "string" && REPO_NAMES[entry.target] !== entry.repo) {
+          try {
+            await redis.releaseHeld(login, field);
+          } catch (err) {
+            counts.retried++;
+            counts.kept++;
+            log(`release: retrying next tick (${err.message})`);
+            continue;
+          }
+          counts.released++;
+          counts.misfiled++;
+          await recordHeldEvent(redis, log, "released", {
+            login, player: link.player, target: entry.target, pr: entry.pr, solved: entry.solved,
+            why: `dropped: ${entry.repo} cannot score target ${entry.target}`,
+          });
           continue;
         }
         if (enabled && !enabled.has(entry.target)) {
@@ -338,6 +366,9 @@ export async function tick(cfg, state, deps = {}) {
     if (released.rejected > 0) {
       drop(`release: ${released.rejected} held score${released.rejected === 1 ? "" : "s"} rejected (4xx), dropped`, released.rejected);
     }
+    if (released.misfiled > 0) {
+      drop(`release: ${released.misfiled} held score${released.misfiled === 1 ? "" : "s"} for a target other than its repo's, dropped`, released.misfiled);
+    }
   } catch (err) {
     log(`release: skipped this tick (${err.message})`);
   }
@@ -385,7 +416,11 @@ export async function tick(cfg, state, deps = {}) {
         tally.preReset++;
         continue;
       }
-      const payload = parseScoreComment(c.body, { targets });
+      // Parsed against every known target, not only the enabled ones, so a
+      // marker naming another target reaches the repo check below and is
+      // reported as misfiled rather than as unreadable. Whatever passes that
+      // check names this repo's target, which is enabled.
+      const payload = parseScoreComment(c.body, { targets: KNOWN_TARGETS });
       if (!payload) {
         // A marker that is PRESENT and unusable is a real loss — the workflow
         // meant to report a score and the poller cannot read it. A comment
@@ -396,6 +431,15 @@ export async function tick(cfg, state, deps = {}) {
         } else {
           tally.noMarker++;
         }
+        continue;
+      }
+      // The marker's target must be this repo's. Each repo's workflow names its
+      // own target, so a mismatch is a workflow copied into the wrong repo, and
+      // scoring it would credit another target's challenges. Final, like any
+      // other unusable marker: re-reading the comment cannot change it.
+      if (payload.target !== target) {
+        tally.invalid++;
+        drop(`submit ${repo}: comment ${c.id} scores target ${payload.target}, not ${target}, dropped`);
         continue;
       }
       // The verdict's own time: the judge's judgedAt, unless it is missing

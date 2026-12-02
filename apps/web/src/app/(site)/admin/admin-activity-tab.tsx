@@ -40,6 +40,16 @@ export function refreshLimit(loaded: number): number {
   return Math.min(LIMIT_MAX, Math.max(PAGE_SIZE, loaded));
 }
 
+/** How many log rows one page read, from its request `offset`: the route's
+ *  `next` less the offset, which counts the unreadable rows listActivity
+ *  skipped. A route without `next` (an older build), or one that answers
+ *  less than the entries it sent, is read as `entries.length`, the rule it
+ *  always paged by. Exported for direct testing. */
+export function rowsRead(offset: number, page: { entries: readonly unknown[]; next?: number }): number {
+  const shownRows = page.entries.length;
+  return typeof page.next === "number" && page.next >= offset + shownRows ? page.next - offset : shownRows;
+}
+
 const entryKey = (e: ActivityEntry) => `${e.at}\u0000${e.type}\u0000${e.userId}\u0000${e.detail ?? ""}`;
 
 /** What a refresh from the top leaves on screen. The fresh page replaces
@@ -231,6 +241,11 @@ export default function AdminActivityTab({
   const [showUtc, setShowUtc] = useShowUtc();
   const rowZone = activityZone(zone, showUtc);
   const [total, setTotal] = useState(0);
+  // Log rows read but not shown, because listActivity skipped them as
+  // unreadable. Paging, "Load more" and the refresh size go by the rows
+  // COVERED (shown + skipped): going by `entries.length` alone starts the next
+  // page one row early per skipped row and shows the row before it again.
+  const [skipped, setSkipped] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
@@ -261,15 +276,17 @@ export default function AdminActivityTab({
     setPending(true);
     setError(null);
     try {
-      let offset = fresh ? 0 : (entries?.length ?? 0);
+      let offset = fresh ? 0 : (entries?.length ?? 0) + skipped;
       let pageLimit = limit;
       const rows: ActivityEntry[] = [];
       let count = 0;
+      let skippedHere = 0;
       for (;;) {
         const res = await fetch(`/api/admin/activity?offset=${offset}&limit=${pageLimit}`, { signal });
         const data = (await res.json().catch(() => ({}))) as {
           entries?: ActivityEntry[];
           total?: number;
+          next?: number;
           error?: string;
         };
         if (seq !== reqSeq.current || signal?.aborted) return false;
@@ -279,11 +296,14 @@ export default function AdminActivityTab({
         }
         rows.push(...data.entries);
         count = data.total ?? 0;
-        offset += data.entries.length;
-        if (!all || data.entries.length === 0 || offset >= count) break;
+        const read = rowsRead(offset, { entries: data.entries, next: data.next });
+        skippedHere += read - data.entries.length;
+        offset += read;
+        if (!all || read === 0 || offset >= count) break;
         pageLimit = LIMIT_MAX;
       }
-      setEntries((prev) => (fresh ? mergeRefresh(rows, prev, count) : [...(prev ?? []), ...rows]));
+      setEntries((prev) => (fresh ? mergeRefresh(rows, prev, count - skippedHere) : [...(prev ?? []), ...rows]));
+      setSkipped((prev) => (fresh ? skippedHere : prev + skippedHere));
       setTotal(count);
       return true;
     } catch {
@@ -295,12 +315,14 @@ export default function AdminActivityTab({
   }
 
   const loaded = entries?.length ?? 0;
+  const covered = loaded + skipped;
+  const readable = Math.max(loaded, total - skipped);
   // Any filter control in use. Decided before the poll, which reads the whole
   // log while it is true (a shared `?q=` link opened cold included).
   const narrowing = typeFilter !== null || search.trim() !== "" || rangePick !== "all" || from !== "" || to !== "";
   /** A filter control just changed: page in the rest of the log, once. */
   const searchAll = () => {
-    if (entries && loaded < total && !pending) void load(true, LIMIT_MAX, undefined, true);
+    if (entries && covered < total && !pending) void load(true, LIMIT_MAX, undefined, true);
   };
 
   // The poll loop and the Refresh button share this: a fresh read from the
@@ -309,7 +331,7 @@ export default function AdminActivityTab({
     visible,
     live,
     intervalMs: LIVE_POLL_MS,
-    load: (signal) => load(true, refreshLimit(loaded), signal, narrowing),
+    load: (signal) => load(true, refreshLimit(covered), signal, narrowing),
   });
 
   // A typed from/to wins over the quick pick; both read on the panel's clock.
@@ -356,10 +378,10 @@ export default function AdminActivityTab({
         {entries && (
           <span className="text-sm text-muted">
             {filtered
-              ? loaded < total
-                ? `${shown.length} matching so far, searching ${loaded} of ${total}…`
-                : `${shown.length} matching, searched all ${total}`
-              : `${loaded} of ${total} loaded, newest first`}
+              ? covered < total
+                ? `${shown.length} matching so far, searching ${loaded} of ${readable}…`
+                : `${shown.length} matching, searched all ${readable}`
+              : `${loaded} of ${readable} loaded, newest first`}
           </span>
         )}
         <AdminLiveStamp updatedAt={updatedAt} live={live} intervalMs={LIVE_POLL_MS} />
@@ -468,7 +490,7 @@ export default function AdminActivityTab({
           {shown.length === 0 ? (
             <p className="text-sm text-muted">
               {filtered
-                ? loaded < total
+                ? covered < total
                   ? "Nothing matches yet; still searching."
                   : "Nothing in the log matches."
                 : "Nothing recorded yet."}
@@ -500,14 +522,14 @@ export default function AdminActivityTab({
             </div>
           )}
 
-          {loaded < total && (
+          {covered < total && (
             <button
               type="button"
               disabled={pending}
               onClick={() => void load(false)}
               className="self-start rounded-md border border-white/10 px-3 py-1.5 text-sm text-zinc-300 transition-colors hover:border-[#2563eb]/60 hover:text-white disabled:opacity-50"
             >
-              Load {Math.min(PAGE_SIZE, total - loaded)} more
+              Load {Math.min(PAGE_SIZE, total - covered)} more
             </button>
           )}
         </>

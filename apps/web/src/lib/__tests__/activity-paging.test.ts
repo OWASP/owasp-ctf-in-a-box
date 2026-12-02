@@ -5,7 +5,7 @@
 // `rowsRead`, so every readable row must come back exactly once.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { rowsRead } from "@/app/(site)/admin/admin-activity-tab";
+import { applyLoad, refreshLimit, rowsRead, type ActivityEntry, type LoadedLog } from "@/app/(site)/admin/admin-activity-tab";
 
 const log: string[] = [];
 
@@ -87,5 +87,43 @@ describe("Activity tab paging past unreadable rows", () => {
     expect(rowsRead(0, { entries: [1, 2, 3] })).toBe(3);
     expect(rowsRead(10, { entries: [1, 2, 3], next: 11 })).toBe(3);
     expect(rowsRead(10, { entries: [1, 2], next: 13 })).toBe(3);
+  });
+
+  // The tab's own step for one request: where it starts (shown + hidden, or
+  // the top for a refresh), what the route answers, and applyLoad.
+  async function tabLoad(state: LoadedLog | null, fresh: boolean, limit: number): Promise<LoadedLog> {
+    const { GET } = await import("@/app/api/admin/activity/route");
+    const offset = fresh ? 0 : (state?.entries.length ?? 0) + (state?.hidden ?? 0);
+    const res = await GET(new Request(`http://x/api/admin/activity?offset=${offset}&limit=${limit}`));
+    const page = (await res.json()) as { entries: ActivityEntry[]; total: number; next?: number };
+    return applyLoad(state, fresh, page.entries, rowsRead(offset, page), page.total);
+  }
+
+  it("a refresh that re-reads fewer rows than are loaded never makes Load more show a row twice", async () => {
+    fill(1000, (i) => i === 600);
+    let state: LoadedLog | null = null;
+    state = await tabLoad(state, true, PAGE_SIZE);
+    for (let i = 0; i < 3; i++) state = await tabLoad(state, false, PAGE_SIZE);
+    expect([state.entries.length, state.hidden]).toEqual([799, 1]);
+
+    // The timed refresh re-reads at most the route's cap from the top, so the
+    // skipped row 600 lies in the tail it keeps rather than in what it read.
+    const limit = refreshLimit(state.entries.length + state.hidden);
+    expect(limit).toBe(500);
+    state = await tabLoad(state, true, limit);
+
+    state = await tabLoad(state, false, PAGE_SIZE);
+    state = await tabLoad(state, false, PAGE_SIZE);
+    const names = state.entries.map((e) => e.name);
+    expect(twice(names), "Load more after a refresh repeated a row").toEqual([]);
+    expect(names).toHaveLength(999);
+    expect(state.entries.length + state.hidden, "every log row covered, the unreadable one counted once").toBe(1000);
+  });
+
+  it("applyLoad: an append drops a row already on screen and counts it as read", () => {
+    const e = (i: number): ActivityEntry => ({ at: `2026-12-01T10:00:0${i}Z`, type: "login", userId: `p${i}`, name: `row ${i}` });
+    const after = applyLoad({ entries: [e(1), e(2)], hidden: 0 }, false, [e(2), e(3)], 2, 10);
+    expect(after.entries.map((x) => x.name)).toEqual(["row 1", "row 2", "row 3"]);
+    expect(after.hidden).toBe(1);
   });
 });

@@ -68,6 +68,30 @@ export function mergeRefresh(fresh: ActivityEntry[], prev: ActivityEntry[] | nul
   return [...fresh, ...prev.filter((e) => !seen.has(entryKey(e)))];
 }
 
+/** The rows on screen, and how many log rows they leave out (unreadable
+ *  ones listActivity skipped), so `entries.length + hidden` is how far down
+ *  the log the tab has read. */
+export type LoadedLog = { entries: ActivityEntry[]; hidden: number };
+
+/** One load's result applied to what is on screen. `read` is how many log
+ *  rows the load covered from its first offset; `total` is the log's length.
+ *  A refresh replaces what it covers and keeps the tail mergeRefresh keeps,
+ *  but its `hidden` counts only the rows IT skipped: one skipped further down,
+ *  in the kept tail, is forgotten, and the next page starts that many rows
+ *  early. So an append drops any row already on screen and counts it as read,
+ *  which keeps every row on screen once and brings `hidden` back in line with
+ *  the rows actually covered. Exported for direct testing. */
+export function applyLoad(prev: LoadedLog | null, fresh: boolean, rows: ActivityEntry[], read: number, total: number): LoadedLog {
+  if (fresh) {
+    const skippedHere = Math.max(0, read - rows.length);
+    return { entries: mergeRefresh(rows, prev?.entries ?? null, total - skippedHere), hidden: skippedHere };
+  }
+  const have = prev?.entries ?? [];
+  const seen = new Set(have.map(entryKey));
+  const added = rows.filter((e) => !seen.has(entryKey(e)));
+  return { entries: [...have, ...added], hidden: (prev?.hidden ?? 0) + Math.max(0, read - added.length) };
+}
+
 /** Human labels for the known types. Unknown types (an entry written by a
  *  newer or older build than this one) render their raw type string rather
  *  than being dropped — the log must never silently hide events. */
@@ -237,15 +261,12 @@ export default function AdminActivityTab({
   /** The event's resolved time zone; row times read on its clock. */
   zone?: string;
 }) {
-  const [entries, setEntries] = useState<ActivityEntry[] | null>(null);
+  const [log, setLog] = useState<LoadedLog | null>(null);
+  const entries = log?.entries ?? null;
+  const hidden = log?.hidden ?? 0;
   const [showUtc, setShowUtc] = useShowUtc();
   const rowZone = activityZone(zone, showUtc);
   const [total, setTotal] = useState(0);
-  // Log rows read but not shown, because listActivity skipped them as
-  // unreadable. Paging, "Load more" and the refresh size go by the rows
-  // COVERED (shown + skipped): going by `entries.length` alone starts the next
-  // page one row early per skipped row and shows the row before it again.
-  const [skipped, setSkipped] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
@@ -276,11 +297,13 @@ export default function AdminActivityTab({
     setPending(true);
     setError(null);
     try {
-      let offset = fresh ? 0 : (entries?.length ?? 0) + skipped;
+      // Paging goes by the rows COVERED (shown + hidden): `entries.length`
+      // alone starts the next page one row early per skipped row.
+      let offset = fresh ? 0 : (entries?.length ?? 0) + hidden;
+      const start = offset;
       let pageLimit = limit;
       const rows: ActivityEntry[] = [];
       let count = 0;
-      let skippedHere = 0;
       for (;;) {
         const res = await fetch(`/api/admin/activity?offset=${offset}&limit=${pageLimit}`, { signal });
         const data = (await res.json().catch(() => ({}))) as {
@@ -297,13 +320,11 @@ export default function AdminActivityTab({
         rows.push(...data.entries);
         count = data.total ?? 0;
         const read = rowsRead(offset, { entries: data.entries, next: data.next });
-        skippedHere += read - data.entries.length;
         offset += read;
         if (!all || read === 0 || offset >= count) break;
         pageLimit = LIMIT_MAX;
       }
-      setEntries((prev) => (fresh ? mergeRefresh(rows, prev, count - skippedHere) : [...(prev ?? []), ...rows]));
-      setSkipped((prev) => (fresh ? skippedHere : prev + skippedHere));
+      setLog((prev) => applyLoad(prev, fresh, rows, offset - start, count));
       setTotal(count);
       return true;
     } catch {
@@ -315,8 +336,8 @@ export default function AdminActivityTab({
   }
 
   const loaded = entries?.length ?? 0;
-  const covered = loaded + skipped;
-  const readable = Math.max(loaded, total - skipped);
+  const covered = loaded + hidden;
+  const readable = Math.max(loaded, total - hidden);
   // Any filter control in use. Decided before the poll, which reads the whole
   // log while it is true (a shared `?q=` link opened cold included).
   const narrowing = typeFilter !== null || search.trim() !== "" || rangePick !== "all" || from !== "" || to !== "";

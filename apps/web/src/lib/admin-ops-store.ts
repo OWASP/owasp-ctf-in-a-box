@@ -996,14 +996,22 @@ export async function forceAddToTeam(
 // and leave a player on a deleted team. A member whose record already names
 // another team keeps it, as FORCE_REMOVE_SCRIPT does. Answers {verdict,
 // members}. Exported for the live suite only.
+//
+// Every read that can fail (SMEMBERS, the join code, each member's `team`)
+// runs BEFORE the first write: Redis does not undo a script's earlier writes
+// when a later command errors, so a WRONGTYPE on the team or on one member's
+// record must stop the script while nothing has changed. The writes that
+// follow touch only keys the reads already proved readable as their type.
 export const FORCE_DISBAND_SCRIPT = `
 if redis.call('EXISTS', KEYS[1]) == 0 then return {'no-team', 0} end
 local members = redis.call('SMEMBERS', KEYS[2])
+local code = redis.call('HGET', KEYS[1], 'joinCode')
+local clear = {}
 for _, member in ipairs(members) do
   local user = 'ctf:user:' .. member
-  if redis.call('HGET', user, 'team') == ARGV[1] then redis.call('HDEL', user, 'team', 'joinedAt') end
+  if redis.call('HGET', user, 'team') == ARGV[1] then clear[#clear + 1] = user end
 end
-local code = redis.call('HGET', KEYS[1], 'joinCode')
+for _, user in ipairs(clear) do redis.call('HDEL', user, 'team', 'joinedAt') end
 redis.call('DEL', KEYS[1], KEYS[2])
 if code then redis.call('DEL', 'ctf:joincode:' .. string.lower(code)) end
 return {'ok', #members}`;

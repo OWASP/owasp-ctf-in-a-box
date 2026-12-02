@@ -1327,7 +1327,12 @@ describe("team overrides", () => {
     const [script, keys, args] = mocks.upstashEval.mock.calls[0];
     expect(keys).toEqual(["ctf:team:red-team", "ctf:team:red-team:members"]);
     expect(args).toEqual(["red-team"]);
-    expect(script.indexOf("SMEMBERS")).toBeLessThan(script.indexOf("HDEL"));
+    // Every read that can fail comes before the first write: Redis keeps a
+    // script's earlier writes when a later command errors.
+    const firstWrite = script.indexOf("HDEL");
+    expect(script.indexOf("SMEMBERS")).toBeLessThan(firstWrite);
+    expect(script.lastIndexOf("redis.call('HGET'")).toBeLessThan(firstWrite);
+    expect(script.indexOf("'joinCode'")).toBeLessThan(firstWrite);
     expect(script).toContain("'ctf:joincode:' .. string.lower(code)");
     // Nothing read the team before the script; the one pipeline is the audit.
     expect(mocks.upstashPipeline).toHaveBeenCalledTimes(1);

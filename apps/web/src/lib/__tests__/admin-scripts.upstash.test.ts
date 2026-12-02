@@ -140,5 +140,52 @@ describe.skipIf(!liveConfigured)("organizer override scripts against a live Redi
     ]);
     expect(replies.map((r) => r.result)).toEqual([0, 0, null, null, "2026-09-01T00:00:00Z", null, "blue", 0]);
   });
+
+  // Redis keeps a script's earlier writes when a later command errors, so
+  // every read that can fail has to come before the first write.
+  it("FORCE_DISBAND refuses with nothing changed when the team key or a member's record is the wrong type", async () => {
+    const { ops, upstashEval, pipeline } = await load();
+    const id = (name: string) => `fdw-${RUN}-${name}`;
+    const user = (name: string) => {
+      const k = `ctf:user:${id(name)}`;
+      used.push(k);
+      return k;
+    };
+    const membership = (names: string[]) =>
+      pipeline(names.flatMap((n) => [["TYPE", user(n)], ["HGET", user(n), "team"], ["HGET", user(n), "joinedAt"]]));
+
+    // The team key holds a string: EXISTS passes, the join-code read fails.
+    {
+      const [team, members] = ["fdw-team-a", "fdw-members-a"].map(key);
+      await pipeline([
+        ["SET", team, "not a hash"],
+        ["SADD", members, id("dave"), id("erin")],
+        ["HSET", user("dave"), "team", "red", "joinedAt", "2026-10-01T00:00:00Z"],
+        ["HSET", user("erin"), "team", "red", "joinedAt", "2026-10-01T00:00:00Z"],
+      ]);
+      await expect(upstashEval(ops.FORCE_DISBAND_SCRIPT, [team, members], ["red"])).rejects.toThrow(/WRONGTYPE/);
+      const after = await membership(["dave", "erin"]);
+      expect(after.map((r) => r.result)).toEqual(["hash", "red", "2026-10-01T00:00:00Z", "hash", "red", "2026-10-01T00:00:00Z"]);
+      const [setLeft] = await pipeline([["SCARD", members]]);
+      expect(setLeft.result).toBe(2);
+    }
+
+    // One member's record holds a string: whichever order SMEMBERS lists
+    // them in, the healthy member's record must come through untouched.
+    {
+      const [team, members] = ["fdw-team-b", "fdw-members-b"].map(key);
+      await pipeline([
+        ["HSET", team, "name", "Red", "captain", id("frank")],
+        ["SADD", members, id("frank"), id("grace")],
+        ["HSET", user("frank"), "team", "red", "joinedAt", "2026-10-01T00:00:00Z"],
+        ["SET", user("grace"), "not a hash"],
+      ]);
+      await expect(upstashEval(ops.FORCE_DISBAND_SCRIPT, [team, members], ["red"])).rejects.toThrow(/WRONGTYPE/);
+      const [frankType, frankTeam, frankJoined] = await membership(["frank"]);
+      expect([frankType.result, frankTeam.result, frankJoined.result]).toEqual(["hash", "red", "2026-10-01T00:00:00Z"]);
+      const [teamLeft, setLeft] = await pipeline([["EXISTS", team], ["SCARD", members]]);
+      expect([teamLeft.result, setLeft.result]).toEqual([1, 2]);
+    }
+  });
 });
 

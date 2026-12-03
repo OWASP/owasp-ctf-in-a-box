@@ -1,1 +1,0 @@
-- **Fixed: the Activity tab's "to" time keeps the rows from the minute it names (#878).** The "to" box picks a time to the minute, but it was read as the first instant of that minute, so "to 15:03" hid every row from 15:03:00 to 15:03:59, such as a sign-in shown as 15:03:27. It now includes the whole minute.

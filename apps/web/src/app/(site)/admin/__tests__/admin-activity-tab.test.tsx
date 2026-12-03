@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import AdminActivityTab, {
   filterEntries,
   rangeSince,
+  rangeUntil,
   searchFromUrl,
   typeCounts,
   urlWithSearch,
@@ -201,6 +202,34 @@ describe("typeCounts", () => {
       { at: "2026-08-24T18:02:00.000Z", type: "login", userId: "hubot", name: "hubot" },
     ];
     expect(typeCounts(entries, { type: "login", text: "octocat", zone: "UTC" })).toEqual({ login: 1, "classic-solve": 1 });
+  });
+});
+
+describe("rangeUntil", () => {
+  it("covers the whole minute a minute-precision 'to' names", () => {
+    expect(rangeUntil("2026-08-24T15:03", "UTC")).toBe(Date.parse("2026-08-24T15:03:59.999Z"));
+  });
+
+  it("covers the whole second when the value carries seconds", () => {
+    expect(rangeUntil("2026-08-24T15:03:27", "UTC")).toBe(Date.parse("2026-08-24T15:03:27.999Z"));
+  });
+
+  it("reads the value on the panel's clock", () => {
+    expect(rangeUntil("2026-08-24T15:03", "America/Sao_Paulo")).toBe(Date.parse("2026-08-24T18:03:59.999Z"));
+  });
+
+  it("is NaN for a value it cannot read", () => {
+    expect(rangeUntil("", "UTC")).toBeNaN();
+    expect(rangeUntil("not a time", "UTC")).toBeNaN();
+  });
+
+  it("keeps a row from inside the 'to' minute, and drops the next minute's", () => {
+    const rows: ActivityEntry[] = [
+      { at: "2026-08-24T15:04:00.000Z", type: "login", userId: "u2", name: "hubot" },
+      { at: "2026-08-24T15:03:27.000Z", type: "login", userId: "u1", name: "octocat" },
+    ];
+    const until = rangeUntil("2026-08-24T15:03", "UTC");
+    expect(filterEntries(rows, { type: null, text: "", zone: "UTC", until })).toEqual([rows[1]]);
   });
 });
 

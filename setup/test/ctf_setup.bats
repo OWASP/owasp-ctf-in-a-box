@@ -1186,6 +1186,17 @@ _stub_prereqs() {
   grep -qx 'SCORE_IMAGE=ghcr.io/my-event-org/score:latest' .env
 }
 
+# Docker refuses a repository name with capitals, so the default image the
+# wizard writes uses the org lowercased, while GITHUB_ORG keeps the spelling
+# the organizer typed (#877).
+@test "wizard: a mixed-case org writes a lowercase default SCORE_IMAGE and keeps GITHUB_ORG as typed" {
+  _stub_prereqs
+  rm -f "$BATS_TEST_TMPDIR/stubbin/openssl" .env
+  run bash -c 'printf "https://ctf.example.org\nMy-CTF-Org\ny\n" | env CTF_NO_BROWSER=1 TMPDIR="$3" PATH="$1:$PATH" bash "$2" wizard' _ "$BATS_TEST_TMPDIR/stubbin" "$SCRIPT" "$BATS_TEST_TMPDIR"
+  grep -qx 'GITHUB_ORG=My-CTF-Org' .env
+  grep -qx 'SCORE_IMAGE=ghcr.io/my-ctf-org/score:latest' .env
+}
+
 # A first run stopped at step 2's EVENT_URL prompt leaves exactly what
 # `secrets` wrote. The next run must still treat the Secure Development
 # question as never asked, not resume past it as "no".
@@ -1711,6 +1722,46 @@ EOF2
   [ "$status" -ne 0 ]
   echo "$output" | grep -qF "is arm64, not amd64"
   echo "$output" | grep -qF "docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=\$(scripts/scorer-build-rev.sh) -t ghcr.io/test-event-org/score:latest --push scorer/"
+}
+
+@test "mirror_image tags and pushes a mixed-case org's image under the lowercase name" {
+  mkdir -p "$BATS_TEST_TMPDIR/stubs"
+  cat > "$BATS_TEST_TMPDIR/stubs/docker" <<'EOF2'
+#!/usr/bin/env bash
+echo "docker $*" >> "$DOCKER_LOG"
+case "$1 $2" in
+  "image inspect") echo amd64 ;;
+esac
+exit 0
+EOF2
+  chmod +x "$BATS_TEST_TMPDIR/stubs/docker"
+  run env DOCKER_LOG="$BATS_TEST_TMPDIR/docker.log" PATH="$BATS_TEST_TMPDIR/stubs:$PATH" bash -c 'CMD=__selftest source "'"$SCRIPT"'"; DRY_RUN=0; mirror_image My-CTF-Org ghcr.io/fixture/score:latest'
+  [ "$status" -eq 0 ]
+  grep -qxF "docker tag ghcr.io/fixture/score:latest ghcr.io/my-ctf-org/score:latest" "$BATS_TEST_TMPDIR/docker.log"
+  grep -qxF "docker push ghcr.io/my-ctf-org/score:latest" "$BATS_TEST_TMPDIR/docker.log"
+  [ -z "$(grep -F 'My-CTF-Org' "$BATS_TEST_TMPDIR/docker.log")" ]
+}
+
+@test "render_workflow writes a mixed-case org lowercased, so the fork's docker pull is a valid reference" {
+  run bash -c 'CMD=__selftest source "'"$SCRIPT"'"; render_workflow My-CTF-Org dvwa https://ctf.example.org ""'
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qE '^ +EVENT_ORG: my-ctf-org$'
+  [ -z "$(echo "$output" | grep -F 'My-CTF-Org')" ]
+}
+
+@test "org --dry-run with a mixed-case org plans lowercase image tags and makes no docker call" {
+  sed -i.bak 's/^GITHUB_ORG=.*/GITHUB_ORG=My-CTF-Org/' .env
+  mkdir -p "$BATS_TEST_TMPDIR/stubs"
+  for c in docker gh; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 1\n' "$c" "$BATS_TEST_TMPDIR/calls.log" > "$BATS_TEST_TMPDIR/stubs/$c"
+    chmod +x "$BATS_TEST_TMPDIR/stubs/$c"
+  done
+  run env PATH="$BATS_TEST_TMPDIR/stubs:$PATH" bash "$SCRIPT" org --dry-run
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "docker tag ghcr.io/fixture/score:latest ghcr.io/my-ctf-org/score:latest"
+  echo "$output" | grep -qF "docker push ghcr.io/my-ctf-org/score:latest"
+  [ -z "$(echo "$output" | grep -F 'ghcr.io/My-CTF-Org')" ]
+  [ ! -e "$BATS_TEST_TMPDIR/calls.log" ]
 }
 
 @test "expand_tilde resolves a leading ~ but leaves absolute paths alone" {

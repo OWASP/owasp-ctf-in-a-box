@@ -140,6 +140,17 @@ function matchesTerm(e: ActivityEntry, field: Field, needle: string, zone: strin
   }
 }
 
+/** The inclusive end of a typed "to" time, in epoch ms, or NaN. The input is
+ *  minute-precision while rows carry seconds, so "to 15:03" has to cover the
+ *  whole minute: a row the panel shows as 15:03:27 is inside it. A value with
+ *  seconds covers that whole second. Exported for direct testing. */
+export function rangeUntil(wall: string, zone: string): number {
+  const start = Date.parse(wallToInstant(wall, zone) ?? "");
+  if (!Number.isFinite(start)) return NaN;
+  const hasSeconds = /T\d{2}:\d{2}:\d{2}$/.test(wall);
+  return start + (hasSeconds ? 1_000 : 60_000) - 1;
+}
+
 function inRange(e: ActivityEntry, since?: number | null, until?: number | null): boolean {
   if (since == null && until == null) return true;
   const at = Date.parse(e.at);
@@ -314,7 +325,7 @@ export default function AdminActivityTab({
 
   // A typed from/to wins over the quick pick; both read on the panel's clock.
   const fromMs = from ? Date.parse(wallToInstant(from, rowZone) ?? "") : NaN;
-  const toMs = to ? Date.parse(wallToInstant(to, rowZone) ?? "") : NaN;
+  const toMs = to ? rangeUntil(to, rowZone) : NaN;
   const since = Number.isFinite(fromMs) ? fromMs : rangeSince(rangePick, Math.max(pickedAt, updatedAt ?? 0));
   const until = Number.isFinite(toMs) ? toMs : null;
   const query: ActivityQuery = useMemo(

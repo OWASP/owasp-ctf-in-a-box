@@ -23,11 +23,16 @@ export type Remaining = {
 
 /** Time left until `targetMs`, or `null` once it has passed. `null` rather
  *  than a zeroed struct so callers must decide what "done" looks like instead
- *  of rendering a row of zeroes by accident. */
+ *  of rendering a row of zeroes by accident.
+ *
+ *  Partial seconds round UP. The cooldown forms unlock only on `null`, so a
+ *  struct that reads all zeroes while time is still left would show "try
+ *  again in 0s" over a locked form until the next tick. Rounding up keeps the
+ *  last second reading "1s" and makes all-zeroes unreachable. */
 export function getRemaining(targetMs: number, now: number = Date.now()): Remaining | null {
   const diff = targetMs - now;
   if (!Number.isFinite(diff) || diff <= 0) return null;
-  const totalSeconds = Math.floor(diff / 1000);
+  const totalSeconds = Math.ceil(diff / 1000);
   return {
     days: Math.floor(totalSeconds / 86400),
     hours: Math.floor((totalSeconds % 86400) / 3600),

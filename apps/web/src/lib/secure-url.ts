@@ -27,7 +27,8 @@ const OK: UrlVerdict = { level: "ok", message: "" };
  *  it as loopback would let a plain-HTTP event boot with sniffable session
  *  cookies. The URL parser has already turned every IPv4 spelling (`127.1`,
  *  `0x7f.0.0.1`) into dotted decimal, so this is the only form to match.
- *  scripts/dev-stack's is_loopback_host applies the same rule. */
+ *  scripts/dev-stack's is_loopback_host uses the same pattern but tests the
+ *  host as written, so it refuses `127.1` and `0x7f.0.0.1`, which pass here. */
 const LOOPBACK_V4 = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 function isLoopback(host: string): boolean {

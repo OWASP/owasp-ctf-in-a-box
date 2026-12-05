@@ -1316,38 +1316,57 @@ describe("team overrides", () => {
     expect(keys).toEqual(["ctf:team:red-team", "ctf:team:red-team:members"]);
   });
 
-  it("disband releases every member and kills the join code", async () => {
-    // A surviving reverse index keeps resolving to a team that no longer
-    // exists, and /join/<code> would render a card for a ghost.
-    mocks.upstashPipeline.mockResolvedValueOnce(replies(1, ["a11ce000-0000-4000-8000-00000000000c", "b0b00000-0000-4000-8000-00000000000d"], "ABC123"));
-    mocks.upstashPipeline.mockResolvedValueOnce(replies(1, 1, 1, 1));
+  it("disband is one script that reads the members inside it, then audits the count", async () => {
+    // Read and delete in one step: a join cannot land between them and leave
+    // a player on a deleted team. A surviving join code would
+    // keep resolving to a ghost, so the script drops it too.
+    mocks.upstashEval.mockResolvedValueOnce(["ok", 2]);
     mocks.upstashPipeline.mockResolvedValueOnce(replies(1, 1));
 
-    const result = await forceDisbandTeam("red-team", ADMIN);
-    expect(result.members).toBe(2);
-    const cmds = allCommands();
-    expect(cmds).toContainEqual(["HDEL", "ctf:user:a11ce000-0000-4000-8000-00000000000c", "team", "joinedAt"]);
-    expect(cmds).toContainEqual(["HDEL", "ctf:user:b0b00000-0000-4000-8000-00000000000d", "team", "joinedAt"]);
-    expect(cmds).toContainEqual(["DEL", "ctf:joincode:abc123"]);
+    expect(await forceDisbandTeam("red-team", ADMIN)).toEqual({ ok: true, members: 2 });
+    const [script, keys, args] = mocks.upstashEval.mock.calls[0];
+    expect(keys).toEqual(["ctf:team:red-team", "ctf:team:red-team:members"]);
+    expect(args).toEqual(["red-team"]);
+    // Every read that can fail comes before the first write: Redis keeps a
+    // script's earlier writes when a later command errors.
+    const firstWrite = script.indexOf("HDEL");
+    expect(script.indexOf("SMEMBERS")).toBeLessThan(firstWrite);
+    expect(script.lastIndexOf("redis.call('HGET'")).toBeLessThan(firstWrite);
+    expect(script.indexOf("'joinCode'")).toBeLessThan(firstWrite);
+    expect(script).toContain("'ctf:joincode:' .. string.lower(code)");
+    // Nothing read the team before the script; the one pipeline is the audit.
+    expect(mocks.upstashPipeline).toHaveBeenCalledTimes(1);
+    expect(mocks.upstashPipeline.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.upstashEval.mock.invocationCallOrder[0]);
+    expect(JSON.stringify(allCommands())).toContain("ops:team-disband");
   });
 
   it("disband does NOT delete anyone's progress", async () => {
-    // Solves are per login, so a disbanded team's players keep what they
+    // Solves are per player, so a disbanded team's players keep what they
     // earned and can regroup. Deleting their work because the team was wrong
     // would turn an admin convenience into a scoring incident.
-    mocks.upstashPipeline.mockResolvedValueOnce(replies(1, ["a11ce000-0000-4000-8000-00000000000c"], "ABC123"));
-    mocks.upstashPipeline.mockResolvedValueOnce(replies(1, 1, 1));
+    mocks.upstashEval.mockResolvedValueOnce(["ok", 1]);
     mocks.upstashPipeline.mockResolvedValueOnce(replies(1, 1));
-
     await forceDisbandTeam("red-team", ADMIN);
-    const cmds = allCommands();
-    expect(cmds.some((c) => String(c[1]).startsWith("ctf:classic:solves:"))).toBe(false);
-    expect(cmds.some((c) => String(c[1]).startsWith("ctf:quiz:answers:"))).toBe(false);
+    const [script] = mocks.upstashEval.mock.calls[0];
+    expect(script).not.toMatch(/solves|answers|attempts|hints/);
   });
 
   it("refuses to disband a team that does not exist", async () => {
-    mocks.upstashPipeline.mockResolvedValueOnce(replies(0, [], null));
+    mocks.upstashEval.mockResolvedValueOnce(["no-team", 0]);
     await expect(forceDisbandTeam("ghost", ADMIN)).rejects.toThrow(/No team/);
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+  });
+
+  it("a Redis error refuses the disband: it throws and audits nothing", async () => {
+    mocks.upstashEval.mockRejectedValueOnce(new Error("upstash: WRONGTYPE"));
+    await expect(forceDisbandTeam("red-team", ADMIN)).rejects.toThrow(/WRONGTYPE/);
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+  });
+
+  it("an unexpected script reply throws rather than reporting a disband", async () => {
+    mocks.upstashEval.mockResolvedValueOnce("ok");
+    await expect(forceDisbandTeam("red-team", ADMIN)).rejects.toThrow(/unexpected reply/);
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
   });
 });
 

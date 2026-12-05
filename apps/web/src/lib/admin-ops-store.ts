@@ -28,7 +28,6 @@ import { USERNAME_COPY } from "@/lib/username-rules";
 import { resolveTeamMaxMembers } from "@/lib/team-store";
 import {
   HINTS_SPENT_KEY,
-  joinCodeKey,
   membersKey,
   teamKey,
   userHintTimesKey,
@@ -991,43 +990,62 @@ export async function forceAddToTeam(
   return { ok: true, id: player, name, from };
 }
 
+// KEYS: [1]=team [2]=members  ARGV: [1]=slug
+// The members are read INSIDE the script that clears their pointers and
+// deletes the team, so a join cannot land between the read and the delete
+// and leave a player on a deleted team. A member whose record already names
+// another team keeps it, as FORCE_REMOVE_SCRIPT does, and is not counted:
+// the answer is {verdict, released}, the members whose pointer it cleared,
+// which is what the audit and the panel's "N released" report. Exported for
+// the live suite only.
+//
+// Every read that can fail (SMEMBERS, the join code, each member's `team`)
+// runs BEFORE the first write: Redis does not undo a script's earlier writes
+// when a later command errors, so a WRONGTYPE on the team or on one member's
+// record must stop the script while nothing has changed. The writes that
+// follow touch only keys the reads already proved readable as their type.
+export const FORCE_DISBAND_SCRIPT = `
+if redis.call('EXISTS', KEYS[1]) == 0 then return {'no-team', 0} end
+local members = redis.call('SMEMBERS', KEYS[2])
+local code = redis.call('HGET', KEYS[1], 'joinCode')
+local clear = {}
+for _, member in ipairs(members) do
+  local user = 'ctf:user:' .. member
+  if redis.call('HGET', user, 'team') == ARGV[1] then clear[#clear + 1] = user end
+end
+for _, user in ipairs(clear) do redis.call('HDEL', user, 'team', 'joinedAt') end
+redis.call('DEL', KEYS[1], KEYS[2])
+if code then redis.call('DEL', 'ctf:joincode:' .. string.lower(code)) end
+return {'ok', #clear}`;
+
 /**
  * Disbands a team: clears every member's `team` pointer, drops the member set,
- * the team hash and its join code.
+ * the team hash and its join code, in one atomic script.
  *
  * Progress is NOT touched — solves and answers are per player, so a disbanded
  * team's players keep everything they earned and can regroup. Deleting their
  * work because their team was wrong would turn an admin convenience into a
  * scoring incident.
+ *
+ * `joinedAt` describes the CURRENT membership, so it goes with it;
+ * `firstTeamAt` survives, since this contestant did once convert. The join
+ * code's reverse index goes too, or `/join/<code>` shows a card for a ghost.
+ * A Redis error throws from the script with nothing written: the action is
+ * refused, never half-applied and reported as done.
  */
 export async function forceDisbandTeam(
   rawSlug: string,
   actor: AuditActor,
 ): Promise<{ ok: true; members: number } | never> {
   const slug = requireSlug(rawSlug);
-  const [existsRes, membersRes, codeRes] = await upstashPipeline([
-    ["EXISTS", teamKey(slug)],
-    ["SMEMBERS", membersKey(slug)],
-    ["HGET", teamKey(slug), "joinCode"],
-  ]);
-  if (Number(existsRes.result) !== 1) throw new OpsValidationError("slug", `No team "${slug}"`);
-
-  const members = Array.isArray(membersRes.result) ? (membersRes.result as string[]) : [];
-  const code = typeof codeRes.result === "string" && codeRes.result ? codeRes.result : null;
-
-  // `joinedAt` describes the CURRENT membership, so it goes with it.
-  // `firstTeamAt` deliberately survives — it records that this contestant
-  // once converted, which stays true after their team is disbanded.
-  const cmds: (string | number)[][] = members.map((m) => ["HDEL", userKey(m), "team", "joinedAt"]);
-  cmds.push(["DEL", membersKey(slug)]);
-  cmds.push(["DEL", teamKey(slug)]);
-  // The reverse index must go too, or the code keeps resolving to a team that
-  // does not exist and `/join/<code>` shows a card for a ghost.
-  if (code) cmds.push(["DEL", joinCodeKey(code.toLowerCase())]);
-  await upstashPipeline(cmds);
-
-  await audit("ops:team-disband", actor, { slug, members: members.length });
-  return { ok: true, members: members.length };
+  const reply = await upstashEval(FORCE_DISBAND_SCRIPT, [teamKey(slug), membersKey(slug)], [slug]);
+  const [verdict, count] = Array.isArray(reply) ? reply : [];
+  if (verdict === "no-team") throw new OpsValidationError("slug", `No team "${slug}"`);
+  if (verdict !== "ok" || typeof count !== "number") {
+    throw new Error(`unexpected reply from the disband script: ${JSON.stringify(reply)}`);
+  }
+  await audit("ops:team-disband", actor, { slug, members: count });
+  return { ok: true, members: count };
 }
 
 /**

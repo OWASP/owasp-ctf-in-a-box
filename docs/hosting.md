@@ -455,7 +455,7 @@ That matters most for the changes you least want stranded — a security fix to
 The rendered workflow carries a version stamp copied from the template:
 
 ```
-# ctf-workflow-version: 3
+# ctf-workflow-version: 4
 ```
 
 `doctor` reports every fork's version against the kit's, and names the fix

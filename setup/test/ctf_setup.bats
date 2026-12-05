@@ -2144,6 +2144,14 @@ EOF
   [ "$v" -ge 3 ]
 }
 
+@test "the workflow version was bumped for the lowercase GHCR owner" {
+  # A fork already on stamp 3 rendered EVENT_ORG as typed, so an org with
+  # capitals pulls an image name Docker refuses. Only a newer stamp makes
+  # `ctf-setup upgrade` re-render it with the lowercased owner.
+  v="$(template_version)"
+  [ "$v" -ge 4 ]
+}
+
 # `allow-unsafe-pr-checkout` is load-bearing (ADR 43). actions/checkout refuses
 # a fork-PR checkout under `pull_request_target` without it, and that is step 3
 # of the scoring job — so removing this flag does not harden the workflow, it

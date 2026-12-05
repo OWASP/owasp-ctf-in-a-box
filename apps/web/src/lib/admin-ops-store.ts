@@ -994,8 +994,10 @@ export async function forceAddToTeam(
 // The members are read INSIDE the script that clears their pointers and
 // deletes the team, so a join cannot land between the read and the delete
 // and leave a player on a deleted team. A member whose record already names
-// another team keeps it, as FORCE_REMOVE_SCRIPT does. Answers {verdict,
-// members}. Exported for the live suite only.
+// another team keeps it, as FORCE_REMOVE_SCRIPT does, and is not counted:
+// the answer is {verdict, released}, the members whose pointer it cleared,
+// which is what the audit and the panel's "N released" report. Exported for
+// the live suite only.
 //
 // Every read that can fail (SMEMBERS, the join code, each member's `team`)
 // runs BEFORE the first write: Redis does not undo a script's earlier writes
@@ -1014,7 +1016,7 @@ end
 for _, user in ipairs(clear) do redis.call('HDEL', user, 'team', 'joinedAt') end
 redis.call('DEL', KEYS[1], KEYS[2])
 if code then redis.call('DEL', 'ctf:joincode:' .. string.lower(code)) end
-return {'ok', #members}`;
+return {'ok', #clear}`;
 
 /**
  * Disbands a team: clears every member's `team` pointer, drops the member set,

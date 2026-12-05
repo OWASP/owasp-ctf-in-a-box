@@ -126,7 +126,8 @@ describe.skipIf(!liveConfigured)("organizer override scripts against a live Redi
       ["HSET", user("carol"), "team", "blue", "joinedAt", "2026-10-02T00:00:00Z"],
       ["SET", codeKey, "red"],
     ]);
-    expect(await run()).toEqual(["ok", 3]);
+    // Carol is not released, so the count is the two pointers cleared.
+    expect(await run()).toEqual(["ok", 2]);
 
     const replies = await pipeline([
       ["EXISTS", team],

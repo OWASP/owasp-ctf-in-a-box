@@ -22,11 +22,20 @@ const OK: UrlVerdict = { level: "ok", message: "" };
 
 /** Hosts where plain HTTP is genuinely fine: the traffic never leaves the
  *  machine. `*.localhost` resolves to loopback per RFC 6761, and some local
- *  setups use it for named vhosts. */
+ *  setups use it for named vhosts. 127.0.0.0/8 counts only as a numeric
+ *  address: a name such as `127.ctf.example.org` is public DNS, and reading
+ *  it as loopback would let a plain-HTTP event boot with sniffable session
+ *  cookies. The URL parser has already turned every IPv4 spelling (`127.1`,
+ *  `0x7f.0.0.1`) into dotted decimal, so this is the only form to match.
+ *  scripts/dev-stack's is_loopback_host uses the same pattern but tests the
+ *  host as written, so it refuses `127.1` and `0x7f.0.0.1`, which pass here. */
+const LOOPBACK_V4 = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
 function isLoopback(host: string): boolean {
   const h = host.toLowerCase();
   if (h === "localhost" || h.endsWith(".localhost")) return true;
-  if (h === "127.0.0.1" || h.startsWith("127.")) return true;
+  const v4 = LOOPBACK_V4.exec(h);
+  if (v4 && v4.slice(1).every((octet) => Number(octet) <= 255)) return true;
   // URL parsing normalises an IPv6 literal to bracketed lowercase.
   return h === "[::1]";
 }

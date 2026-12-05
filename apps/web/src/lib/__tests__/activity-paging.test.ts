@@ -86,6 +86,9 @@ describe("Activity tab paging past unreadable rows", () => {
   it("rowsRead falls back to entries.length for a route that sends no usable `next`", () => {
     expect(rowsRead(0, { entries: [1, 2, 3] })).toBe(3);
     expect(rowsRead(10, { entries: [1, 2, 3], next: 11 })).toBe(3);
+  });
+
+  it("rowsRead uses `next` when it counts more rows than the entries sent", () => {
     expect(rowsRead(10, { entries: [1, 2], next: 13 })).toBe(3);
   });
 

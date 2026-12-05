@@ -82,7 +82,10 @@ export type LoadedLog = { entries: ActivityEntry[]; hidden: number };
  *  in the kept tail, is forgotten, and the next page starts that many rows
  *  early. So an append drops any row already on screen and counts it as read,
  *  which keeps every row on screen once and brings `hidden` back in line with
- *  the rows actually covered. Exported for direct testing. */
+ *  the rows actually covered. Identical rows (same at/type/userId/name/detail,
+ *  e.g. one event logged twice in the same millisecond) collapse to one on an
+ *  append, and the dropped copy counts in `hidden`. Exported for direct
+ *  testing. */
 export function applyLoad(prev: LoadedLog | null, fresh: boolean, rows: ActivityEntry[], read: number, total: number): LoadedLog {
   if (fresh) {
     const skippedHere = Math.max(0, read - rows.length);

@@ -463,9 +463,9 @@ The rendered workflow carries a version stamp copied from the template:
 says in your checkout):
 
 ```
-scoring workflow version (template is v3):
-  juice-shop         ✅ v3
-  dvwa               ❌ v2 — stale (template v3); run: ./setup/ctf-setup.sh upgrade
+scoring workflow version (template is v4):
+  juice-shop         ✅ v4
+  dvwa               ❌ v3 — stale (template v4); run: ./setup/ctf-setup.sh upgrade
   webgoat            ❌ pre-versioning — provisioned before workflow stamping; run: ./setup/ctf-setup.sh upgrade
 ```
 

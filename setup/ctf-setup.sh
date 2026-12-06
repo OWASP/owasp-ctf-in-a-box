@@ -988,7 +988,7 @@ cmd_doctor() {
   # before the matrix, visibility, package, workflow-version and grant reads.
   if [ "$DRY_RUN" -eq 1 ]; then
     printf 'DRY-RUN: would check, for each target in targets.tsv: the provisioning matrix, fork visibility against the launch, the scoring-workflow version and the package Read grant\n'
-    printf 'DRY-RUN: would check that ghcr.io/%s/score is private\n' "$org"
+    printf 'DRY-RUN: would check that ghcr.io/%s/score is private\n' "$(ghcr_owner "$org")"
     doctor_check_sync_app "$org" || rc=1
     return $rc
   fi
@@ -1154,11 +1154,18 @@ run() {
   if [ "$DRY_RUN" -eq 1 ]; then echo "DRY-RUN: $*"; else "$@"; fi
 }
 
+# The org as it appears in a GHCR image reference: lowercased, because docker
+# refuses a repository name with capitals ("My-CTF-Org" is "my-ctf-org" on
+# ghcr.io). Only image references and the workflow's EVENT_ORG go through
+# this; GITHUB_ORG keeps the spelling the organizer typed, and GitHub reads
+# org names case-insensitively in URLs and API paths either way.
+ghcr_owner() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
 # Substitute the three placeholders documented at the top of the workflow
 # template. Rendered locally from this repo's own template — no upstream fetch.
 render_workflow() {
   local org="$1" target="$2" app_url="$3" leaderboard_url="$4"
-  sed -e "s|<EVENT_ORG>|${org}|g" \
+  sed -e "s|<EVENT_ORG>|$(ghcr_owner "$org")|g" \
       -e "s|<TARGET>|${target}|g" \
       -e "s|<APP_URL>|${app_url}|g" \
       -e "s|<LEADERBOARD_LINK>|${leaderboard_url}|g" \
@@ -1205,7 +1212,8 @@ render_workflows() {
 # Mirror SCORE_IMAGE into the event org's GHCR, then REFUSE a non-amd64 image
 # (GitHub runners are amd64; an arm64-only image fails scoring at run time).
 mirror_image() {
-  local org="$1" src="$2" dest="ghcr.io/$1/score:latest"
+  local org="$1" src="$2" dest
+  dest="ghcr.io/$(ghcr_owner "$1")/score:latest"
   echo "== mirroring scorer image $src -> $dest"
   if [ "$DRY_RUN" -eq 1 ]; then
     echo "DRY-RUN: docker pull $src && docker tag $src $dest && docker push $dest"
@@ -1440,7 +1448,7 @@ cmd_org() {
       then run 'ctf-setup.sh private': forks stay private until 'ctf-setup.sh launch'.
       A private repo in a free org uses the org's limited Actions minutes —
       plenty for the organizer's test PRs before launch.
-   2. Keep package ghcr.io/$org/score PRIVATE; grant each fork Read under
+   2. Keep package ghcr.io/$(ghcr_owner "$org")/score PRIVATE; grant each fork Read under
       the package's "Manage Actions access" — https://github.com/orgs/$org/packages
       Do this for EVERY fork. A fork without it cannot pull the scorer, and
       doctor reports it as unverified until one of its scoring runs proves
@@ -1572,7 +1580,7 @@ cmd_launch() {
   case "$poll" in ''|*[!0-9]*) echo "LAUNCH_POLL_SECS must be a whole number of seconds (got '$poll')" >&2; exit 2 ;; esac
 
   if [ "$DRY_RUN" -eq 1 ]; then
-    echo "DRY-RUN: check every fork in $org is detached, no fork was refused the scorer image, and ghcr.io/$org/score is private"
+    echo "DRY-RUN: check every fork in $org is detached, no fork was refused the scorer image, and ghcr.io/$(ghcr_owner "$org")/score is private"
     echo "DRY-RUN: would wait for $url/health/deep to report launched (press Launch in /admin → Event), with every fork still private"
     for t in $(all_targets); do
       echo "DRY-RUN: gh api -X PATCH repos/$org/$(prov_repo_name "$t") -f visibility=public"
@@ -1600,7 +1608,7 @@ cmd_launch() {
     fi
   done
   if ! package_private "$org"; then
-    problems="$problems   - the scorer package ghcr.io/$org/score is not private (or GitHub did not answer)\n"
+    problems="$problems   - the scorer package ghcr.io/$(ghcr_owner "$org")/score is not private (or GitHub did not answer)\n"
   fi
   if [ -n "$problems" ]; then
     echo "❌ not launching — fix these first (nothing was changed):" >&2
@@ -2103,7 +2111,7 @@ wiz_event_basics() {
   ev_score=""
   if [ "$sd_yes" -eq 1 ]; then
     ev_score="$(env_val SCORE_IMAGE)"
-    if [ -z "$ev_score" ]; then ev_score="ghcr.io/$ev_org/score:latest"; fi
+    if [ -z "$ev_score" ]; then ev_score="ghcr.io/$(ghcr_owner "$ev_org")/score:latest"; fi
     if [ -z "$ev_org" ]; then
       echo "  refusing to write $out: Secure Development forks into a GitHub org — GITHUB_ORG cannot be empty" >&2
       return 1
@@ -2592,7 +2600,7 @@ wiz_ui_only_steps() {
     echo
     echo "  UI-only steps before verification (GitHub settings, no API):"
     echo "    1. Each fork: Settings -> Leave fork network"
-    echo "    2. ghcr.io/$org/score: keep PRIVATE, grant each fork Read (Manage Actions access)"
+    echo "    2. ghcr.io/$(ghcr_owner "$org")/score: keep PRIVATE, grant each fork Read (Manage Actions access)"
     pause_confirm "  Press Enter when done (or to continue now — step 9 re-checks, and 'ctf-setup.sh doctor' can re-run anytime)…"
   fi
 }

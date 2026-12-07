@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 #
-# `dev-stack up` with no usable docker. docker is a stub that records its calls; DOCKER_INFO_FAILS and
+# `dev-stack up` with no usable docker, and `dev-stack down` with the scorer
+# running. docker is a stub that records its calls; DOCKER_INFO_FAILS and
 # DOCKER_BUILD_FAILS make those two subcommands fail the way the WSL stand-in
 # and a broken build do.
 
@@ -48,4 +49,16 @@ STUB
   DOCKER_BUILD_FAILS=1 run "$SANDBOX/scripts/dev-stack" up
   [ "$status" -eq 1 ]
   printf '%s\n' "$output" | grep -qF "FAIL: building the scorer image from scorer/ failed"
+}
+
+@test "down includes the secdev profile when the env file's SCORE_IMAGE is empty" {
+  run "$SANDBOX/scripts/dev-stack" down
+  [ "$status" -eq 0 ]
+  grep -E '^compose .*--profile secdev .*down --remove-orphans$' "$CALLS"
+}
+
+@test "down --wipe includes the secdev profile too" {
+  run "$SANDBOX/scripts/dev-stack" down --wipe
+  [ "$status" -eq 0 ]
+  grep -E '^compose .*--profile secdev .*down -v --remove-orphans$' "$CALLS"
 }

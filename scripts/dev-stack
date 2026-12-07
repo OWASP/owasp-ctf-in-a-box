@@ -301,6 +301,18 @@ compose() {
   docker compose --env-file "$ENV_FILE" -f docker-compose.yml "${profiles[@]}" "$@"
 }
 
+# Teardown names every profile. `up` runs the scorer from a locally built
+# image whatever the env file's SCORE_IMAGE says, and compose skips a service
+# whose profile is off (--remove-orphans does not count it as an orphan), so
+# deriving the profiles here would leave the scorer running and holding the
+# frontend network.
+compose_every_profile() {
+  # Still read SCORE_IMAGE, for its validation only: a malformed env file
+  # line has to stop teardown before any docker call, as it stops `up`.
+  secdev_enabled || true
+  docker compose --env-file "$ENV_FILE" -f docker-compose.yml --profile app --profile secdev "$@"
+}
+
 # `up` needs a docker daemon it can reach. Docker's own message is shown: on
 # WSL without Docker Desktop's integration, `docker` is a stand-in that
 # explains itself on stdout, which a quieted command would throw away.
@@ -672,10 +684,10 @@ cmd_down() {
     ENV_FILE=/dev/null
   fi
   if [ "${1:-}" = "--wipe" ]; then
-    compose down -v --remove-orphans
+    compose_every_profile down -v --remove-orphans
     echo "stack down, volumes wiped"
   else
-    compose down --remove-orphans
+    compose_every_profile down --remove-orphans
     echo "stack down (seeded data preserved in the redis-data volume; use 'down --wipe' to clear it)"
   fi
 }

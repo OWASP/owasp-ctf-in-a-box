@@ -305,9 +305,17 @@ export async function listQuestionsForAdmin(): Promise<AdminQuestion[]> {
  *  would hand it. Contestant-facing code never sees this value. */
 export async function upsertQuestion(q: Question, correct: string[]): Promise<AdminQuestion> {
   if (!QUIZ_ID_RE.test(q.id)) throw new QuizValidationError("id", `Invalid question id: ${q.id}`);
+  const choiceIds = new Set<string>();
   for (const choice of q.choices) {
     if (!QUIZ_ID_RE.test(choice.id)) {
       throw new QuizValidationError("choices", `Invalid choice id: ${choice.id}`);
+    }
+    if (choiceIds.has(choice.id)) {
+      throw new QuizValidationError("choices", `Duplicate choice id: ${choice.id}`);
+    }
+    choiceIds.add(choice.id);
+    if (choice.label.trim().length === 0) {
+      throw new QuizValidationError("choices", "Choice labels must not be blank");
     }
   }
   // Points get written verbatim into the question hash and read back INSIDE
@@ -324,7 +332,6 @@ export async function upsertQuestion(q: Question, correct: string[]): Promise<Ad
   if (q.points > QUIZ_POINTS_MAX) {
     throw new QuizValidationError("points", `Question points must be an integer in [0, ${QUIZ_POINTS_MAX}]`);
   }
-  const choiceIds = new Set(q.choices.map((c) => c.id));
   for (const id of correct) {
     if (!choiceIds.has(id)) throw new QuizValidationError("correct", `Correct choice id not among choices: ${id}`);
   }

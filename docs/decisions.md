@@ -4815,9 +4815,19 @@ bypass write-up from one event solves the same challenge at the next.
   through the WAF and asks `crs-sinks` for the verdict. A blocked request never
   reaches the sinks, so `crs-sinks` reads the matched rule IDs and the anomaly
   score from Coraza's JSON audit log, which the WAF writes to the same volume.
-  Both containers sit on their own network shared with `app` only, never on
-  `backend` (ADR 41), with no egress, and neither forwards a request anywhere
-  else.
+- **Every send has its own audit entry.** The WAF runs with
+  `CORAZA_AUDIT_ENGINE=On`, not the image's `RelevantOnly` default, so a
+  request that matches no rule and passes is logged too. A phase 5 rule in the
+  rendered configuration logs the inbound anomaly score on every transaction,
+  so each entry carries its score, zero included. The app stamps each send
+  with a fresh random id in a header it owns: it drops any value the
+  contestant set for that header, and the page does not show it. `crs-sinks`
+  takes the entry whose logged request headers carry that id, never the newest
+  entry. A send with no matching entry within its time limit is reported as an
+  error and never as passed, so it cannot solve.
+- **The engine is isolated.** Both containers sit on their own network shared
+  with `app` only, never on `backend` (ADR 41), with no egress, and neither
+  forwards a request anywhere else.
 - **The seed is a bootstrap key, like `SCORE_IMAGE`.** `CRS_SEED` in `.env`.
   When it is non-empty, the WAF and the sinks run under a `crs` compose profile
   and the module can be switched on; when it is empty, the switch is refused.

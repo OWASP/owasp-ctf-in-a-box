@@ -93,8 +93,8 @@ function hasOnlyKeys(obj: Record<string, unknown>, allowed: Set<string>): boolea
 function parseChoice(v: unknown): ChoicePayload | null {
   if (!isPlainObject(v) || !hasOnlyKeys(v, CHOICE_KEYS)) return null;
   if (typeof v.id !== "string" || v.id.length === 0) return null;
-  if (typeof v.label !== "string" || v.label.length === 0) return null;
-  return { id: v.id, label: v.label };
+  if (typeof v.label !== "string" || v.label.trim().length === 0) return null;
+  return { id: v.id, label: v.label.trim() };
 }
 
 function parseQuestionPayload(body: unknown): QuestionPayload | null {

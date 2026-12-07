@@ -90,7 +90,7 @@ their **Status** line; the record itself is never rewritten.
 - [ADR 72 — Admins are claimed with a one-time code, not named in `.env`](#adr-72-admins-are-claimed-with-a-one-time-code-not-named-in-env)
 - [ADR 73 — Discord announcements are app-scheduled, outbox-delivered, and record-first](#adr-73-discord-announcements-are-app-scheduled-outbox-delivered-and-record-first)
 - [ADR 74 — Players are kit accounts; GitHub is needed only for Secure Development](#adr-74-players-are-kit-accounts-github-is-needed-only-for-secure-development)
-- [ADR 75 — A CoreRuleSet module with an in-browser bypass playground](#adr-75-a-coreruleset-module-with-an-in-browser-bypass-playground)
+- [ADR 75 — An OWASP CRS module with an in-browser bypass playground](#adr-75-an-owasp-crs-module-with-an-in-browser-bypass-playground)
 
 ## ADR 1. Keep the GitHub fork/PR/Action flow — it is the pedagogy
 
@@ -4746,25 +4746,26 @@ service on every deployment target, for data Redis already holds. Migrating
 v1 progress to player ids: a v1 login maps to no v2 account until that
 person signs up, so the join is a guess.
 
-## ADR 75. A CoreRuleSet module with an in-browser bypass playground
+## ADR 75. An OWASP CRS module with an in-browser bypass playground
 
 **Status.** Proposed (#894). Under discussion: nothing below is built, and the
-decision may change before it is accepted.
+decision may change before it is accepted. Settled in review so far: the engine
+is Coraza, from the CRS project's own image.
 
-**Context.** Issue #894. The [OWASP CRS](https://coreruleset.org/) is the
-rule set that WAFs built on ModSecurity or Coraza deploy, and both sides of
-it are worth teaching. An attacker has to understand how CRS judges a request
-well enough to find what a given setup misses. A defender has to choose the
-paranoia level and the anomaly threshold, and write exclusions that stop false
-positives without opening a hole.
+**Context.** Issue #894. The [OWASP CRS](https://coreruleset.org/) is the rule
+set that WAFs built on ModSecurity or Coraza deploy, and both sides of it are
+worth teaching. An attacker has to understand how CRS judges a request well
+enough to find what a given setup misses. A defender has to choose the paranoia
+level and the anomaly threshold, and write exclusions that stop false positives
+without opening a hole.
 
 CRS is learned by trying requests and watching what the rules do, so the
 challenge belongs where that loop is fastest: on a screen in the box, not in a
 fork and a PR. Neither existing path gives that. Jeopardy takes a flag found
-somewhere else, and Secure Development scores a PR minutes later. ADR 69
-retired the AI module because Jeopardy already did its job. This module
-passes that bar because the box itself runs the WAF and detects the solve:
-a contestant never types a flag, and no external site has to report one.
+somewhere else, and Secure Development scores a PR minutes later. ADR 69 retired
+the AI module because Jeopardy already did its job. This module passes that bar
+because the box itself runs the WAF and detects the solve: a contestant never
+types a flag, and no external site has to report one.
 
 A published challenge is also solved once for every event that reuses it: a
 bypass write-up from one event solves the same challenge at the next.
@@ -4772,79 +4773,103 @@ bypass write-up from one event solves the same challenge at the next.
 **Proposed decision.**
 
 - **`crs` is a module like the others.** It registers a `ModuleId`, and the
-  organizer turns it on or off in the `/admin` Event tab. It has its own
-  admin panel, contestant pages, store (`ctf:crs:*`, keyed by player id) and
-  award script, and it satisfies the module contract
-  ([docs/modules.md](modules.md)), the Insights section included.
-- **The playground is a request builder.** For each challenge the contestant
-  edits an HTTP request (method, path, query, headers, body) and sends it. The
+  organizer turns it on or off in the `/admin` Event tab. It has its own admin
+  panel, contestant pages, store (`ctf:crs:*`, keyed by player id) and award
+  script, and it satisfies the module contract ([docs/modules.md](modules.md)),
+  the Insights section included.
+- **The playground is a request builder.** Each challenge fixes its endpoint:
+  the method and path its sink listens on, named by the seed and shown on the
+  page. The contestant fills in plain fields for the rest of the request (query
+  parameters, headers, cookies, body and its content type) and sends it. The
   page shows whether CRS blocked it, the inbound anomaly score against the
   challenge's threshold, and the IDs of the rules that matched. CRS is open
-  source, so rule IDs reveal nothing secret, and seeing them is how a
-  contestant learns.
+  source, so rule IDs reveal nothing secret, and seeing them is how a contestant
+  learns.
 - **A solve is detected on the box.** Behind the WAF, each challenge has a
   simulated sink of one attack class (SQL injection, XSS, command injection,
-  path traversal, …). A request that gets past CRS and still carries an
-  attack of that class after the app's own decoding solves the challenge.
-  The app's award script records the points, as Jeopardy's does; the flag is
-  only what the page shows on a solve.
-- **The sinks are simulated.** No sink runs a real query, command or
-  template. It only recognises its attack class, so a bypass is never a real
-  injection on the organizer's machine.
-- **A secret seed varies each event.** For each challenge family the seed
-  picks which rule is excluded or weakened, the parameter and path names,
-  where the payload must go (query, form, JSON, a header), and what the app
-  decodes after the WAF has looked. The technique carries over between
-  events; a write-up's exact payload does not.
-- **The engine is its own service.** A `crs-engine` container runs CRS with
-  each challenge's seeded configuration and the sinks, and answers the app
-  over HTTP. It is the only thing that holds the seed. It sits on its own
-  network shared with `app` only, never on `backend` (ADR 41), with no
-  egress, and it never forwards a request anywhere.
+  path traversal, …). A request that gets past CRS and still carries an attack
+  of that class after the app's own decoding solves the challenge. The app's
+  award script records the points, as Jeopardy's does; the flag is only what the
+  page shows on a solve.
+- **The sinks are simulated.** No sink runs a real query, command or template.
+  It only recognises its attack class, so a bypass is never a real injection on
+  the organizer's machine.
+- **A secret seed varies each event.** For each challenge family the seed picks
+  which rule is excluded or weakened, the parameter and path names, where the
+  payload must go (query, form, JSON, a header), and what the app decodes after
+  the WAF has looked. The technique carries over between events; a write-up's
+  exact payload does not.
+- **The WAF is Coraza, from the upstream image.** The engine runs the OWASP CRS
+  project's own Coraza image
+  ([`coreruleset/coraza-crs-docker`](https://github.com/coreruleset/coraza-crs-docker),
+  `ghcr.io/coreruleset/coraza-crs`, its Caddy variant) pinned by digest, not an
+  image of ours: it already ships a pinned CRS release, and it takes extra
+  configuration from mounted `*.conf` files (`/opt/coraza/config.d`,
+  `/opt/coraza/overrides`). Each challenge's seeded setup (removed or weakened
+  rules, paranoia level, anomaly threshold) is rendered into those files as
+  rules scoped to the challenge's path, the standard CRS way of configuring one
+  location differently.
+- **The sinks are a small service of ours.** `crs-sinks` is the WAF's `BACKEND`.
+  It holds the seed, renders the WAF's configuration files at start into a
+  volume the two share, and runs the simulated sinks. The app sends each request
+  through the WAF and asks `crs-sinks` for the verdict. A blocked request never
+  reaches the sinks, so `crs-sinks` reads the matched rule IDs and the anomaly
+  score from Coraza's JSON audit log, which the WAF writes to the same volume.
+  Both containers sit on their own network shared with `app` only, never on
+  `backend` (ADR 41), with no egress, and neither forwards a request anywhere
+  else.
 - **The seed is a bootstrap key, like `SCORE_IMAGE`.** `CRS_SEED` in `.env`.
-  When it is non-empty, the engine runs under a `crs` compose profile and
-  the module can be switched on; when it is empty, the switch is refused.
-  The seed never reaches Redis, an archive or a log.
-- **Sends are bounded.** One send per player per short interval, a cap on
-  the request size, and a time limit on each evaluation. CRS regexes are the
-  costly part, and a playground invites scripted spraying.
+  When it is non-empty, the WAF and the sinks run under a `crs` compose profile
+  and the module can be switched on; when it is empty, the switch is refused.
+  The seed never reaches Redis, an archive or a log, and the rendered
+  configuration stays in the volume `crs-sinks` and the WAF share.
+- **Sends are bounded.** One send per player per short interval, a cap on the
+  request size, and a time limit on each evaluation. CRS regexes are the costly
+  part, and a playground invites scripted spraying.
 
-**Consequences.** This adds a fourth module and a new service: a store with
-its own Lua award script and a live `*.upstash.test.ts` suite, an engine
-image to build and pin, a compose profile, acceptance scripts for a
-CRS-only bring-up, and deploy work on Fly and AWS. A CRS upgrade changes what
-blocks, so the engine pins a CRS release and an upgrade re-runs the
-challenge suite. Showing matched rules is a deliberate exception to ADR 7,
-for this module only: ADR 7 guards a private rubric, and the playground's
-rules are public CRS. The sinks' tests stay private, and the page never says
-why a request that passed did not solve.
+**Consequences.** This adds a fourth module and two containers: a store with its
+own Lua award script and a live `*.upstash.test.ts` suite, the upstream Coraza
+image to pin by digest, a sinks image to build, a compose profile, acceptance
+scripts for a CRS-only bring-up, and deploy work on Fly and AWS. No Go service
+enters the repo: Coraza comes built. A CRS upgrade changes what blocks, so
+moving the WAF image's digest (Dependabot, as for the other pinned images)
+re-runs the challenge suite. Showing matched rules is a deliberate exception to
+ADR 7, for this module only: ADR 7 guards a private rubric, and the playground's
+rules are public CRS. The sinks' tests stay private, and the page never says why
+a request that passed did not solve.
 
 **Alternatives considered.**
 
 - **No module: bypass as Jeopardy challenges from a seeded lab, harden as a
   Secure Development target.** Less code, but no playground: the contestant
-  works against an external lab and types a flag, and the instant feedback
-  that teaches CRS is lost.
-- **CRS compiled to WebAssembly, running in the browser.** No engine
-  service, but the sinks, the seeded gaps and the flag would all be in the
-  contestant's browser to read.
-- **Real vulnerable sinks behind the WAF.** Closer to a real target, but
-  every bypass is then a real injection on a machine the organizer runs.
+  works against an external lab and types a flag, and the instant feedback that
+  teaches CRS is lost.
+- **CRS compiled to WebAssembly, running in the browser.** No engine service,
+  but the sinks, the seeded gaps and the flag would all be in the contestant's
+  browser to read.
+- **Real vulnerable sinks behind the WAF.** Closer to a real target, but every
+  bypass is then a real injection on a machine the organizer runs.
+- **ModSecurity v3 (the `owasp/modsecurity-crs` images).** Also an OWASP engine
+  with an upstream CRS image, but it runs as an nginx or Apache module, and the
+  maintainers chose Coraza in review.
+- **An engine image of our own.** Full control over the server and the
+  configuration layout, but it would duplicate the CRS project's maintained
+  images and their CRS pinning, and make CRS upgrades ours to track.
 - **Bypass challenges written by hand, without a seed.** Simplest, but every
   event runs the same gaps, and the first public write-up ends them.
 
 **Open questions.**
 
-1. Coraza (an OWASP project in Go, which loads a configuration per challenge
-   in one process) or ModSecurity v3 (the official `owasp/modsecurity-crs`
-   images)? Coraza would be the repo's first Go service.
+1. Do the image's mount points cover every seeded setting per challenge, or does
+   some setting (a per-challenge paranoia level, say) need a mounted Caddyfile
+   at `/config/caddy/Caddyfile`, which replaces the generated one?
 2. Is harden in this module from the start, as a second challenge type (the
    contestant edits the challenge's CRS configuration in the browser, and the
-   engine checks that an attack set blocks and a normal-traffic set passes),
-   or a later step?
-3. How much does the page show: the matched rules and the score, or only
-   blocked or passed, with hints paid for as in Jeopardy?
+   engine checks that an attack set blocks and a normal-traffic set passes), or
+   a later step?
+3. How much does the page show: the matched rules and the score, or only blocked
+   or passed, with hints paid for as in Jeopardy?
 4. Is a solve per player or per team, and does a team share one playground
    history?
-5. Do the seeded challenges come from a fixed catalogue in the engine image,
-   or can an organizer author a challenge in `/admin`?
+5. Do the seeded challenges come from a fixed catalogue in the sinks image, or
+   can an organizer author a challenge in `/admin`?

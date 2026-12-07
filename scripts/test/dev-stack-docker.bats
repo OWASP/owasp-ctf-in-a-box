@@ -1,0 +1,51 @@
+#!/usr/bin/env bats
+#
+# `dev-stack up` with no usable docker. docker is a stub that records its calls; DOCKER_INFO_FAILS and
+# DOCKER_BUILD_FAILS make those two subcommands fail the way the WSL stand-in
+# and a broken build do.
+
+setup() {
+  REPO="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+  SANDBOX="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$SANDBOX/scripts/lib" "$BATS_TEST_TMPDIR/bin"
+  cp "$REPO/scripts/dev-stack" "$SANDBOX/scripts/dev-stack"
+  cp "$REPO/scripts/lib/dotenv.sh" "$REPO/scripts/lib/claim-code.sh" "$SANDBOX/scripts/lib/"
+  printf 'REDIS_PASSWORD=x\nSCORE_IMAGE=\nADMIN_CLAIM_CODE_HASH=%s\n' \
+    3eb1bd439947eb762998e566ccc2e099c791118b2f40579cc4f7da2b5061b7f9 > "$SANDBOX/.env.dev-stack"
+  export CALLS="$BATS_TEST_TMPDIR/calls"
+  : > "$CALLS"
+  cat > "$BATS_TEST_TMPDIR/bin/docker" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$1" in
+  info)
+    if [ -n "${DOCKER_INFO_FAILS:-}" ]; then
+      echo "The command 'docker' could not be found in this WSL 2 distro."
+      exit 1
+    fi ;;
+  build)
+    if [ -n "${DOCKER_BUILD_FAILS:-}" ]; then
+      echo "ERROR: failed to solve" >&2
+      exit 1
+    fi ;;
+esac
+exit 0
+STUB
+  chmod +x "$BATS_TEST_TMPDIR/bin/docker"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  unset ADMIN_CLAIM_CODE_HASH SCORE_IMAGE
+}
+
+@test "up with no usable docker says so, with docker's own message, before building" {
+  DOCKER_INFO_FAILS=1 run "$SANDBOX/scripts/dev-stack" up
+  [ "$status" -eq 1 ]
+  [ -z "$(grep '^build' "$CALLS")" ]
+  printf '%s\n' "$output" | grep -qF "could not be found in this WSL 2 distro"
+  printf '%s\n' "$output" | grep -qF "FAIL: docker is not usable from this shell"
+}
+
+@test "up names the scorer build as the step that failed" {
+  DOCKER_BUILD_FAILS=1 run "$SANDBOX/scripts/dev-stack" up
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qF "FAIL: building the scorer image from scorer/ failed"
+}

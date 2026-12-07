@@ -819,6 +819,28 @@ describe("importBundle", () => {
   });
 
   // The reason import is safe to run against a live quiz mid-event.
+  it("trims choice labels before storing them", async () => {
+    queueImport([]);
+
+    const paddedQuestion = {
+      ...bundleQuestion,
+      choices: [
+        { id: "b", label: "  B  " },
+        { id: "a", label: "  A  " },
+      ],
+    };
+
+    await importBundle({ version: 1, questions: [paddedQuestion] });
+
+    const [questionCmd] = mocks.upstashPipeline.mock.calls[1][0];
+    const storedQuestion = JSON.parse(questionCmd[3]);
+
+    expect(storedQuestion.choices).toEqual([
+      { id: "b", label: "B" },
+      { id: "a", label: "A" },
+    ]);
+  });
+
   it("never issues a delete, even for questions the bundle omits", async () => {
     queueImport(["q1", "q2", "q3"]);
     await importBundle({ version: 1, questions: [bundleQuestion] });

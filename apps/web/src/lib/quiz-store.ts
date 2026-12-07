@@ -420,7 +420,7 @@ export async function importBundle(bundle: QuizBundle): Promise<QuizImportSummar
       id: q.id,
       prompt: q.prompt.trim(),
       type: q.type,
-      choices: q.choices.map((c) => ({ id: c.id, label: c.label })),
+      choices: q.choices.map((c) => ({ id: c.id, label: c.label.trim() })),
       points: q.points,
       order: q.order,
     };

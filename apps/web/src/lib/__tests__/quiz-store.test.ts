@@ -266,6 +266,51 @@ describe("upsertQuestion", () => {
     expect(mocks.upstashPipeline).not.toHaveBeenCalled();
   });
 
+  it("rejects duplicate choice ids before touching Upstash", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: "OK" }, { result: "OK" }]);
+    await expect(
+      upsertQuestion(
+        {
+          id: "q1",
+          prompt: "?",
+          type: "single",
+          choices: [
+            { id: "a", label: "First" },
+            { id: "a", label: "Second" },
+          ],
+          points: 5,
+          order: 1,
+        },
+        ["a"],
+      ),
+    ).rejects.toMatchObject({
+      name: "QuizValidationError",
+      field: "choices",
+    });
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+  });
+
+  it("rejects a whitespace-only choice label before touching Upstash", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: "OK" }, { result: "OK" }]);
+    await expect(
+      upsertQuestion(
+        {
+          id: "q1",
+          prompt: "?",
+          type: "single",
+          choices: [{ id: "a", label: "   \t " }],
+          points: 5,
+          order: 1,
+        },
+        ["a"],
+      ),
+    ).rejects.toMatchObject({
+      name: "QuizValidationError",
+      field: "choices",
+    });
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+  });
+
   it("rejects a correct id that isn't among the question's choices", async () => {
     await expect(
       upsertQuestion(

@@ -61,7 +61,11 @@ function parseInline(src: string): MdInline[] {
     { re: /^\*\*([^*]+)\*\*/, build: (m) => ({ kind: "strong", children: parseInline(m[1]) }) },
     { re: /^\*([^*]+)\*/, build: (m) => ({ kind: "em", children: parseInline(m[1]) }) },
     {
-      re: /^\[([^\]]*)\]\(([^)]*)\)/,
+      // The destination allows one level of balanced parentheses, as
+      // CommonMark does, so `Salt_(cryptography)` stays inside the URL
+      // instead of ending it. Each alternative starts on a different
+      // character, so the match stays linear on hostile input.
+      re: /^\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\)/,
       build: (m) => {
         const href = safeHref(m[2]);
         // No href we will link to: keep the LABEL as text. Dropping it would

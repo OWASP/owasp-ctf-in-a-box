@@ -18,7 +18,9 @@ export type MdInline =
 export type MdBlock =
   | { kind: "paragraph"; children: MdInline[] }
   | { kind: "codeblock"; lang: string | null; text: string }
-  | { kind: "list"; ordered: boolean; items: MdInline[][] };
+  /** `start` is the first item's number on an ordered list that does not
+   *  start at 1, so steps split by a code block keep counting. */
+  | { kind: "list"; ordered: boolean; start?: number; items: MdInline[][] };
 
 /** Cap on a stored description. Bounds both parse work and payload size. */
 export const MARKDOWN_MAX = 4000;
@@ -102,7 +104,9 @@ function parseInline(src: string): MdInline[] {
 }
 
 const UL_RE = /^[-*]\s+(.*)$/;
-const OL_RE = /^\d+\.\s+(.*)$/;
+// At most nine digits, CommonMark's limit, so a start number stays a safe
+// integer and a long number reads as text, not a list.
+const OL_RE = /^(\d{1,9})\.\s+(.*)$/;
 
 /** Block pass: fenced code first (its contents are never re-parsed), then
  *  lists, then paragraphs. */
@@ -142,11 +146,12 @@ export function parseMarkdown(src: string): MdBlock[] {
       while (i < lines.length) {
         const m = ordered ? OL_RE.exec(lines[i]) : UL_RE.exec(lines[i]);
         if (!m) break;
-        items.push(parseInline(m[1]));
+        items.push(parseInline(ordered ? m[2] : m[1]));
         i += 1;
       }
       i -= 1;
-      blocks.push({ kind: "list", ordered, items });
+      const start = ol ? Number(ol[1]) : 1;
+      blocks.push(start === 1 ? { kind: "list", ordered, items } : { kind: "list", ordered, start, items });
       continue;
     }
 

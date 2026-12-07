@@ -90,7 +90,7 @@ their **Status** line; the record itself is never rewritten.
 - [ADR 72 — Admins are claimed with a one-time code, not named in `.env`](#adr-72-admins-are-claimed-with-a-one-time-code-not-named-in-env)
 - [ADR 73 — Discord announcements are app-scheduled, outbox-delivered, and record-first](#adr-73-discord-announcements-are-app-scheduled-outbox-delivered-and-record-first)
 - [ADR 74 — Players are kit accounts; GitHub is needed only for Secure Development](#adr-74-players-are-kit-accounts-github-is-needed-only-for-secure-development)
-- [ADR 75 — CoreRuleSet WAF challenges: harden and bypass](#adr-75-coreruleset-waf-challenges-harden-and-bypass)
+- [ADR 75 — A CoreRuleSet module with an in-browser bypass playground](#adr-75-a-coreruleset-module-with-an-in-browser-bypass-playground)
 
 ## ADR 1. Keep the GitHub fork/PR/Action flow — it is the pedagogy
 
@@ -4746,91 +4746,105 @@ service on every deployment target, for data Redis already holds. Migrating
 v1 progress to player ids: a v1 login maps to no v2 account until that
 person signs up, so the join is a guess.
 
-## ADR 75. CoreRuleSet WAF challenges: harden and bypass
+## ADR 75. A CoreRuleSet module with an in-browser bypass playground
 
 **Status.** Proposed (#894). Under discussion: nothing below is built, and the
 decision may change before it is accepted.
 
 **Context.** Issue #894. The [OWASP CRS](https://coreruleset.org/) is the
-rule set most WAFs that run ModSecurity or Coraza deploy, and both sides of it
-are worth teaching. A defender has to configure it: choose the paranoia level
-and the anomaly threshold, and write exclusions that stop false positives
-without opening a hole. An attacker has to understand how it judges a request
-well enough to find what a given setup misses. The kit has nothing on either
-side today.
+rule set that WAFs built on ModSecurity or Coraza deploy, and both sides of
+it are worth teaching. An attacker has to understand how CRS judges a request
+well enough to find what a given setup misses. A defender has to choose the
+paranoia level and the anomaly threshold, and write exclusions that stop false
+positives without opening a hole.
 
-Two facts about the kit shape the design. ADR 69 retired the AI module because
-Jeopardy already did what it did, so a new `ModuleId` has to need something
-that Secure Development and Jeopardy cannot do. And a published challenge is
-solved once for every event that reuses it: a bypass write-up from one event
-solves the same challenge at the next.
+CRS is learned by trying requests and watching what the rules do, so the
+challenge belongs where that loop is fastest: on a screen in the box, not in a
+fork and a PR. Neither existing path gives that. Jeopardy takes a flag found
+somewhere else, and Secure Development scores a PR minutes later. ADR 69
+retired the AI module because Jeopardy already did its job. This module
+passes that bar because the box itself runs the WAF and detects the solve:
+a contestant never types a flag, and no external site has to report one.
+
+A published challenge is also solved once for every event that reuses it: a
+bypass write-up from one event solves the same challenge at the next.
 
 **Proposed decision.**
 
-- **Harden runs as a Secure Development target, `crs`.** The target repo is a
-  small app behind CRS with a weak configuration. Each challenge is one
-  misconfiguration: the engine left in `DetectionOnly`, a rule exclusion
-  removing a whole rule family (`942xxx`, SQL injection) for every path, an
-  inbound anomaly threshold raised until nothing blocks, a request body CRS
-  never inspects. The contestant fixes it in a PR, as with every other
-  target, and the reference fixes go in `patches/crs/`.
-- **The rubric checks both directions.** Each challenge sends an attack set
-  that must be blocked and a normal-traffic set that must pass. A fix that
-  blocks everything fails the second set; the stock configuration fails the
-  first. So the stock-scores-zero gate holds, and the vacuous-pass sweep's
-  stub cannot pass either way: up and useless means one of the two sets
-  fails. The request sets could use CRS's own `go-ftw` YAML format, so the
-  rubric reads like CRS's regression tests.
-- **Bypass runs as Jeopardy challenges from a seeded lab.** A `crs-lab` image
-  takes a secret seed and serves one endpoint per challenge, each behind CRS
-  with one gap the seed chose. A request that gets past the WAF and reaches
-  the endpoint's sink gets the flag. The same image, given the same seed,
-  writes a Jeopardy bulk-import bundle (the format of `classic-io.ts`): the
-  challenges, their category and each flag, `HMAC-SHA256(seed, challenge
-  id)`. The organizer imports it in `/admin`, so `apps/web` gains no code.
-- **The sinks are simulated.** No endpoint runs a real query, command or
-  template. A sink recognises that a request of its attack class arrived
-  intact after the app's own decoding, and answers with the flag. That
-  leaves nothing on the lab worth attacking beyond the flags.
-- **The seed varies the gap, not the technique.** For each challenge family
-  the seed picks which rule is excluded or weakened, the parameter and path
-  names, where in the request the payload must go (query, form, JSON, a
-  header), and what the app decodes after the WAF has looked. The technique
-  a contestant learns transfers between events; the exact payload does not.
-- **The seed is a bootstrap key.** The lab needs it before it starts, so it
-  is an `.env` key (`CRS_LAB_SEED`), read only by the lab and by the bundle
-  command, and never stored in Redis, in an archive or in a log.
+- **`crs` is a module like the others.** It registers a `ModuleId`, and the
+  organizer turns it on or off in the `/admin` Event tab. It has its own
+  admin panel, contestant pages, store (`ctf:crs:*`, keyed by player id) and
+  award script, and it satisfies the module contract
+  ([docs/modules.md](modules.md)), the Insights section included.
+- **The playground is a request builder.** For each challenge the contestant
+  edits an HTTP request (method, path, query, headers, body) and sends it. The
+  page shows whether CRS blocked it, the inbound anomaly score against the
+  challenge's threshold, and the IDs of the rules that matched. CRS is open
+  source, so rule IDs reveal nothing secret, and seeing them is how a
+  contestant learns.
+- **A solve is detected on the box.** Behind the WAF, each challenge has a
+  simulated sink of one attack class (SQL injection, XSS, command injection,
+  path traversal, …). A request that gets past CRS and still carries an
+  attack of that class after the app's own decoding solves the challenge.
+  The app's award script records the points, as Jeopardy's does; the flag is
+  only what the page shows on a solve.
+- **The sinks are simulated.** No sink runs a real query, command or
+  template. It only recognises its attack class, so a bypass is never a real
+  injection on the organizer's machine.
+- **A secret seed varies each event.** For each challenge family the seed
+  picks which rule is excluded or weakened, the parameter and path names,
+  where the payload must go (query, form, JSON, a header), and what the app
+  decodes after the WAF has looked. The technique carries over between
+  events; a write-up's exact payload does not.
+- **The engine is its own service.** A `crs-engine` container runs CRS with
+  each challenge's seeded configuration and the sinks, and answers the app
+  over HTTP. It is the only thing that holds the seed. It sits on its own
+  network shared with `app` only, never on `backend` (ADR 41), with no
+  egress, and it never forwards a request anywhere.
+- **The seed is a bootstrap key, like `SCORE_IMAGE`.** `CRS_SEED` in `.env`.
+  When it is non-empty, the engine runs under a `crs` compose profile and
+  the module can be switched on; when it is empty, the switch is refused.
+  The seed never reaches Redis, an archive or a log.
+- **Sends are bounded.** One send per player per short interval, a cap on
+  the request size, and a time limit on each evaluation. CRS regexes are the
+  costly part, and a playground invites scripted spraying.
 
-**Consequences.** CRS gets both halves with no new module: one new target in
-the registries `check-module-registries.mjs` compares, its rubric and
-patches, and one optional image. A harden challenge has to be scored against
-a pinned CRS release, so a CRS upgrade re-runs both scoring gates. A Jeopardy
-flag is shared by the whole event, so one team can pass it to another, the
-exposure every Jeopardy flag already has. If the lab runs on the box it is a
-new compose service and needs its own profile and its own network, kept off
-`backend` as every target is.
+**Consequences.** This adds a fourth module and a new service: a store with
+its own Lua award script and a live `*.upstash.test.ts` suite, an engine
+image to build and pin, a compose profile, acceptance scripts for a
+CRS-only bring-up, and deploy work on Fly and AWS. A CRS upgrade changes what
+blocks, so the engine pins a CRS release and an upgrade re-runs the
+challenge suite. Showing matched rules is a deliberate exception to ADR 7,
+for this module only: ADR 7 guards a private rubric, and the playground's
+rules are public CRS. The sinks' tests stay private, and the page never says
+why a request that passed did not solve.
 
 **Alternatives considered.**
 
-- **A new `crs` module.** Its own store, admin panel and scoring path. It
-  would be the right choice if a challenge needs what neither existing path
-  can give: a per-team lab instance, a solve detected from the WAF's own
-  logs instead of a typed flag (the event-mode contract ADR 69 dropped), or
-  an in-app editor for a contestant's CRS configuration. None of those is
-  needed for a first version, and each can be proposed on its own.
-- **Bypass challenges authored by hand, without a seed.** Simplest to build,
-  but every event runs the same gaps, and the first public write-up ends
-  them.
+- **No module: bypass as Jeopardy challenges from a seeded lab, harden as a
+  Secure Development target.** Less code, but no playground: the contestant
+  works against an external lab and types a flag, and the instant feedback
+  that teaches CRS is lost.
+- **CRS compiled to WebAssembly, running in the browser.** No engine
+  service, but the sinks, the seeded gaps and the flag would all be in the
+  contestant's browser to read.
 - **Real vulnerable sinks behind the WAF.** Closer to a real target, but
   every bypass is then a real injection on a machine the organizer runs.
+- **Bypass challenges written by hand, without a seed.** Simplest, but every
+  event runs the same gaps, and the first public write-up ends them.
 
 **Open questions.**
 
-1. Is there a case above for a dedicated module after all?
-2. Coraza or ModSecurity v3? Both run CRS v4; Coraza is an OWASP project in
-   Go, ModSecurity v3 has the official `owasp/modsecurity-crs` images.
-3. Does the lab run on the box, or is it hosted separately like any other
-   Jeopardy target?
-4. Should flags be per team (the bundle cannot hold those today)?
-5. Can the scorer's exec-probe send the raw requests a bypass check needs
-   (unusual encodings, malformed bodies), or does it need a new probe kind?
+1. Coraza (an OWASP project in Go, which loads a configuration per challenge
+   in one process) or ModSecurity v3 (the official `owasp/modsecurity-crs`
+   images)? Coraza would be the repo's first Go service.
+2. Is harden in this module from the start, as a second challenge type (the
+   contestant edits the challenge's CRS configuration in the browser, and the
+   engine checks that an attack set blocks and a normal-traffic set passes),
+   or a later step?
+3. How much does the page show: the matched rules and the score, or only
+   blocked or passed, with hints paid for as in Jeopardy?
+4. Is a solve per player or per team, and does a team share one playground
+   history?
+5. Do the seeded challenges come from a fixed catalogue in the engine image,
+   or can an organizer author a challenge in `/admin`?

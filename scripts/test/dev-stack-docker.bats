@@ -20,6 +20,11 @@ setup() {
 echo "$*" >> "$CALLS"
 case "$1" in
   info)
+    if [ -n "${DOCKER_DAEMON_DOWN:-}" ]; then
+      printf 'Client:\n Version:    29.5.3\n Context:    default\n Debug Mode: false\n Plugins:\n  buildx: Docker Buildx\n  compose: Docker Compose\n\nServer:\n'
+      echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2
+      exit 1
+    fi
     if [ -n "${DOCKER_INFO_FAILS:-}" ]; then
       echo "The command 'docker' could not be found in this WSL 2 distro."
       exit 1
@@ -43,6 +48,12 @@ STUB
   [ -z "$(grep '^build' "$CALLS")" ]
   printf '%s\n' "$output" | grep -qF "could not be found in this WSL 2 distro"
   printf '%s\n' "$output" | grep -qF "FAIL: docker is not usable from this shell"
+}
+
+@test "up shows the daemon's connection error even after docker info's client section" {
+  DOCKER_DAEMON_DOWN=1 run "$SANDBOX/scripts/dev-stack" up
+  [ "$status" -eq 1 ]
+  printf '%s\n' "$output" | grep -qF "Cannot connect to the Docker daemon"
 }
 
 @test "up names the scorer build as the step that failed" {

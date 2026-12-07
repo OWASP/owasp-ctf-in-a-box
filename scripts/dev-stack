@@ -313,14 +313,15 @@ compose_every_profile() {
   docker compose --env-file "$ENV_FILE" -f docker-compose.yml --profile app --profile secdev "$@"
 }
 
-# `up` needs a docker daemon it can reach. Docker's own message is shown: on
-# WSL without Docker Desktop's integration, `docker` is a stand-in that
-# explains itself on stdout, which a quieted command would throw away.
+# `up` needs a docker daemon it can reach. Docker's own message is shown, all
+# of it: on WSL without Docker Desktop's integration, `docker` is a stand-in
+# that explains itself on stdout, and with the daemon down `docker info`
+# prints its client section first and the connection error last.
 require_docker() {
   local out
   if ! out="$(docker info 2>&1)"; then
     echo "FAIL: docker is not usable from this shell (docker info failed):" >&2
-    printf '%s\n' "$out" | head -n 5 | sed 's/^/      /' >&2
+    printf '%s\n' "$out" | sed 's/^/      /' >&2
     echo "      Start Docker; on WSL, turn on this distro under Docker Desktop's" >&2
     echo "      Settings > Resources > WSL integration, then run dev-stack up again." >&2
     exit 1

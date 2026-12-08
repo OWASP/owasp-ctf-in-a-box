@@ -4929,9 +4929,9 @@ three images in the event's ECR on AWS (with HTTPS egress the compose stack
 does not need), and a refusal on Fly (a Fly event cannot run the module until
 it gets its own design). No Go service enters the repo: Coraza and albedo come
 built. A CRS upgrade changes what blocks, so moving either upstream image's
-digest (Dependabot, as for the other pinned images) re-runs the challenge suite against Coraza. The
-module contract's §6.2 gains its first exception, limited to the WAF's own
-output; the judge stays under it.
+digest (Dependabot, as for the other pinned images) re-runs the challenge suite
+against Coraza. The module contract's §6.2 gains its first exception, limited
+to the WAF's own output; the judge stays under it.
 
 **Alternatives considered.**
 

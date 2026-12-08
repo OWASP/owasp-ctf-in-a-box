@@ -285,6 +285,33 @@ describe("Leaderboard", () => {
     expect(html).toContain("Ranked by points; ties go to more items completed, then to whoever earned their last points first.");
     expect(html).not.toContain("Rank rewards breadth");
   });
+
+  // The noun agrees with the total, so a board with one row — every board
+  // just after launch — reads "1 of 1 contestant", and two read "contestants".
+  it("counts one contestant or one team in the singular under the board", () => {
+    const one = renderToStaticMarkup(<Leaderboard data={data()} viewerId={null} modules={MODULES} enabledApps={apps} />);
+    expect(one).toContain("Showing 1 of 1 contestant · click a row for the breakdown");
+
+    const two = data({ entries: [entry(), entry({ rank: 2, playerId: "id-bob", name: "bob", points: 80 })] });
+    expect(renderToStaticMarkup(<Leaderboard data={two} viewerId={null} modules={MODULES} enabledApps={apps} />)).toContain(
+      "Showing 2 of 2 contestants · click a row for the breakdown",
+    );
+
+    const teamsOn = { apps: false, teams: true, challenges: false };
+    const oneTeam = data({ entries: [entry({ team: "red-team" })], teams: [team({ members: ["id-alice"] })], capabilities: teamsOn });
+    expect(renderToStaticMarkup(<Leaderboard data={oneTeam} viewerId={null} modules={MODULES} enabledApps={apps} />)).toContain(
+      "Showing 1 of 1 team · click a row for the breakdown",
+    );
+
+    const twoTeams = data({
+      entries: [entry({ team: "red-team" }), entry({ rank: 2, playerId: "id-bob", name: "bob", team: "blue-team", points: 80 })],
+      teams: [team({ members: ["id-alice"] }), team({ rank: 2, slug: "blue-team", name: "Blue Team", captain: "id-bob", members: ["id-bob"], points: 80 })],
+      capabilities: teamsOn,
+    });
+    expect(renderToStaticMarkup(<Leaderboard data={twoTeams} viewerId={null} modules={MODULES} enabledApps={apps} />)).toContain(
+      "Showing 2 of 2 teams · click a row for the breakdown",
+    );
+  });
 });
 
 // Rows carry ids; names come from the catalogue the board passes down (#434).

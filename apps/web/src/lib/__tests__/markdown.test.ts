@@ -89,6 +89,31 @@ describe("parseMarkdown", () => {
     ]);
   });
 
+  it("keeps balanced parentheses inside a link destination", () => {
+    expect(parseMarkdown("Read about [salts](https://en.wikipedia.org/wiki/Salt_(cryptography)) first.")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "text", text: "Read about " },
+          { kind: "link", href: "https://en.wikipedia.org/wiki/Salt_(cryptography)", children: [{ kind: "text", text: "salts" }] },
+          { kind: "text", text: " first." },
+        ],
+      },
+    ]);
+    // An unsafe destination with parentheses degrades to its label and
+    // leaves no stray ")" behind.
+    expect(parseMarkdown("[bad](javascript:alert(1)) after")).toEqual([
+      { kind: "paragraph", children: [{ kind: "text", text: "bad" }, { kind: "text", text: " after" }] },
+    ]);
+  });
+
+  it("stays linear on a long run of unclosed parentheses", () => {
+    const hostile = `[x](${"(".repeat(3000)}`;
+    const started = Date.now();
+    parseMarkdown(hostile);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("treats raw HTML as literal text, never as markup", () => {
     const blocks = parseMarkdown("<script>alert(1)</script>");
     expect(blocks).toEqual([

@@ -4888,16 +4888,30 @@ bypass write-up from one event solves the same challenge at the next.
   carry that id, never the newest entry. A send with no matching entry within
   its time limit is reported as an error and never as passed, so it cannot
   solve.
-- **The engine is isolated, and only where the network allows it.** On compose,
-  the WAF, albedo and `crs-judge` sit on their own network shared with `app`
-  only, never on `backend` (ADR 41), with no egress, and nothing is forwarded
-  anywhere but from the WAF to albedo. On AWS each runs as its own task with a
-  security group that admits only `app` and allows no egress but the WAF's to
-  albedo. Fly cannot give this boundary: one machine is one network namespace
-  (ADR 42), so every container reaches `redis:6379` and egress cannot be closed.
-  The first version therefore refuses the module on Fly: `deploy/fly/deploy.sh`
-  rejects a non-empty `CRS_SEED`, the same fail-closed answer as an empty one,
-  until a Fly design gives the engine a machine and a network of its own.
+- **The engine is isolated, as far as each platform allows.**
+  - On compose, the WAF, albedo and `crs-judge` sit on their own network shared
+    with `app` only, never on `backend` (ADR 41), with no egress, and nothing
+    is forwarded anywhere but from the WAF to albedo.
+  - On AWS the three containers are one ECS task, not three. Containers in a
+    task share its network namespace, so the WAF reaches albedo on localhost,
+    and they share a task-scoped volume for the rendered configuration and the
+    audit log, so no EFS or S3 is needed for files that live only as long as
+    the task. The task's security group admits only `app`'s, on the WAF's and
+    the judge's ports; nothing else reaches albedo. Egress cannot be closed
+    there: Fargate pulls images and ships logs through the task's own network
+    interface, and the stack reaches ECR through the internet gateway, not VPC
+    endpoints, for the cost reasons `deploy/aws-terraform/network.tf` gives.
+    The engine's images are pushed to the event's ECR as the scorer's are,
+    and its security group allows HTTPS out and nothing else. That is weaker
+    than compose, and accepted: nothing in the engine runs contestant code.
+    A request is data that Coraza parses and albedo reflects, and a tuning
+    exclusion is limited to an allowlist of directives (open question 1).
+  - Fly cannot give the boundary at all: one machine is one network namespace
+    (ADR 42), so every container reaches `redis:6379` and egress cannot be
+    closed. The first version therefore refuses the module on Fly:
+    `deploy/fly/deploy.sh` rejects a non-empty `CRS_SEED`, the same
+    fail-closed answer as an empty one, until a Fly design gives the engine a
+    machine and a network of its own.
 - **The seed is a bootstrap key, like `SCORE_IMAGE`.** `CRS_SEED` in `.env`.
   When it is non-empty, the three engine containers run under a `crs` compose
   profile and the module can be switched on; when it is empty, the switch is
@@ -4910,9 +4924,10 @@ bypass write-up from one event solves the same challenge at the next.
 **Consequences.** This adds a fourth module and three containers: a store with
 its own Lua award script and a live `*.upstash.test.ts` suite, the upstream
 Coraza and albedo images to pin by digest, a judge image to build, a compose
-profile, acceptance scripts for a CRS-only bring-up, deploy work on AWS, and a
-refusal on Fly (a Fly event cannot run the module until it gets its own design).
-No Go service enters the repo: Coraza and albedo come built. A CRS upgrade
+profile, acceptance scripts for a CRS-only bring-up, an engine task and its
+three images in the event's ECR on AWS (with HTTPS egress the compose stack
+does not need), and a refusal on Fly (a Fly event cannot run the module until
+it gets its own design). No Go service enters the repo: Coraza and albedo come built. A CRS upgrade
 changes what blocks, so moving either upstream image's digest (Dependabot, as
 for the other pinned images) re-runs the challenge suite against Coraza. The
 module contract's §6.2 gains its first exception, limited to the WAF's own

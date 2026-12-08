@@ -90,7 +90,7 @@ their **Status** line; the record itself is never rewritten.
 - [ADR 72 — Admins are claimed with a one-time code, not named in `.env`](#adr-72-admins-are-claimed-with-a-one-time-code-not-named-in-env)
 - [ADR 73 — Discord announcements are app-scheduled, outbox-delivered, and record-first](#adr-73-discord-announcements-are-app-scheduled-outbox-delivered-and-record-first)
 - [ADR 74 — Players are kit accounts; GitHub is needed only for Secure Development](#adr-74-players-are-kit-accounts-github-is-needed-only-for-secure-development)
-- [ADR 75 — An OWASP CRS module with an in-browser bypass playground](#adr-75-an-owasp-crs-module-with-an-in-browser-bypass-playground)
+- [ADR 75 — An OWASP CRS module with an in-browser WAF playground](#adr-75-an-owasp-crs-module-with-an-in-browser-waf-playground)
 
 ## ADR 1. Keep the GitHub fork/PR/Action flow — it is the pedagogy
 
@@ -4746,18 +4746,21 @@ service on every deployment target, for data Redis already holds. Migrating
 v1 progress to player ids: a v1 login maps to no v2 account until that
 person signs up, so the join is a guess.
 
-## ADR 75. An OWASP CRS module with an in-browser bypass playground
+## ADR 75. An OWASP CRS module with an in-browser WAF playground
 
 **Status.** Proposed (#894). Under discussion: nothing below is built, and the
 decision may change before it is accepted. Settled in review so far: the engine
-is Coraza, from the CRS project's own image.
+is Coraza, from the CRS project's own image; albedo is the backend; the page
+shows the matched rules and the anomaly score; and tuning (harden) challenges
+are in the first version, beside bypass.
 
 **Context.** Issue #894. The [OWASP CRS](https://coreruleset.org/) is the rule
 set that WAFs built on ModSecurity or Coraza deploy, and both sides of it are
 worth teaching. An attacker has to understand how CRS judges a request well
 enough to find what a given setup misses. A defender has to choose the paranoia
 level and the anomaly threshold, and write exclusions that stop false positives
-without opening a hole.
+without opening a hole. The second is the skill most CRS users need: a
+bypass-only module would teach the less useful half.
 
 CRS is learned by trying requests and watching what the rules do, so the
 challenge belongs where that loop is fastest: on a screen in the box, not in a
@@ -4777,70 +4780,112 @@ bypass write-up from one event solves the same challenge at the next.
   panel, contestant pages, store (`ctf:crs:*`, keyed by player id) and award
   script, and it satisfies the module contract ([docs/modules.md](modules.md)),
   the Insights section included.
+- **Two challenge types, one CRS concept each.** A *bypass* challenge is solved
+  by a request (or, on the outbound side, a response) that gets past CRS and
+  still carries the challenge's attack class. A *tuning* challenge starts from
+  a legitimate request that CRS blocks; the contestant writes the narrowest
+  exclusion that lets it through. The first catalogue covers:
+  - anomaly scoring: the threshold is raised to 10, and a request passes with
+    exactly one critical hit;
+  - paranoia levels: solved at PL1, and the page then shows the PL2 rule that
+    would have caught it;
+  - transformations and targets: the payload sits where a rule's `t:` chain or
+    target list does not reach, such as JSON inside a query parameter, which
+    the challenge decodes after the WAF has looked;
+  - outbound: an error leak gets past the 95x response rules;
+  - tuning: a false positive is fixed with an exclusion, and again with the
+    right CRS exclusion plugin.
 - **The playground is a request builder.** Each challenge fixes its endpoint:
   the method and path behind the WAF, named by the seed and shown on the page.
   The contestant fills in plain fields for the rest of the request (query
-  parameters, headers, cookies, body and its content type) and sends it. The
-  page shows whether CRS blocked it, the inbound anomaly score against the
-  challenge's threshold, and the IDs of the rules that matched. CRS is open
-  source, so rule IDs reveal nothing secret, and seeing them is how a contestant
-  learns.
-- **A solve is detected on the box.** Each challenge has one attack class (SQL
-  injection, XSS, command injection, path traversal, …). A request that gets
-  past CRS and still carries an attack of that class, after the challenge's
-  seeded decoding, solves it. A response-side challenge is solved the same way
-  by a response that gets past CRS's outbound rules. The app's award script
-  records the points, as Jeopardy's does; the flag is only what the page shows
-  on a solve.
-- **The sinks are simulated.** Nothing behind the WAF runs a real query, command
-  or template. The verdict comes from recognising the attack class in what the
-  WAF let through, so a bypass is never a real injection on the organizer's
-  machine.
+  parameters, headers, cookies, body and its content type) and sends it. A
+  tuning challenge adds an editor for the contestant's exclusion. The page
+  shows whether CRS blocked the request, the inbound anomaly score against the
+  challenge's threshold, and the IDs of the rules that matched: that is how
+  people learn CRS, and blocked-or-passed alone turns it into guessing.
+- **A solve is detected on the box.** A bypass is solved when the WAF lets the
+  request (or response) through and the judge finds the challenge's attack
+  class in it, after the challenge's seeded decoding. A tuning challenge is
+  solved when the legitimate request passes under the contestant's exclusion
+  and a hidden attack set is still blocked, so removing the whole rule fails.
+  The app's award script records the points, as Jeopardy's does; the flag is
+  only what the page shows on a solve.
+- **The judge's verdict stays pass or fail.** Oracle discipline
+  ([docs/modules.md §6.2](modules.md), ADR 7) applies to the judge, rubric
+  public or not: the page never says which attack-class check a passing request
+  missed, nor which hidden attack got through a contestant's exclusion. The
+  WAF's own output is a different thing. The matched rules and the score are
+  what CRS itself reports to anyone who runs it, and reading them is the skill
+  the module teaches, so they are the challenge's subject, not a leak of its
+  judge. This is a deliberate exception to §6.2 for that output only; if the
+  ADR is accepted, §6.2 gains a clause saying so for this module.
+- **The sinks are simulated.** Nothing behind the WAF runs a real query,
+  command or template. The verdict comes from recognising the attack class in
+  what the WAF let through, so a bypass is never a real injection on the
+  organizer's machine.
 - **The backend is albedo.** The WAF's `BACKEND` is the CRS project's own
   reflector, [albedo](https://github.com/coreruleset/albedo)
   (`ghcr.io/coreruleset/albedo`, pinned by digest), the backend go-ftw uses to
-  test CRS itself. A request-side challenge's endpoint gets albedo's empty
-  200, which is all it needs. A response-side challenge's endpoint is albedo's
-  stateless `/reflect`: the contestant also writes the response (status,
-  headers, body) and has to get it past CRS's outbound rules. A rule in the
-  rendered configuration denies albedo's stateful and debugging paths
-  (`/configure_reflection`, `/reset`, `/inspect`, `/capabilities`) to anything
-  sent through the WAF, so one contestant cannot change what another's request
-  reaches.
+  test CRS itself. A request-side challenge gets albedo's empty 200, which is
+  all it needs. Every outbound challenge reaches albedo's stateless `/reflect`,
+  where the contestant also writes the response (status, headers, body) and has
+  to get it past the outbound rules. A rule in the rendered configuration
+  denies albedo's stateful and debugging paths (`/configure_reflection`,
+  `/reset`, `/inspect`, `/capabilities`) to anything sent through the WAF, so
+  one contestant cannot change what another's request reaches.
+- **A challenge's settings are keyed by its id, not its path.** The app stamps
+  each send with the challenge's id in a header it owns, dropping any value the
+  contestant set for it, and every rendered rule is scoped on that header. Two
+  outbound challenges that share `/reflect` therefore still get their own
+  settings.
 - **A secret seed varies each event.** For each challenge family the seed picks
   which rule is excluded or weakened, the parameter and path names, where the
   payload must go (query, form, JSON, a header), and what the judge decodes
   before its check, standing in for what an application decodes after the WAF
-  has looked. The technique carries over between events; a write-up's
-  exact payload does not.
+  has looked. The technique carries over between events; a write-up's exact
+  payload does not.
+- **Seeded gaps only.** Every gap a challenge teaches is one the configuration
+  opens on purpose, never a real unpublished CRS bypass. A player who finds one
+  is pointed to the
+  [CRS security policy](https://github.com/coreruleset/coreruleset/security/policy)
+  instead.
 - **The WAF is Coraza, from the upstream image.** The engine runs the OWASP CRS
   project's own Coraza image
   ([`coreruleset/coraza-crs-docker`](https://github.com/coreruleset/coraza-crs-docker),
   `ghcr.io/coreruleset/coraza-crs`, its Caddy variant) pinned by digest, not an
   image of ours: it already ships a pinned CRS release, and it takes extra
   configuration from mounted `*.conf` files (`/opt/coraza/config.d`,
-  `/opt/coraza/overrides`). Each challenge's seeded setup is rendered into those
-  files as rules scoped to the challenge's path, the standard CRS way of
-  configuring one location differently. What a setup holds depends on the
+  `/opt/coraza/overrides`, `/opt/coraza/plugins`). Each challenge's seeded
+  setup is rendered into those files. What a setup holds depends on the
   challenge: CRS configuration (paranoia level, anomaly threshold, removed or
   weakened rules) or protection rules of its own, which is what a contestant
-  should come away understanding.
+  should come away understanding. Challenges are written and tested against
+  Coraza itself: its regex engine never backtracks, so a ModSecurity-specific
+  trick such as exhausting a match limit does not carry over.
 - **The judge is the one service of ours.** `crs-judge` holds the seed and
   renders the WAF's configuration files at start into a volume the two share.
   It is not in the request path. The app sends each request through the WAF
-  and asks `crs-judge` for the verdict, which it takes from Coraza's JSON audit log on the same volume: the matched rule IDs, the anomaly
-  score, whether the WAF interrupted the request, and the request and response
-  as the WAF saw them, which is what the attack-class check reads.
-- **Every send has its own audit entry.** The WAF runs with
-  `CORAZA_AUDIT_ENGINE=On`, not the image's `RelevantOnly` default, so a request
-  that matches no rule and passes is logged too. A phase 5 rule in the rendered
-  configuration logs the inbound anomaly score on every transaction, so each
-  entry carries its score, zero included. The app stamps each send with a fresh
-  random id in a header it owns: it drops any value the contestant set for that
-  header, and the page does not show it. `crs-judge` takes the entry whose
-  logged request headers carry that id, never the newest entry. A send with no
-  matching entry within its time limit is reported as an error and never as
-  passed, so it cannot solve.
+  and asks `crs-judge` for the verdict, which it takes from Coraza's JSON audit
+  log on the same volume: the matched rule IDs, the anomaly score, whether the
+  WAF interrupted the transaction, and the request and response as the WAF saw
+  them, which is what the attack-class check reads.
+- **The audit log carries what the judge reads.** The rendered configuration
+  sets it explicitly rather than relying on the image's defaults:
+  `SecAuditEngine On` (`CORAZA_AUDIT_ENGINE=On`, not the image's
+  `RelevantOnly`), so a request that matches no rule and passes is logged too;
+  `SecRequestBodyAccess On` and `SecResponseBodyAccess On`;
+  `SecResponseBodyMimeType` covering every content type an outbound challenge
+  uses; and audit parts that include `B` and `C` (request headers and body)
+  and `E` and `F` (response body and headers). Coraza records the request body
+  under `C`, so the image's default `ABIJDEFHZ` is not enough on its own. A
+  phase 5 rule logs the inbound anomaly score on every transaction, so each
+  entry carries its score, zero included.
+- **Every send has its own audit entry.** Beside the challenge id, the app
+  stamps each send with a fresh random id in a second header it owns, and the
+  page shows neither. `crs-judge` takes the entry whose logged request headers
+  carry that id, never the newest entry. A send with no matching entry within
+  its time limit is reported as an error and never as passed, so it cannot
+  solve.
 - **The engine is isolated.** The WAF, albedo and `crs-judge` sit on their own
   network shared with `app` only, never on `backend` (ADR 41), with no egress,
   and nothing is forwarded anywhere but from the WAF to albedo.
@@ -4857,13 +4902,11 @@ bypass write-up from one event solves the same challenge at the next.
 its own Lua award script and a live `*.upstash.test.ts` suite, the upstream
 Coraza and albedo images to pin by digest, a judge image to build, a compose
 profile, acceptance scripts for a CRS-only bring-up, and deploy work on Fly and
-AWS. No Go service enters the repo: Coraza and albedo come built. A CRS upgrade changes
-what blocks, so moving either upstream image's digest (Dependabot, as for the
-other pinned images) re-runs the challenge suite. Showing matched rules is a
-deliberate exception to ADR 7, for this module only: ADR 7 guards a private
-rubric, and the playground's rules are public CRS. The judge's attack-class
-checks stay private, and the page never says why a request that passed did not
-solve.
+AWS. No Go service enters the repo: Coraza and albedo come built. A CRS upgrade
+changes what blocks, so moving either upstream image's digest (Dependabot, as
+for the other pinned images) re-runs the challenge suite against Coraza. The
+module contract's §6.2 gains its first exception, limited to the WAF's own
+output; the judge stays under it.
 
 **Alternatives considered.**
 
@@ -4871,6 +4914,11 @@ solve.
   Secure Development target.** Less code, but no playground: the contestant
   works against an external lab and types a flag, and the instant feedback that
   teaches CRS is lost.
+- **Show only blocked or passed, with hints paid for as in Jeopardy.** Keeps
+  §6.2 whole, but hides what CRS itself would show and turns the module into
+  guessing.
+- **Bypass only, tuning later.** Smaller first version, but it teaches the less
+  useful half of CRS.
 - **CRS compiled to WebAssembly, running in the browser.** No engine service,
   but the sinks, the seeded gaps and the flag would all be in the contestant's
   browser to read.
@@ -4882,24 +4930,22 @@ solve.
 - **An engine image of our own.** Full control over the server and the
   configuration layout, but it would duplicate the CRS project's maintained
   images and their CRS pinning, and make CRS upgrades ours to track.
+- **Settings scoped by path.** The usual CRS way to configure one location
+  differently, but outbound challenges all reach albedo's one `/reflect`, so a
+  path cannot tell them apart.
 - **Bypass challenges written by hand, without a seed.** Simplest, but every
   event runs the same gaps, and the first public write-up ends them.
 
 **Open questions.**
 
-1. Does any challenge need a setting that path-scoped rules cannot express, and
-   so a mounted Caddyfile at `/config/caddy/Caddyfile`, which replaces the
-   image's generated one?
-2. Is harden in this module from the start, as a second challenge type (the
-   contestant changes the challenge's CRS configuration and adds protection
-   rules in the browser, and the judge checks that an attack set blocks and a
-   normal-traffic set passes), or a later step? Review leaned towards it:
-   configuration plus protection rules is what showcasing CRS is for. What needs
-   settling first is running a contestant's configuration safely: a WAF instance
-   per evaluation, and which directives a contestant may write.
-3. How much does the page show: the matched rules and the score, or only blocked
-   or passed, with hints paid for as in Jeopardy?
-4. Is a solve per player or per team, and does a team share one playground
+1. How is a contestant's exclusion run safely? A WAF instance per evaluation
+   (or a queue in front of one), and which directives a contestant may write:
+   rule exclusions and plugin choices only, never file operators, audit or
+   engine directives.
+2. Does any challenge need a setting the mounted files cannot express, and so a
+   mounted Caddyfile at `/config/caddy/Caddyfile`, which replaces the image's
+   generated one?
+3. Is a solve per player or per team, and does a team share one playground
    history?
-5. Do the seeded challenges come from a fixed catalogue in the judge image, or
+4. Do the seeded challenges come from a fixed catalogue in the judge image, or
    can an organizer author a challenge in `/admin`?

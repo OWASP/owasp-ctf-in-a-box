@@ -7,14 +7,21 @@
 
 import { outsideScoringWindow } from "@/lib/schedule-window";
 
-const DAY_MS = 86_400_000;
+const DAY_S = 86_400;
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** "02:14:07" under a day; "3d 04h" from a day out (seconds there would
- *  just be noise on a wall read from across the room). */
+ *  just be noise on a wall read from across the room).
+ *
+ *  Partial seconds round UP, as `getRemaining` (countdown.ts) does for the
+ *  landing page's countdown. Rounding down would read "starts in 00:00:00"
+ *  for the last second before launch, while the event is not live yet, and
+ *  run one second behind the landing page all the way down. The day format
+ *  is chosen from the rounded total, so 500 ms short of a day reads "1d 00h",
+ *  never "24:00:00". */
 function span(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  if (ms >= DAY_MS) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  if (total >= DAY_S) {
     const d = Math.floor(total / 86_400);
     const h = Math.floor((total % 86_400) / 3600);
     return `${d}d ${pad(h)}h`;

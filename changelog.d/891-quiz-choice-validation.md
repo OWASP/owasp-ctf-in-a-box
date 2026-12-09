@@ -1,0 +1,1 @@
+- **Fixed: Validate quiz choice data on every write path (#891).** The admin API rejects duplicate choice IDs and blank choice labels, and trims surrounding whitespace from choice labels before saving.

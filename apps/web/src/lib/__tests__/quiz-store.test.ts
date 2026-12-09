@@ -818,7 +818,6 @@ describe("importBundle", () => {
     expect(JSON.parse(keyCmd[3])).toEqual(["a", "b"]); // deduped and sorted
   });
 
-  // The reason import is safe to run against a live quiz mid-event.
   it("trims choice labels before storing them", async () => {
     queueImport([]);
 
@@ -841,6 +840,7 @@ describe("importBundle", () => {
     ]);
   });
 
+  // The reason import is safe to run against a live quiz mid-event.
   it("never issues a delete, even for questions the bundle omits", async () => {
     queueImport(["q1", "q2", "q3"]);
     await importBundle({ version: 1, questions: [bundleQuestion] });

@@ -25,9 +25,11 @@
 //     recorded against that id — never something to resolve with "last one
 //     wins".
 //
-// Duplicate choice ids are rejected by the store for every write path and
-// checked here as part of bundle validation. Two choices sharing an id make
-// the radio group ambiguous and make `correct` unable to name one of them.
+// Duplicate choice ids are rejected twice over: `upsertQuestion` refuses them
+// for a single question, and this validator refuses them for a bundle
+// (`importBundle` trusts its input, so the route runs `parseBundle` first).
+// Two choices sharing an id make the radio group ambiguous and make `correct`
+// unable to name one of them.
 //
 // The quiz's retry-gate settings (`quizMaxAttempts`, `quizRetryAfterMin`) are
 // deliberately NOT part of the bundle, matching classic's exclusion of

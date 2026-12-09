@@ -1,0 +1,1 @@
+- **Fixed: numbered steps in a challenge description keep counting after a code block (#898).** A code block between steps ended the list, and every ordered list started at 1, so steps 1, 2, then 3 after the code read 1, 2, 1. A list now starts at its first item's number, as CommonMark does. Nothing to change on the box.

@@ -10,6 +10,11 @@ describe("Markdown", () => {
     expect(html).toContain("<li>");
   });
 
+  it("starts an ordered list at its first item's number", () => {
+    expect(renderToStaticMarkup(<Markdown source={"3. c\n4. d"} />)).toMatch(/<ol start="3"/);
+    expect(renderToStaticMarkup(<Markdown source={"1. a\n2. b"} />)).not.toContain("start=");
+  });
+
   it("marks external links safe", () => {
     const html = renderToStaticMarkup(<Markdown source="[owasp](https://owasp.org)" />);
     expect(html).toContain('target="_blank"');

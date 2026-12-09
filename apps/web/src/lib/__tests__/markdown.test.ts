@@ -75,6 +75,20 @@ describe("parseMarkdown", () => {
     ]);
   });
 
+  it("keeps counting when a code block splits numbered steps", () => {
+    expect(parseMarkdown("1. a\n2. b\n\n```\ncode\n```\n\n3. c")).toEqual([
+      { kind: "list", ordered: true, items: [[{ kind: "text", text: "a" }], [{ kind: "text", text: "b" }]] },
+      { kind: "codeblock", lang: null, text: "code" },
+      { kind: "list", ordered: true, start: 3, items: [[{ kind: "text", text: "c" }]] },
+    ]);
+  });
+
+  it("reads a number longer than nine digits as text, not a list", () => {
+    expect(parseMarkdown("1234567890. x")).toEqual([
+      { kind: "paragraph", children: [{ kind: "text", text: "1234567890. x" }] },
+    ]);
+  });
+
   it("keeps a safe link and degrades an unsafe one to plain text", () => {
     expect(parseMarkdown("[ok](https://owasp.org)")).toEqual([
       {
@@ -87,6 +101,31 @@ describe("parseMarkdown", () => {
     expect(parseMarkdown("[bad](javascript:evil)")).toEqual([
       { kind: "paragraph", children: [{ kind: "text", text: "bad" }] },
     ]);
+  });
+
+  it("keeps balanced parentheses inside a link destination", () => {
+    expect(parseMarkdown("Read about [salts](https://en.wikipedia.org/wiki/Salt_(cryptography)) first.")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "text", text: "Read about " },
+          { kind: "link", href: "https://en.wikipedia.org/wiki/Salt_(cryptography)", children: [{ kind: "text", text: "salts" }] },
+          { kind: "text", text: " first." },
+        ],
+      },
+    ]);
+    // An unsafe destination with parentheses degrades to its label and
+    // leaves no stray ")" behind.
+    expect(parseMarkdown("[bad](javascript:alert(1)) after")).toEqual([
+      { kind: "paragraph", children: [{ kind: "text", text: "bad" }, { kind: "text", text: " after" }] },
+    ]);
+  });
+
+  it("stays linear on a long run of unclosed parentheses", () => {
+    const hostile = `[x](${"(".repeat(3000)}`;
+    const started = Date.now();
+    parseMarkdown(hostile);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it("treats raw HTML as literal text, never as markup", () => {

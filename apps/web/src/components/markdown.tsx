@@ -65,7 +65,7 @@ function Block({ block }: { block: MdBlock }) {
   if (block.kind === "list") {
     const List = block.ordered ? "ol" : "ul";
     return (
-      <List className={`ml-5 space-y-1 ${block.ordered ? "list-decimal" : "list-disc"}`}>
+      <List start={block.start} className={`ml-5 space-y-1 ${block.ordered ? "list-decimal" : "list-disc"}`}>
         {block.items.map((item, i) => (
           <li key={i}>
             <Inline nodes={item} />

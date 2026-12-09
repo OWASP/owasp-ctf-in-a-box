@@ -1,0 +1,1 @@
+- **Fixed: the leaderboard counts one contestant or one team in the singular (#904).** The line under the board read "Showing 1 of 1 contestants" (or "1 of 1 teams") whenever the board had a single row. It now reads "Showing 1 of 1 contestant" and "1 of 1 team", and keeps the plural from two up. Nothing to change on the box.

@@ -432,8 +432,8 @@ export default function Leaderboard({
       {!boardIsEmpty && (
         <p className="px-1 text-xs text-muted">
           {activeView === "individual"
-            ? `Showing ${visibleEntries.length} of ${data.entries.length} contestants`
-            : `Showing ${visibleTeams.length} of ${data.teams.length} teams`}
+            ? `Showing ${visibleEntries.length} of ${data.entries.length} ${data.entries.length === 1 ? "contestant" : "contestants"}`
+            : `Showing ${visibleTeams.length} of ${data.teams.length} ${data.teams.length === 1 ? "team" : "teams"}`}
           {" · click a row for the breakdown"}
         </p>
       )}

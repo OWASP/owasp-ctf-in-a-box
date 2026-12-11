@@ -33,6 +33,10 @@
 # is only ever `docker build`+run INSIDE a container on an internal network
 # (see the checkout + run steps); it is never executed on the runner host.
 #
+# GitHub blocks pull_request_target on a PUBLIC repository unless an Actions
+# policy allows it. `ctf-setup.sh org` creates an org policy scoped to this
+# file (ADR 76). Without it a run ends `startup_failure` with no jobs.
+#
 # WHY the comment author matters: the kit's sync poller (sync/src/parse.js)
 # only trusts score comments authored by github-actions[bot]. Posting via
 # actions/github-script with the default GITHUB_TOKEN makes the comment author

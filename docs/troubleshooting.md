@@ -276,6 +276,21 @@ section has the card's full behavior.
    Entries already in the outbox are retried after recovery, but events that
    occurred while Redis was down may be lost, and no delivery is guaranteed.
 
+## The scoring run ends `startup_failure` with no jobs
+
+**Symptom.** Contestant PRs score nothing. Each `ctf-score.yml` run concludes
+`startup_failure` with "This run likely failed because of a workflow file
+issue", has no jobs, and the API returns no error text. The run page says
+GitHub restricts `pull_request_target` on public repositories by default.
+
+**Diagnosis.** The event org has no active Actions policy allowing that event
+for `.github/workflows/ctf-score.yml`. It shows only after launch, because
+private forks are exempt. `./setup/ctf-setup.sh doctor` names it.
+
+**Fix.** Run `./setup/ctf-setup.sh org`, which creates the policy, then have
+each affected PR push a new commit: a run that failed at startup cannot be
+re-run.
+
 ## The fork's Action fails: "no matching manifest for linux/amd64"
 
 **Diagnosis.** The scorer image was built on Apple Silicon without a

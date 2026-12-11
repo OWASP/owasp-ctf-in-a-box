@@ -1,0 +1,1 @@
+- **Fixed: a spaced asterisk in a challenge description stays an asterisk (#909).** `p * q * r` and `2 ** 8 ** 2` lost their asterisks and showed the middle term in italics or bold. Emphasis now needs text right inside its markers, as CommonMark does, so a formula reads as typed and `*word*` and `**word**` still format. Nothing to change on the box.

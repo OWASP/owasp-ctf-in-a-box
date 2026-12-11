@@ -10,6 +10,13 @@ describe("Markdown", () => {
     expect(html).toContain("<li>");
   });
 
+  it("shows the asterisks of a multiplication", () => {
+    const html = renderToStaticMarkup(<Markdown source={"n = p * q * r\n\nkey = 2 ** 8 ** 2"} />);
+    expect(html).toContain("n = p * q * r");
+    expect(html).toContain("key = 2 ** 8 ** 2");
+    expect(html).not.toMatch(/<(em|strong)/);
+  });
+
   it("starts an ordered list at its first item's number", () => {
     expect(renderToStaticMarkup(<Markdown source={"3. c\n4. d"} />)).toMatch(/<ol start="3"/);
     expect(renderToStaticMarkup(<Markdown source={"1. a\n2. b"} />)).not.toContain("start=");

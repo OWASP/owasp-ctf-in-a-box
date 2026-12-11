@@ -2558,7 +2558,7 @@ how the board **reads** scores, not how a submission is graded.
 Read-only, no `--dry-run` needed, and the first thing to run when something
 looks wrong. Alongside the per-fork provisioning matrix (see
 [docs/hosting.md](hosting.md#fork-setup-and-the-contest-flow)) it checks
-three facts that have no other alarm:
+four facts that have no other alarm:
 
 - **`ADMIN_CLAIM_CODE_HASH` is a SHA-256.** Absent or malformed (or the code
   itself pasted where its hash belongs) means nobody can claim `/admin` with a
@@ -2576,6 +2576,10 @@ three facts that have no other alarm:
   Checked by App id against the org's installations, and it **fails closed**:
   a `gh` error (a token without `admin:org`, say) reports "not verified" and a
   non-zero exit, never "installed".
+- **An Actions policy allows `pull_request_target` for `ctf-score.yml`.**
+  Without it every contestant PR fails at startup once the forks are public.
+  A missing or unreadable policy, or another one that blocks the event, is a
+  non-zero exit, before launch too.
 
 ### Which build is live: `GET /health`
 
@@ -2832,7 +2836,9 @@ template, or fork and open PRs, before the event starts.
    repos in a free org use the org's limited Actions minutes, which is
    plenty for your own test PRs before launch.
 3. **Preview** the event in `/admin` as described above.
-4. **`ctf-setup.sh launch`**, started before you press Launch:
+4. **`ctf-setup.sh doctor`**, and fix anything it fails on. A missing Actions
+   policy is a blocker: nothing else shows it until the forks are public.
+5. **`ctf-setup.sh launch`**, started before you press Launch:
    - It checks, before changing anything, that every fork is detached, that
      no fork was refused the scorer image, and that the scorer package is
      private. A GitHub error counts as a problem, never as "fine".
@@ -2851,6 +2857,9 @@ template, or fork and open PRs, before the event starts.
    It uses your own `gh` login; the box never holds a GitHub admin
    credential. Every step is idempotent: after a partial failure it names
    what changed, and a re-run finishes the rest.
+6. **Open one PR** right after launch and confirm it gets a score comment. A
+   run that ends `startup_failure` with no jobs is covered in
+   [troubleshooting](troubleshooting.md).
 
 `doctor` warns about a fork that is public before launch, or still private
 after it. An event without Secure Development has no forks: press Launch

@@ -90,6 +90,7 @@ their **Status** line; the record itself is never rewritten.
 - [ADR 72 — Admins are claimed with a one-time code, not named in `.env`](#adr-72-admins-are-claimed-with-a-one-time-code-not-named-in-env)
 - [ADR 73 — Discord announcements are app-scheduled, outbox-delivered, and record-first](#adr-73-discord-announcements-are-app-scheduled-outbox-delivered-and-record-first)
 - [ADR 74 — Players are kit accounts; GitHub is needed only for Secure Development](#adr-74-players-are-kit-accounts-github-is-needed-only-for-secure-development)
+- [ADR 76 — Scoring stays on pull_request_target, behind an explicit Actions policy](#adr-76-scoring-stays-on-pull_request_target-behind-an-explicit-actions-policy)
 
 ## ADR 1. Keep the GitHub fork/PR/Action flow — it is the pedagogy
 
@@ -4744,3 +4745,25 @@ without GitHub would have none. A SQL database for accounts: a new stateful
 service on every deployment target, for data Redis already holds. Migrating
 v1 progress to player ids: a v1 login maps to no v2 account until that
 person signs up, so the join is a guess.
+
+## ADR 76. Scoring stays on pull_request_target, behind an explicit Actions policy
+
+**Status.** Accepted (#883).
+
+**Context.** GitHub blocks `pull_request_target` on a public repository unless
+an Actions policy allows the event. A contestant PR comes from a fork, and the
+scoring run needs a token that can post the score comment.
+
+**Decision.** `ctf-score.yml` stays on `pull_request_target`. `ctf-setup.sh org`
+creates one org policy that allows the event for
+`.github/workflows/ctf-score.yml` only, in every repository of the event org.
+`doctor` fails while no such policy is active.
+
+**Consequences.** Every other workflow keeps GitHub's default protection. The
+organizer's `gh` login needs the right to manage the org's Actions policies,
+and an org provisioned without the policy needs `org` run again.
+
+**Alternatives rejected.** `pull_request` plus `workflow_run`: the run that
+judges the patch would hand its result to a second, privileged run as an
+artifact. That rebuilds the trust chain behind the score marker, which must
+come only from the judge's own output.

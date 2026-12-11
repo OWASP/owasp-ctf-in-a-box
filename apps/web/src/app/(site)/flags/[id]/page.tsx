@@ -47,6 +47,7 @@ import { getClassicHintIds, getHintNotice, getViewerHints } from "@/lib/hint-sto
 import { getResolvedModules } from "@/lib/resolved-modules";
 import { redirectIfTeamless } from "@/lib/require-team";
 import TeamlessNotice from "@/components/teamless-notice";
+import { hintPriceTag } from "@/lib/hint-defaults";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   // #464/#463: metadata renders on its own path (a flight response can carry
@@ -246,7 +247,7 @@ export default async function ClassicChallengePage({ params }: { params: Promise
             />
           ) : (
             <p className="text-xs text-muted">
-              This one has a paid hint ({hintNotice.cost} pts) — sign in to reveal it.
+              {hintNotice.cost === 0 ? "This one has a free hint" : `This one has a paid hint (${hintPriceTag(hintNotice.cost)})`} — sign in to reveal it.
             </p>
           )}
         </div>

@@ -114,8 +114,8 @@ describe("HintRevealButton charges only the price it showed (#557)", () => {
 
   it("shows the price from state, so a changed price is what the button then says", () => {
     expect(src).toMatch(/useState\(cost\)/);
-    expect(src).toMatch(/Confirm \(−\{price\} pts\)/);
-    expect(src).not.toMatch(/Confirm \(−\{cost\} pts\)/);
+    expect(src).toMatch(/Confirm \(\{hintPriceTag\(price\)\}\)/);
+    expect(src).not.toMatch(/hintPriceTag\(cost\)/);
   });
 
   it("on a 409 with a price, takes the new price and returns to the confirm step", () => {

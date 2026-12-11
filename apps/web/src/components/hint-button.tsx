@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AppId } from "@/lib/apps";
+import { hintConfirmCopy, hintPricePhrase, hintPriceTag } from "@/lib/hint-defaults";
 
 // ds-tap-24 grows the pointer target to the WCAG 2.5.8 minimum without
 // changing the chip's visual box — the rows stack up to 110 deep, so the
@@ -67,7 +68,7 @@ export default function HintButton({
       <button
         type="button"
         disabled
-        title={`Sign in to unlock hints (−${price} pts each)`}
+        title={`Sign in to unlock hints (${price === 0 ? "free" : `${hintPriceTag(price)} each`})`}
         aria-label="Sign in to unlock hints"
         className={`${CHIP} cursor-not-allowed border-white/10 text-zinc-600`}
       >
@@ -106,7 +107,7 @@ export default function HintButton({
     return (
       <span className="flex flex-none items-center gap-1">
         <span className="sr-only" role="status">
-          {state === "pending" ? "Revealing hint…" : `Confirm: spend ${price} points on this hint.`}
+          {state === "pending" ? "Revealing hint…" : hintConfirmCopy(price)}
         </span>
         <button
           ref={confirmRef}
@@ -115,9 +116,9 @@ export default function HintButton({
           disabled={state === "pending"}
           className={`${CHIP} border-[#d4a017]/60 text-[#d4a017] hover:bg-[#d4a017]/10 disabled:opacity-50`}
         >
-          <span aria-hidden="true">{state === "pending" ? "…" : `−${price} pts ✓`}</span>
+          <span aria-hidden="true">{state === "pending" ? "…" : `${hintPriceTag(price)} ✓`}</span>
           <span className="sr-only">
-            {state === "pending" ? "Revealing" : `Confirm, spend ${price} points`}
+            {state === "pending" ? "Revealing" : price === 0 ? "Confirm, reveal for free" : `Confirm, spend ${hintPricePhrase(price)}`}
           </span>
         </button>
         <button
@@ -138,11 +139,11 @@ export default function HintButton({
       ref={chipRef}
       type="button"
       onClick={() => setState("confirm")}
-      title={state === "error" ? `${error} (click to retry)` : `Reveal hint for ${price} points`}
+      title={state === "error" ? `${error} (click to retry)` : `Reveal hint for ${hintPricePhrase(price)}`}
       aria-label={
         state === "error"
-          ? `${error}. Retry revealing this hint for ${price} points`
-          : `Reveal hint for ${price} points`
+          ? `${error}. Retry revealing this hint for ${hintPricePhrase(price)}`
+          : `Reveal hint for ${hintPricePhrase(price)}`
       }
       className={`${CHIP} ${
         state === "error"
@@ -150,7 +151,7 @@ export default function HintButton({
           : "border-white/10 text-muted hover:border-[#d4a017]/60 hover:text-[#d4a017]"
       }`}
     >
-      <span aria-hidden="true">{state === "error" ? "⚠ retry" : `💡 −${price}`}</span>
+      <span aria-hidden="true">{state === "error" ? "⚠ retry" : `💡 ${price === 0 ? "free" : `−${price}`}`}</span>
       {/* The failure is also announced once, politely: the chip's own name
           only reaches a screen reader if the user happens to be on it. */}
       {state === "error" && (

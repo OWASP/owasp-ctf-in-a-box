@@ -54,6 +54,37 @@ describe("parseMarkdown", () => {
     ]);
   });
 
+  it("keeps a spaced asterisk as text, so multiplication survives", () => {
+    expect(parseMarkdown("n = p * q * r")).toEqual([
+      { kind: "paragraph", children: [{ kind: "text", text: "n = p * q * r" }] },
+    ]);
+    expect(parseMarkdown("key = 2 ** 8 ** 2 mod n")).toEqual([
+      { kind: "paragraph", children: [{ kind: "text", text: "key = 2 ** 8 ** 2 mod n" }] },
+    ]);
+  });
+
+  it("does not emphasise text that starts or ends with a space inside the markers", () => {
+    expect(parseMarkdown("a * b* and *c *")).toEqual([
+      { kind: "paragraph", children: [{ kind: "text", text: "a * b* and *c *" }] },
+    ]);
+    expect(parseMarkdown("** x** and **y **")).toEqual([
+      { kind: "paragraph", children: [{ kind: "text", text: "** x** and **y **" }] },
+    ]);
+  });
+
+  it("still emphasises a single character and text with inner spaces", () => {
+    expect(parseMarkdown("*x* **two words**")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "em", children: [{ kind: "text", text: "x" }] },
+          { kind: "text", text: " " },
+          { kind: "strong", children: [{ kind: "text", text: "two words" }] },
+        ],
+      },
+    ]);
+  });
+
   it("parses a fenced code block with its language", () => {
     expect(parseMarkdown("```js\nlet x = 1;\n```")).toEqual([
       { kind: "codeblock", lang: "js", text: "let x = 1;" },

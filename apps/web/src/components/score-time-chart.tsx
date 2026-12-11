@@ -40,8 +40,15 @@ const HEIGHT = 300;
 const MARGIN = { top: 12, right: 16, bottom: 28, left: 48 };
 const PLOT_W = WIDTH - MARGIN.left - MARGIN.right;
 const PLOT_H = HEIGHT - MARGIN.top - MARGIN.bottom;
-const Y_TICK_COUNT = 4;
 const X_TICK_COUNT = 5;
+
+/** How many steps the y-axis is cut into below `maxScore`: 4 where that
+ *  lands every gridline on a whole number, else 5 (a ceiling of 5, 10 or 50),
+ *  else fewer. The labels print whole numbers, so a gridline at 12.5 would
+ *  be labelled "13" and misstate where it sits. */
+export function yTickSteps(maxScore: number): number {
+  return [4, 5, 2, 1].find((n) => Number.isInteger(maxScore / n)) ?? 4;
+}
 
 /** Rounds a maximum up to a "clean" axis ceiling (1/2/5 x a power of ten),
  *  per the skill's "round to clean numbers" y-axis guidance. */
@@ -141,7 +148,8 @@ function renderChart(entries: ChartSeries[], noun: string, note: string | undefi
   });
 
   const foldedCount = Math.max(0, lines.length - SERIES_COLORS.length);
-  const yTicks = Array.from({ length: Y_TICK_COUNT + 1 }, (_, i) => (maxScore / Y_TICK_COUNT) * i);
+  const ySteps = yTickSteps(maxScore);
+  const yTicks = Array.from({ length: ySteps + 1 }, (_, i) => (maxScore / ySteps) * i);
   const xTicks = Array.from({ length: X_TICK_COUNT + 1 }, (_, i) => minT + ((maxT - minT) / X_TICK_COUNT) * i);
 
   return (

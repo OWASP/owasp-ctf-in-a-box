@@ -38,6 +38,7 @@ function LegacyBreakdown({ entry }: { entry: LeaderboardEntry }) {
  *  static render can't drive. */
 export function EntryRow({
   entry,
+  teamName,
   topPoints,
   isOwn,
   isOpen,
@@ -49,6 +50,10 @@ export function EntryRow({
   catalog,
 }: {
   entry: LeaderboardEntry;
+  /** The tag's text: the team's display name, which the caller resolves from
+   *  `entry.team` (a slug) against the board's team list. Omitted, the tag
+   *  shows the slug. */
+  teamName?: string | null;
   topPoints: number;
   isOwn: boolean;
   isOpen: boolean;
@@ -112,7 +117,7 @@ export function EntryRow({
               <span className="truncate font-mono font-medium text-white"><bdi>{entry.name}</bdi></span>
               {entry.team && (
                 <span className="flex-none rounded border border-white/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
-                  {entry.team}
+                  <bdi>{teamName ?? entry.team}</bdi>
                 </span>
               )}
               {isOwn && (

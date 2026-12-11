@@ -23,6 +23,7 @@ import Leaderboard, {
   boardUiReducer,
   resolveActiveView,
   needsTeamsViewReset,
+  entryMatches,
 } from "@/components/leaderboard";
 import type { ResolvedModule } from "@/lib/modules";
 import { apps } from "@/lib/apps";
@@ -717,5 +718,40 @@ describe("team row adjustment marker (#591)", () => {
       <TeamRow team={team({ members: ["alice"], captain: "alice" })} topPoints={150} isOpen={false} onToggle={() => {}} enabledApps={apps} />,
     );
     expect(html).not.toContain("adjustment");
+  });
+});
+
+describe("a contestant row's team tag", () => {
+  // A rename changes only the name; the slug is fixed at creation and drops
+  // non-ASCII letters. The tag must show what the Teams view shows.
+  const board = (): LeaderboardData => ({
+    entries: [
+      entry({ playerId: "id-alice", name: "alice", team: "alpha" }),
+      entry({ rank: 2, playerId: "id-chloe", name: "chloe", team: "quipe-montr-al", points: 80 }),
+      entry({ rank: 3, playerId: "id-dan", name: "dan", team: "ghost", points: 60 }),
+    ],
+    teams: [
+      team({ slug: "alpha", name: "The Crimson Hackers", members: ["id-alice"], captain: "id-alice" }),
+      team({ rank: 2, slug: "quipe-montr-al", name: "Équipe Montréal", members: ["id-chloe"], captain: "id-chloe" }),
+    ],
+    generatedAt: "2026-12-11T12:00:00Z",
+    // Teams off, so the board opens on the Individual view.
+    capabilities: { apps: false, teams: false, challenges: false },
+  });
+  const tags = (html: string) => [...html.matchAll(/tracking-wide text-zinc-400"><bdi>([^<]+)<\/bdi>/g)].map((m) => m[1]);
+
+  it("shows the team's display name, and the slug only for a team the board does not list", () => {
+    const html = renderToStaticMarkup(<Leaderboard data={board()} viewerId={null} modules={MODULES} enabledApps={apps} />);
+    expect(tags(html)).toEqual(["The Crimson Hackers", "Équipe Montréal", "ghost"]);
+  });
+
+  it("matches the search on the team's display name as well as its slug", () => {
+    const names = new Map([["alpha", "The Crimson Hackers"]]);
+    const alice = { name: "alice", team: "alpha" };
+    expect(entryMatches(alice, "crimson", names)).toBe(true);
+    expect(entryMatches(alice, "alph", names)).toBe(true);
+    expect(entryMatches(alice, "zeta", names)).toBe(false);
+    expect(entryMatches({ name: "solo", team: null }, "crimson", names)).toBe(false);
+    expect(entryMatches({ name: "solo", team: null }, "", names)).toBe(true);
   });
 });

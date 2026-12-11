@@ -501,35 +501,55 @@ ACTIONS_POLICY_API="X-GitHub-Api-Version: 2026-03-10"
 # The list carries no conditions or rules, so it only yields the candidates.
 ACTIONS_POLICY_IDS_JQ='.policies[] | select(.enforcement == "active") | .id'
 
-# Whether one policy lets ctf-score.yml run on pull_request_target in every
-# fork. Any exclusion is a "no": exclude entries may be globs, which are not
-# evaluated here.
-ACTIONS_POLICY_JQ='(.enforcement == "active")
-  and any(.rules[]?; .type == "restrict_action_events"
-    and ((.parameters.allowed_events // []) | index("pull_request_target") != null))
-  and ((.conditions.repository_name.include // []) | index("~ALL") != null)
-  and ((.conditions.repository_name.exclude // []) | length == 0)
-  and ((.conditions.workflow_path.include // [])
-    | (index(".github/workflows/ctf-score.yml") != null) or (index("~ALL") != null))
-  and ((.conditions.workflow_path.exclude // []) | length == 0)'
+# What one policy does to ctf-score.yml on pull_request_target. Policies
+# layer, so an active event rule without that event `blocks` even beside one
+# that `allows`. Repository targeting is not evaluated for `blocks`, and neither
+# are globs: when in doubt the rule is taken to apply. `allows` is the opposite,
+# proven only for every repository with no exclusion.
+# shellcheck disable=SC2016  # $wf, $in, $ex and $rules are jq variables
+ACTIONS_POLICY_JQ='".github/workflows/ctf-score.yml" as $wf
+  | (.conditions.workflow_path.include // []) as $in
+  | (.conditions.workflow_path.exclude // []) as $ex
+  | [.rules[]? | select(.type == "restrict_action_events")
+      | (.parameters.allowed_events // []) | index("pull_request_target") != null] as $rules
+  | (($in | length) == 0 or ($in | index("~ALL") != null) or ($in | index($wf) != null)) as $named
+  | if .enforcement != "active" or ($rules | length) == 0 then "other"
+    elif ($rules | all) then
+      if $named and ($ex | length) == 0
+        and ((.conditions.repository_name.include // []) | index("~ALL") != null)
+        and ((.conditions.repository_name.exclude // []) | length == 0)
+      then "allows" else "other" end
+    elif ($ex | index($wf)) == null
+      and ($named or any($in[]; contains("*") or contains("?") or contains("[")))
+    then "blocks"
+    else "other" end'
 
-# Echoes `present`, `absent`, or `error`. `absent` is said only after every
-# read succeeded: a failed or unexpected reply is `error`.
+# Echoes `present`, `absent`, `blocked <id>...`, or `error`. Every active policy
+# is read before answering, and a failed or unexpected reply is `error`.
 actions_policy_state() {
-  local org="$1" ids id match
+  local org="$1" ids id verdict allowed=0 blockers=""
   ids="$(gh api --paginate -H "$ACTIONS_POLICY_API" \
     "orgs/$org/actions/policies?per_page=100&has_parents=false" \
     --jq "$ACTIONS_POLICY_IDS_JQ" 2>/dev/null)" || { echo error; return 0; }
   for id in $ids; do
-    match="$(gh api -H "$ACTIONS_POLICY_API" "orgs/$org/actions/policies/$id" \
+    verdict="$(gh api -H "$ACTIONS_POLICY_API" "orgs/$org/actions/policies/$id" \
       --jq "$ACTIONS_POLICY_JQ" 2>/dev/null)" || { echo error; return 0; }
-    case "$match" in
-      true) echo present; return 0 ;;
-      false) ;;
+    case "$verdict" in
+      allows) allowed=1 ;;
+      blocks) blockers="$blockers $id" ;;
+      other) ;;
       *) echo error; return 0 ;;
     esac
   done
-  echo absent
+  if [ -n "$blockers" ]; then echo "blocked$blockers"
+  elif [ "$allowed" -eq 1 ]; then echo present
+  else echo absent
+  fi
+}
+
+# How to clear a blocking policy, shared by `org` and `doctor`.
+actions_policy_unblock_hint() {
+  echo "In https://github.com/organizations/$1 settings, on each of those Actions policies either allow pull_request_target or exclude .github/workflows/ctf-score.yml. Another allowing policy does not override them."
 }
 
 plan_org_step() {
@@ -539,15 +559,19 @@ plan_org_step() {
   esac
 }
 
-# Returns 0 when the step is satisfied, 1 when it is confirmed missing, and 2
-# when GitHub could not be read.
+# Returns 0 when the step is satisfied, 1 when it is confirmed missing, 2 when
+# GitHub could not be read, and 3 when another policy blocks it, with that
+# policy's ids left in ORG_STEP_BLOCKERS.
 check_org_step() {
-  local id="$1" org="$2"
+  local id="$1" org="$2" state
+  ORG_STEP_BLOCKERS=""
   case "$id" in
     actions-policy)
-      case "$(actions_policy_state "$org")" in
+      state="$(actions_policy_state "$org")"
+      case "$state" in
         present) return 0 ;;
         absent) return 1 ;;
+        "blocked "*) ORG_STEP_BLOCKERS="${state#blocked }"; return 3 ;;
         *) return 2 ;;
       esac
       ;;
@@ -587,6 +611,11 @@ do_org_step() {
   case "$rc" in
     0) echo "  ✓ $id: already done" ;;
     1) echo "  → $id"; apply_org_step "$id" "$org" ;;
+    3)
+      echo "$org has Actions policies that block pull_request_target for ctf-score.yml (id: $ORG_STEP_BLOCKERS)." >&2
+      actions_policy_unblock_hint "$org" >&2
+      return 1
+      ;;
     *)
       echo "could not read $org's Actions policies; re-run. If GitHub refused for permissions: gh auth refresh -h github.com -s admin:org" >&2
       return 1
@@ -978,6 +1007,10 @@ doctor_check_actions_policy() {
         printf '%s❌ BLOCKER: no active Actions policy allows pull_request_target for ctf-score.yml.%s\n' "$C_RED" "$C_RESET"
         echo "    Once the forks are public every contestant PR fails at startup and scores nothing. Run ./setup/ctf-setup.sh org"
       fi
+      ;;
+    3)
+      printf '%s❌ BLOCKER: Actions policies of %s block pull_request_target for ctf-score.yml (id: %s).%s\n' "$C_RED" "$org" "$ORG_STEP_BLOCKERS" "$C_RESET"
+      printf '    %s\n' "$(actions_policy_unblock_hint "$org")"
       ;;
     *)
       printf '%s❌ unreadable — GitHub did not answer for the Actions policies of %s; re-run doctor%s\n' "$C_RED" "$org" "$C_RESET"
@@ -1537,7 +1570,7 @@ cmd_org() {
   echo "== provisioning $org (idempotent — re-run safe)"
   local step
   for step in $ORG_STEPS; do
-    do_org_step "$step" "$org"
+    do_org_step "$step" "$org" || return $?
   done
   # Targets whose ctf protection could not be applied because GitHub's
   # free plan refuses it on private repositories — recorded as pending until

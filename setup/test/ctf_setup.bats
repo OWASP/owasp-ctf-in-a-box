@@ -3498,11 +3498,12 @@ POLICY_OK='{"id":7,"enforcement":"active","conditions":{"repository_name":{"incl
 # gh answers the two policy reads from files, through the script's OWN --jq
 # filters; a missing file is a failed read. A POST saves its body. Everything
 # else succeeds with empty output.
-policy_stub() {  # $1 = list payload, $2 = payload of policy 7 ("" = that read fails)
+policy_stub() {  # $1 = list, $2 = policy 7, $3 = policy 8 ("" = that read fails)
   mkdir -p stubs
-  rm -f list.json one.json post.json gh.calls
+  rm -f list.json one.json two.json post.json gh.calls
   if [ -n "${1:-}" ]; then printf '%s' "$1" > list.json; fi
   if [ -n "${2:-}" ]; then printf '%s' "$2" > one.json; fi
+  if [ -n "${3:-}" ]; then printf '%s' "$3" > two.json; fi
   cat > stubs/gh <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$BATS_TEST_TMPDIR/gh.calls"
@@ -3516,6 +3517,7 @@ case "\$*" in
   *"-X POST"*"actions/policies"*) cat > "$BATS_TEST_TMPDIR/post.json" ;;
   *"actions/policies?"*) answer list.json ;;
   *"actions/policies/7"*) answer one.json ;;
+  *"actions/policies/8"*) answer two.json ;;
   *) exit 0 ;;
 esac
 EOF
@@ -3560,14 +3562,13 @@ policy_box() {
   [ "$status" -eq 0 ]
   [ "$(grep -F -- '-X POST' gh.calls | grep -cF 'orgs/test-event-org/actions/policies')" -eq 1 ]
   filter="$(CMD=__selftest bash -c 'source "$0"; printf %s "$ACTIONS_POLICY_JQ"' "$SCRIPT")"
-  [ "$(jq -r "$filter" < post.json)" = true ]
+  [ "$(jq -r "$filter" < post.json)" = allows ]
 }
 
 @test "actions_policy_state: a policy that does not cover ctf-score.yml everywhere is absent" {
   need_jq
   local edit
   for edit in \
-    '.rules[0].parameters.allowed_events = ["pull_request"]' \
     '.rules = []' \
     '.conditions.workflow_path.include = [".github/workflows/labeler.yml"]' \
     '.conditions.workflow_path.exclude = [".github/workflows/*"]' \
@@ -3657,4 +3658,54 @@ policy_box() {
   policy_stub "$POLICY_LIST_EMPTY"
   run env PATH="$BATS_TEST_TMPDIR/stubs:$PATH" NO_COLOR=1 bash -c "$only_policy" "$SCRIPT"
   [ "$status" -eq 1 ]
+}
+
+POLICY_LIST_TWO='{"total_count":2,"policies":[{"id":7,"enforcement":"active"},{"id":8,"enforcement":"active"}]}'
+POLICY_PUSH_ONLY='{"id":8,"enforcement":"active","conditions":{"repository_name":{"include":["~ALL"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["push"]}}]}'
+
+@test "actions_policy_state: a second policy that restricts events blocks an allowing one" {
+  need_jq
+  local edit
+  for edit in \
+    '.' \
+    '.conditions.workflow_path = {"include":["~ALL"],"exclude":[]}' \
+    '.conditions.workflow_path = {"include":[".github/workflows/*.yml"],"exclude":[]}'; do
+    policy_stub "$POLICY_LIST_TWO" "$POLICY_OK" "$(printf '%s' "$POLICY_PUSH_ONLY" | jq -c "$edit")"
+    policy_state
+    [ "$output" = "blocked 8" ] || { echo "$edit read as: $output"; return 1; }
+  done
+}
+
+@test "actions_policy_state: a policy that cannot reach ctf-score.yml does not block" {
+  need_jq
+  local edit
+  for edit in \
+    '.enforcement = "disabled"' \
+    '.rules = [{"type":"require_lockfile"}]' \
+    '.conditions.workflow_path = {"include":[".github/workflows/labeler.yml"],"exclude":[]}' \
+    '.conditions.workflow_path = {"include":["~ALL"],"exclude":[".github/workflows/ctf-score.yml"]}'; do
+    policy_stub "$POLICY_LIST_TWO" "$POLICY_OK" "$(printf '%s' "$POLICY_PUSH_ONLY" | jq -c "$edit")"
+    policy_state
+    [ "$output" = present ] || { echo "$edit read as: $output"; return 1; }
+  done
+}
+
+@test "org and doctor name a blocking policy and create nothing" {
+  need_jq
+  policy_stub "$POLICY_LIST_TWO" "$POLICY_OK" "$POLICY_PUSH_ONLY"
+  policy_run org
+  [ "$status" -ne 0 ]
+  printf '%s' "$output" | grep -qF -- 'block pull_request_target for ctf-score.yml (id: 8)'
+  [ -z "$(grep -F -- '-X POST' gh.calls)" ]
+  policy_run doctor
+  printf '%s' "$output" | grep -qF -- 'BLOCKER: Actions policies of test-event-org block'
+}
+
+@test "wizard stops when the Actions policy step fails" {
+  policy_stub ""
+  run env PATH="$BATS_TEST_TMPDIR/stubs:$PATH" NO_COLOR=1 bash -c \
+    'CMD=__selftest source "$0"; ask_yn() { return 0; }; wiz_org test-event-org 1' "$SCRIPT"
+  [ "$status" -eq 1 ]
+  printf '%s' "$output" | grep -qF -- 'Provisioning failed'
+  [ -z "$(printf '%s' "$output" | grep -F -- '-> test-event-org/')" ]
 }

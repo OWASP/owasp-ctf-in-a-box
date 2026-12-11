@@ -291,6 +291,11 @@ private forks are exempt. `./setup/ctf-setup.sh doctor` names it.
 each affected PR push a new commit: a run that failed at startup cannot be
 re-run.
 
+If `doctor` or `org` instead names policies that **block** the event, another
+active Actions policy restricts events and leaves `pull_request_target` out.
+Policies layer, so a second allowing policy changes nothing: on each named
+policy, allow the event or exclude `.github/workflows/ctf-score.yml`.
+
 ## The fork's Action fails: "no matching manifest for linux/amd64"
 
 **Diagnosis.** The scorer image was built on Apple Silicon without a

@@ -2578,7 +2578,8 @@ four facts that have no other alarm:
   non-zero exit, never "installed".
 - **An Actions policy allows `pull_request_target` for `ctf-score.yml`.**
   Without it every contestant PR fails at startup once the forks are public.
-  A missing or unreadable policy is a non-zero exit, before launch too.
+  A missing or unreadable policy, or another one that blocks the event, is a
+  non-zero exit, before launch too.
 
 ### Which build is live: `GET /health`
 

@@ -93,7 +93,7 @@ const report = (env) => readFileSync(join(env.GITHUB_WORKSPACE, "ctf-score.md"),
 test("readiness configuration rejects invalid values before fetching", async (t) => {
   const env = await baseEnv(t);
   for (const key of ["APP_READY_TRIES", "APP_READY_DELAY"]) {
-    for (const value of ["", "abc", "Infinity", "-1", "1.5", "999999999"]) {
+    for (const value of ["", "abc", "Infinity", "-1", "1.5", "999999999", "00", "0.0", "-0", "+0"]) {
       await assert.rejects(judge({ ...env, [key]: value }, {
         fetchImpl: () => assert.fail("invalid configuration must not fetch"),
       }), new RegExp(key));

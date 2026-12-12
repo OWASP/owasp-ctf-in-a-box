@@ -7,9 +7,12 @@ title: Scorer
 # Scorer
 
 The scorer validates the complete rubric catalogue in both judge and leaderboard
-serve modes. A malformed sibling target prevents judging, even when another
-target was selected. This is intentional: rubrics are baked into the scorer
-image, and the complete catalogue must be valid before that image is deployed.
+serve modes. Judge mode additionally validates each declarative probe grammar
+before it starts judging; serve mode does not run those judge-only probe checks.
+A malformed sibling target prevents judging, even when another target was
+selected. This is intentional: rubrics are baked into the scorer image, and the
+complete catalogue must be valid before that image is deployed. Successful
+leaderboard startup therefore does not establish that judging can start.
 
 Readiness requires a 2xx response. Built-in targets use their health endpoints
 (Juice Shop's application-version endpoint, DVWA's login.php, WebGoat's login,

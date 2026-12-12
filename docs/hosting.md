@@ -1275,7 +1275,7 @@ secrets/variables, or `scripts/acceptance-scorer.sh`, never from `.env`:
 |---|---|---|---|
 | `CTF_OUT_DIR` | `judge.js`, `entrypoint.sh` | `GITHUB_WORKSPACE` | Where `ctf-score.md` is written. The workflow sets `/ctf-out`, **outside the PR checkout** — the marker in it is trust-authoritative. |
 | `CTF_DISCLOSE_TABLE` | `judge.js` | disclose | `0` / `false` / `no` hides the per-challenge table in the PR comment (progress bar and counts always show). An org Actions *variable*. |
-| `APP_READY_TRIES`, `APP_READY_DELAY` | `judge.js` | `60`, `5` (seconds) | Readiness probe before judging. A literal `0` skips it — only a bring-up script that already proved the app up should set that (`securityshepherd.sh` does). |
+| `APP_READY_TRIES`, `APP_READY_DELAY` | `judge.js` | `60`, `5` (seconds) | Readiness probe before judging. `APP_READY_TRIES` accepts `0..600` and `APP_READY_DELAY` accepts `0..60` seconds; both must be integers. The readiness endpoint must return 2xx. A literal `APP_READY_TRIES=0` skips the probe — only a bring-up script that already proved the app up should set that (`securityshepherd.sh` does). |
 | `CTF_SCORE_SAFETY_MS` | `exec.js` | `30000` | Per-probe kill timeout, ms; values below 1 fall back to the default. |
 | `CTF_SCORE_CONCURRENCY` | `exec.js` | per-target default | Overrides the probe pool width (clamped to `1..itemCount`). |
 | `CTF_UPSTREAM_DIR` | `judge.js` | `GITHUB_WORKSPACE` | Source tree for the static probes that read the contestant's code instead of HTTP. |

@@ -135,7 +135,10 @@ export async function judge(env = process.env, { fetchImpl = fetch } = {}) {
   const boundedInteger = (key, fallback, max) => {
     const raw = env[key] ?? String(fallback);
     const value = Number(raw);
-    if (String(raw).trim() === "" || !Number.isInteger(value) || value < 0 || value > max) {
+    const text = String(raw).trim();
+    // Reject malformed and non-canonical zero values instead of allowing them
+    // to reach a zero-try path with a different fail direction.
+    if (text === "" || !Number.isInteger(value) || value < 0 || value > max || (value === 0 && text !== "0")) {
       throw new Error(`judge: ${key} must be an integer between 0 and ${max}`);
     }
     return value;

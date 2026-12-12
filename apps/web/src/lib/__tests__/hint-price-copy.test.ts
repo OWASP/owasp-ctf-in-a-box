@@ -1,0 +1,58 @@
+// The hint price as contestants read it. A price of 0 is a valid /admin
+// setting (hints are free), so no label may quote a charge for it; a price of
+// 1 is singular.
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { hintConfirmCopy, hintPricePhrase, hintPriceTag, hintRepricedCopy } from "@/lib/hint-defaults";
+import { SECURE_DEVELOPMENT_DEF } from "@/lib/module-defs/secure-development";
+import type { FaqContext } from "@/lib/modules";
+
+describe("hint price wording", () => {
+  it("calls a price of 0 free, never −0", () => {
+    expect(hintPriceTag(0)).toBe("free");
+    expect(hintPricePhrase(0)).toBe("free");
+    expect(hintConfirmCopy(0)).toBe("Confirm: reveal this free hint.");
+    expect(hintRepricedCopy(0)).toBe("This hint is now free. Confirm again to reveal it.");
+  });
+
+  it("is singular at 1", () => {
+    expect(hintPriceTag(1)).toBe("−1 pt");
+    expect(hintPricePhrase(1)).toBe("1 point");
+    expect(hintConfirmCopy(1)).toBe("Confirm: spend 1 point on this hint.");
+    expect(hintRepricedCopy(1)).toBe("This hint now costs 1 point. Confirm again to buy it at the new price.");
+  });
+
+  it("is plural above 1", () => {
+    expect(hintPriceTag(10)).toBe("−10 pts");
+    expect(hintPricePhrase(10)).toBe("10 points");
+    expect(hintConfirmCopy(10)).toBe("Confirm: spend 10 points on this hint.");
+  });
+});
+
+describe("the Secure Development FAQ's hint answer", () => {
+  const answer = (hintCost: number) => {
+    const faq = SECURE_DEVELOPMENT_DEF.faq!({ hintCost, githubOrg: "org" } as unknown as FaqContext);
+    const all = Object.values(faq).flat() as { q: string; a: unknown }[];
+    return String(all.find((e) => e.q === "Are there hints?")?.a);
+  };
+
+  it("says hints are free at a price of 0, and quotes no deduction", () => {
+    expect(answer(0)).toContain("Hints are free");
+    expect(answer(0)).not.toMatch(/0 points|save them/);
+  });
+
+  it("quotes the price otherwise", () => {
+    expect(answer(10)).toContain("costs 10 points off your total");
+    expect(answer(1)).toContain("costs 1 point off your total");
+  });
+});
+
+describe("the challenge grid's hint price", () => {
+  const src = readFileSync(fileURLToPath(new URL("../../components/challenge-grid.tsx", import.meta.url)), "utf8");
+
+  it("keeps a price of 0 from /api/hints rather than falling back to the default", () => {
+    expect(src).not.toMatch(/Number\(data\.cost\)\s*\|\|/);
+    expect(src).toMatch(/typeof data\.cost === "number"/);
+  });
+});

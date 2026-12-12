@@ -548,7 +548,7 @@ describe("revealHint", () => {
       ok: false,
       repriced: true,
       cost: 25,
-      error: "This hint now costs 25 pts. Confirm again to buy it at the new price.",
+      error: "This hint now costs 25 points. Confirm again to buy it at the new price.",
     });
     expect(mocks.upstashEval).not.toHaveBeenCalled();
   });
@@ -571,7 +571,7 @@ describe("revealHint", () => {
       ok: false,
       repriced: true,
       cost: 25,
-      error: "This hint now costs 25 pts. Confirm again to buy it at the new price.",
+      error: "This hint now costs 25 points. Confirm again to buy it at the new price.",
     });
   });
 

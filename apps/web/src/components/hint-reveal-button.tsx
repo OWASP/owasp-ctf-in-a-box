@@ -26,6 +26,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { HintTarget } from "@/lib/hint-store";
+import { hintConfirmCopy, hintPriceTag, hintRepricedCopy } from "@/lib/hint-defaults";
 
 export default function HintRevealButton({
   app,
@@ -126,7 +127,7 @@ export default function HintRevealButton({
         // The price changed since the page rendered (#557): nothing was
         // charged. Show the new price and ask again rather than buying at it.
         setPrice(data.cost);
-        setError(typeof data.error === "string" ? data.error : `This hint now costs ${data.cost} pts.`);
+        setError(typeof data.error === "string" ? data.error : hintRepricedCopy(data.cost));
         setState("confirm");
       } else {
         // A failed reveal charges nothing; drop back to idle so the contestant
@@ -170,7 +171,7 @@ export default function HintRevealButton({
     return (
       <div className="flex flex-col gap-1">
         <span className="sr-only" role="status">
-          {state === "pending" ? "Revealing hint…" : `Confirm: spend ${price} points on this hint.`}
+          {state === "pending" ? "Revealing hint…" : hintConfirmCopy(price)}
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -184,7 +185,7 @@ export default function HintRevealButton({
               "Revealing…"
             ) : (
               <>
-                <span aria-hidden="true">💡</span> Confirm (−{price} pts)
+                <span aria-hidden="true">💡</span> Confirm ({hintPriceTag(price)})
               </>
             )}
           </button>
@@ -214,7 +215,7 @@ export default function HintRevealButton({
         onClick={() => setState("confirm")}
         className="w-fit rounded-md border border-[#d4a017]/40 px-3 py-1.5 text-sm text-[#d4a017] transition-colors hover:bg-[#d4a017]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4a017]"
       >
-        <span aria-hidden="true">💡</span> Reveal hint (−{price} pts)
+        <span aria-hidden="true">💡</span> Reveal hint ({hintPriceTag(price)})
       </button>
       {error && (
         <p role="alert" className="text-xs text-[#e53e3e]">

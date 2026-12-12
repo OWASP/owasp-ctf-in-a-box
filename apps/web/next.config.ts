@@ -10,9 +10,11 @@ import type { NextConfig } from "next";
  * the same in both places (`security-headers.test.ts` reads both).
  *
  * - Framing is refused twice over: `X-Frame-Options` for older browsers and
- *   CSP `frame-ancestors` for current ones. The CSP carries that one directive
- *   ONLY. A full policy would have to allow Next's inline bootstrap scripts,
- *   and that is a separate, verified change, not a header to guess at.
+ *   CSP `frame-ancestors` for current ones. The ENFORCED CSP carries that one
+ *   directive ONLY. The full policy needs a per-request nonce for Next's
+ *   inline bootstrap scripts, which a build-time header cannot carry, so it is
+ *   sent by `src/proxy.ts` as `Content-Security-Policy-Report-Only`
+ *   (`src/lib/csp.ts`). The two are separate headers and both apply.
  * - HSTS is sent unconditionally. `next.config` headers are compiled at build
  *   time, so they cannot follow the runtime `EVENT_URL`, and they do not need
  *   to: a browser ignores `Strict-Transport-Security` received over plain HTTP

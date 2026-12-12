@@ -437,6 +437,18 @@ describe("GET /api/admin/quiz", () => {
     expect(listQuestionsForAdmin).toHaveBeenCalledTimes(1);
     expect(listQuestions).not.toHaveBeenCalled();
   });
+
+  // An empty 200 would show the organizer an empty bank to re-author over.
+  it("503s on a failed store read, never an empty question list", async () => {
+    listQuestionsForAdmin.mockRejectedValue(new Error("quiz admin question read failed: NOAUTH"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await adminGET(adminReq("GET"));
+    spy.mockRestore();
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body).not.toHaveProperty("questions");
+    expect(body).toEqual({ error: "quiz store read failed" });
+  });
 });
 
 describe("POST /api/admin/quiz", () => {

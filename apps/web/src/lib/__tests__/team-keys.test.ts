@@ -8,7 +8,7 @@
 // builder rather than growing a fresh literal.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { joinCodeKey, membersKey, teamKey, userKey } from "@/lib/team-keys";
+import { joinCodeKey, membersKey, TEAM_NAMES_KEY, teamKey, userKey } from "@/lib/team-keys";
 
 describe("team key names", () => {
   it("namespaces the team hash, its member set and the reverse index", () => {
@@ -16,6 +16,11 @@ describe("team key names", () => {
     expect(membersKey("alpha")).toBe("ctf:team:alpha:members");
     expect(joinCodeKey("abc123")).toBe("ctf:joincode:abc123");
     expect(userKey("Alice")).toBe("ctf:user:Alice");
+  });
+
+  it("keeps the name index under the reset's ctf:team:* sweep, where no slug or member set can land", () => {
+    expect(TEAM_NAMES_KEY).toBe("ctf:team:_names");
+    expect(TEAM_NAMES_KEY).not.toMatch(/:members$/);
   });
 });
 
@@ -56,11 +61,11 @@ describe("team-store.ts names its keys through team-keys, not private copies", (
     expect(source).toContain("export async function getViewerTeam(");
   });
 
-  it("imports all four builders from @/lib/team-keys", () => {
+  it("imports all four builders and the name index from @/lib/team-keys", () => {
     const match = source.match(/import \{([^}]*)\} from "@\/lib\/team-keys";/);
     expect(match).not.toBeNull();
     const names = match![1].split(",").map((n) => n.trim()).filter(Boolean).sort();
-    expect(names).toEqual(["joinCodeKey", "membersKey", "teamKey", "userKey"]);
+    expect(names).toEqual(["TEAM_NAMES_KEY", "joinCodeKey", "membersKey", "teamKey", "userKey"]);
   });
 
   it("defines no private copy of any builder", () => {

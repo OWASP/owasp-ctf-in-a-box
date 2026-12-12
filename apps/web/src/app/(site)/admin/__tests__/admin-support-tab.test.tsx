@@ -7,8 +7,12 @@
 // mirroring how `questionDeleteConfirm`/`challengeDeleteConfirm` are proven
 // on the module panels.
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import AdminSupportTab, {
+  githubLoginOf,
+  noMatchText,
   addToTeamLabel,
   addToTeamNotice,
   canSearch,
@@ -18,6 +22,7 @@ import AdminSupportTab, {
   ResetCodeDialog,
   resetCodeConfirm,
   unlinkGithubConfirm,
+  canUnlinkGithub,
   githubLoginLine,
   lookupUrl,
   PlayerIdentity,
@@ -43,6 +48,7 @@ const detail: UserDetail = {
   hints: { bought: 2, spent: 20 },
   known: true,
   github: null,
+  githubAccount: false,
 };
 
 describe("AdminSupportTab", () => {
@@ -268,8 +274,54 @@ describe("unlink GitHub", () => {
     expect(c.body).toContain("They can link a GitHub account again from their profile.");
     expect(c.confirmLabel).toBe("Unlink GitHub");
   });
+  it("is offered for a link, and for a GitHub row a refused link left with no link (#769)", () => {
+    expect(canUnlinkGithub(detail)).toBe(false);
+    expect(canUnlinkGithub({ ...detail, github: { login: "octo", linkedAt: 1 }, githubAccount: true })).toBe(true);
+    expect(canUnlinkGithub({ ...detail, githubAccount: true })).toBe(true);
+    expect(unlinkGithubConfirm(detail).body).toContain("Removes the GitHub account a refused link left on their kit account.");
+  });
   it("shows the GitHub login only when the lookup carries one", () => {
     expect(githubLoginLine(detail)).toBeNull();
     expect(githubLoginLine({ ...detail, github: { login: "octo", linkedAt: 1 } })).toBe("GitHub login octo");
   });
+});
+
+describe("githubLoginOf (held scores next to a Support search, #827)", () => {
+  it("reads a GitHub login, with or without @, lowercased", () => {
+    expect(githubLoginOf("@Octo-Cat")).toBe("octo-cat");
+    expect(githubLoginOf(" mona ")).toBe("mona");
+  });
+
+  it("names none for a query that cannot be a login", () => {
+    expect(githubLoginOf("Ada Lovelace")).toBeUndefined();
+    expect(githubLoginOf("-bad")).toBeUndefined();
+    expect(githubLoginOf("a--b")).toBeUndefined();
+    expect(githubLoginOf("x".repeat(40))).toBeUndefined();
+  });
+});
+
+it("Support shows the searched login's held scores, one fresh view per login", () => {
+  const code = readFileSync(fileURLToPath(new URL("../admin-support-tab.tsx", import.meta.url)), "utf8");
+  expect(code).toContain("<AdminHeldScores key={`${heldLogin}:${searchGen}`} login={heldLogin} />");
+  expect(code).toContain("setSearchGen((n) => n + 1)");
+  expect(code).toContain("setHeldLogin(githubLoginOf(query))");
+});
+
+describe("noMatchText", () => {
+  it("points a login search at its held scores, since an unlinked PR author has no player", () => {
+    expect(noMatchText("dcoteloalt")).toBe(
+      "No kit account matches that name. Secure Development scores held for @dcoteloalt, if any, are listed below.",
+    );
+  });
+
+  it("keeps the plain message for a query that cannot be a login", () => {
+    expect(noMatchText(undefined)).toBe("No player matches that name.");
+  });
+});
+
+it("a new search drops the previous results before it asks, so a stale empty answer never names the new login", () => {
+  const code = readFileSync(fileURLToPath(new URL("../admin-support-tab.tsx", import.meta.url)), "utf8");
+  const search = code.slice(code.indexOf("async function search()"), code.indexOf("async function lookup("));
+  expect(search.indexOf("setResults(null);")).toBeGreaterThan(-1);
+  expect(search.indexOf("setResults(null);")).toBeLessThan(search.indexOf("await fetch(playerSearchUrl(query))"));
 });

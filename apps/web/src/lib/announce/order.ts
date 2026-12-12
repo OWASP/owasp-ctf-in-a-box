@@ -20,3 +20,9 @@ export function compareOutboxOrder(a: OrderedOutboxEntry, b: OrderedOutboxEntry)
   if (byAt !== 0) return byAt;
   return (a.entry.ord ?? 0) - (b.entry.ord ?? 0);
 }
+
+/** Whether an outbox entry has passed its `expiresAt` (see OutboxEntry), so
+ *  delivery must skip it rather than post a stale message. */
+export function entryExpired(entry: { expiresAt?: number }, nowMs: number): boolean {
+  return typeof entry.expiresAt === "number" && nowMs >= entry.expiresAt;
+}

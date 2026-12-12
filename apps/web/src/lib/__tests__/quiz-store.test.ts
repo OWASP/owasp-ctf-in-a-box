@@ -87,6 +87,14 @@ describe("listQuestions", () => {
     mocks.upstashPipeline.mockResolvedValue([{ result: [] }]);
     expect(await listQuestions()).toEqual([]);
   });
+
+  // upstashPipeline reports a per-command failure in `error` without
+  // throwing; read as "no questions" it would empty every board and progress
+  // denominator with no log line.
+  it("throws on a per-command read error instead of returning an empty catalogue", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ error: "NOAUTH Authentication required" }]);
+    await expect(listQuestions()).rejects.toThrow(/quiz question read failed: NOAUTH/);
+  });
 });
 
 describe("listQuestionsForAdmin", () => {
@@ -162,6 +170,23 @@ describe("listQuestionsForAdmin", () => {
   it("returns an empty list when there are no questions", async () => {
     mocks.upstashPipeline.mockResolvedValue([{ result: [] }, { result: [] }]);
     expect(await listQuestionsForAdmin()).toEqual([]);
+  });
+
+  it("throws when the questions read fails, instead of an empty bank", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ error: "WRONGTYPE" }, { result: [] }]);
+    await expect(listQuestionsForAdmin()).rejects.toThrow(/quiz admin question read failed: WRONGTYPE/);
+  });
+
+  // A failed key read with the questions intact would hand the edit form and
+  // the export every question with nothing marked correct.
+  it("throws when the key read fails, instead of questions with empty correct sets", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: ["q1", q("q1", 1)] }, { error: "NOAUTH" }]);
+    await expect(listQuestionsForAdmin()).rejects.toThrow(/quiz admin question read failed: NOAUTH/);
+  });
+
+  it("makes exportBundle throw rather than export an empty bank", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ error: "NOAUTH" }, { result: [] }]);
+    await expect(exportBundle()).rejects.toThrow(/NOAUTH/);
   });
 });
 

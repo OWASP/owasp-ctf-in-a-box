@@ -1,6 +1,6 @@
 # CTF scoring workflow — self-contained, no upstream score-action.
 #
-# ctf-workflow-version: 3
+# ctf-workflow-version: 4
 #
 # BUMP THAT NUMBER whenever a change here needs to reach forks that are
 # ALREADY provisioned — a security fix, or anything a live event would

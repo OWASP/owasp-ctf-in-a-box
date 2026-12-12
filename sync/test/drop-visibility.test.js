@@ -75,6 +75,47 @@ test("a present-but-unusable ctf-score marker is a drop, not routine silence", a
   assert.ok(logs.some((l) => /unusable ctf-score marker/.test(l)));
 });
 
+// Both targets are enabled, so the marker parses: only the repo it was read
+// from can tell it is misfiled. The comment is served from DVWA alone.
+test("a marker naming another target than its repo is a drop, not a score for that target", async () => {
+  const misfiled = ghComment(6, `<!-- ctf-score: {"author":"octocat","target":"juice-shop","solved":["reflected-xss-search"],"pr":9,"sha":"abc"} -->`);
+  const logs = [];
+  const posts = [];
+  const state = { repos: {} };
+  const fetchImpl = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("/repos/evt/DVWA/issues/comments")) return new Response(JSON.stringify([misfiled]), { status: 200 });
+    if (u.includes("/issues/comments")) return new Response("[]", { status: 200 });
+    if (u.endsWith("/score")) {
+      posts.push(JSON.parse(opts.body));
+      return new Response(null, { status: 202 });
+    }
+    throw new Error(`unexpected url ${u}`);
+  };
+  const redis = { ...redisStub, getSecureDevTargets: async () => ["juice-shop", "dvwa"] };
+  await rawTick(CFG, state, { redis, fetchImpl, log: (m) => logs.push(m) });
+
+  assert.deepEqual(posts, [], "nothing may reach the scorer for a target the repo does not host");
+  assert.equal(state.ingested, 0);
+  assert.equal(state.dropped, 1);
+  assert.match(state.lastDrop, /DVWA: comment 6 scores target juice-shop, not dvwa/);
+  assert.ok(logs.some((l) => /^poll DVWA: .*1 invalid/.test(l)));
+  // Consumed for good: the next tick does not re-present it.
+  await rawTick(CFG, state, { redis, fetchImpl, log: () => {} });
+  assert.equal(state.dropped, 1);
+});
+
+// With DVWA the only enabled target, the marker names a target the tick does
+// not poll at all: it must still be reported as misfiled, by name, not as an
+// unreadable marker an organizer cannot act on.
+test("a marker naming a target that is not enabled is reported as misfiled, with both targets", async () => {
+  const misfiled = ghComment(7, `<!-- ctf-score: {"author":"octocat","target":"juice-shop","solved":["reflected-xss-search"],"pr":9,"sha":"abc"} -->`);
+  const { state, posts } = await run([misfiled]);
+  assert.deepEqual(posts, []);
+  assert.equal(state.dropped, 1);
+  assert.match(state.lastDrop, /DVWA: comment 7 scores target juice-shop, not dvwa/);
+});
+
 // The counter is only useful if it stays at zero through normal operation.
 // A "dropped" figure that ticks up on every placeholder and every boundary
 // re-read is one an organizer learns to ignore, which would leave us exactly

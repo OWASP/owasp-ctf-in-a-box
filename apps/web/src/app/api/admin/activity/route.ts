@@ -6,7 +6,10 @@ import { listActivity } from "@/lib/activity-log";
 /**
  * One page of the activity log (issue #212), newest first.
  *
- *   GET ?offset=<n>&limit=<n>   ->  { entries, total }
+ *   GET ?offset=<n>&limit=<n>   ->  { entries, total, next }
+ *
+ * `next` is the offset of the following page: `offset` plus the rows read,
+ * which can exceed `entries.length` because an unreadable row is skipped.
  *
  * ADMIN-ONLY, and it stays that way: every entry names a contestant. The
  * entries themselves carry ids only — never flags, answers, or hint text

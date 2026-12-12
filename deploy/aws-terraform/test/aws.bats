@@ -100,6 +100,8 @@ fake_repo() {
   cp "$ROOT/scripts/lib/redact.sh" "$repo/scripts/lib/redact.sh"
   cp "$ROOT/scripts/lib/dotenv.sh" "$repo/scripts/lib/dotenv.sh"
   cp "$ROOT/scripts/lib/claim-code.sh" "$repo/scripts/lib/claim-code.sh"
+  cp "$ROOT/scripts/lib/scorer-revision.sh" "$repo/scripts/lib/scorer-revision.sh"
+  cp "$ROOT/scripts/lib/scorer-revision.sh" "$repo/scripts/lib/scorer-revision.sh"
   printf 'FROM scratch\n' > "$repo/apps/web/Dockerfile"
   git -C "$repo" init -q
   git -C "$repo" config user.email bats@example.invalid
@@ -329,6 +331,12 @@ echo "docker \$*" >> "$CALLS"
 case "\$1" in
 login) cat > /dev/null ;;
 image)
+  case "\$*" in
+  *Labels*)
+    if [ "$mode" = "label-unreadable" ]; then exit 1; fi
+    printf '%s\n' "\${STUB_SCORER_REV:-}"
+    exit 0 ;;
+  esac
   if [ "$mode" = "prefixed-mirror" ]; then echo "mirror.example/ghcr.io/owasp-ctf-test/score@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"; fi
   if [ "$mode" = "port-no-tag" ]; then
     echo "localhost:5000/owasp-ctf-test/score@sha256:$SOURCE_DIGEST"
@@ -839,4 +847,64 @@ claim_code_of() { printf '%s\n' "$1" | grep -oE '([0-9a-f]{4}-){7}[0-9a-f]{4}' |
   [ "$status" -ne 0 ]
   echo "$output" | grep -qF 'ADMIN_CLAIM_CODE_HASH'
   [ -z "$(grep '^aws ssm put-parameter' "$CALLS")" ]
+}
+
+# The scorer is mirrored, never built here, so its age is only visible through
+# the revision label scorer/Dockerfile stamps (scripts/lib/scorer-revision.sh).
+# A stale one warns and the deploy carries on: an old scorer is a reason to
+# look, not proof the deploy is wrong.
+scorer_history() {
+  mkdir -p "$1/scorer"
+  echo one > "$1/scorer/serve.js"
+  git -C "$1" add scorer
+  git -C "$1" commit -qm scorer-one --no-gpg-sign
+  git -C "$1" rev-parse HEAD
+}
+
+@test "a scorer image built before a scorer/ change warns, naming both commits" {
+  repo="$(fake_repo)"
+  old="$(scorer_history "$repo")"
+  echo two > "$repo/scorer/serve.js"
+  git -C "$repo" commit -qam scorer-two --no-gpg-sign
+  new="$(git -C "$repo" rev-parse --short=12 HEAD)"
+  applied_stack_stubs 1
+  run env STUB_SCORER_REV="$old" "$repo/deploy/aws-terraform/deploy.sh" --scorer-source ghcr.io/owasp-ctf-test/score:latest
+  echo "$output"
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "WARN: ghcr.io/owasp-ctf-test/score:latest is older than the scorer code"
+  echo "$output" | grep -qF "built from ${old:0:12}; this checkout is $new"
+}
+
+@test "a scorer image built from the current scorer/ deploys without a warning" {
+  repo="$(fake_repo)"
+  old="$(scorer_history "$repo")"
+  applied_stack_stubs 1
+  run env STUB_SCORER_REV="$old" "$repo/deploy/aws-terraform/deploy.sh" --scorer-source ghcr.io/owasp-ctf-test/score:latest
+  [ "$status" -eq 0 ]
+  [ -z "$(printf '%s\n' "$output" | grep -F 'org.opencontainers.image.revision')" ]
+  [ -z "$(printf '%s\n' "$output" | grep -F 'older than the scorer code')" ]
+}
+
+@test "a scorer image with no revision label warns that its age is unknown" {
+  repo="$(fake_repo)"
+  applied_stack_stubs 1
+  run "$repo/deploy/aws-terraform/deploy.sh" --scorer-source ghcr.io/owasp-ctf-test/score:latest
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "carries no org.opencontainers.image.revision label"
+}
+
+@test "an unreadable scorer label is reported, not read as a missing one" {
+  repo="$(fake_repo)"
+  applied_stack_stubs 1 label-unreadable
+  run "$repo/deploy/aws-terraform/deploy.sh" --scorer-source ghcr.io/owasp-ctf-test/score:latest
+  [ "$status" -eq 0 ]
+  [ -z "$(printf '%s\n' "$output" | grep -F 'carries no')" ]
+  echo "$output" | grep -qF "could not read ghcr.io/owasp-ctf-test/score:latest's build revision"
+}
+
+@test "a dry run names the scorer age check without running docker" {
+  repo="$(fake_repo)"
+  run "$repo/deploy/aws-terraform/deploy.sh" --dry-run --scorer-source ghcr.io/owasp-ctf-test/score:latest
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF "DRY-RUN: compare ghcr.io/owasp-ctf-test/score:latest's org.opencontainers.image.revision label with scorer/"
 }

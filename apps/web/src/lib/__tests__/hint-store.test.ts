@@ -305,6 +305,24 @@ describe("revealHint", () => {
     expect(mocks.getAdminSettings).not.toHaveBeenCalled();
   });
 
+  // upstashPipeline reports a per-command failure as a value, not a throw: read
+  // as data it would be "owns nothing, spent 0".
+  it("getViewerHints throws on a per-command error in the ownership or spend read", async () => {
+    const store = await loadStore();
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "WRONGTYPE" }, { result: "10" }]);
+    await expect(store.getViewerHints("octocat")).rejects.toThrow(/WRONGTYPE/);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [] }, { error: "NOAUTH" }]);
+    await expect(store.getViewerHints("octocat")).rejects.toThrow(/NOAUTH/);
+  });
+
+  it("getViewerHints throws on a per-command error in an owned hint's text read", async () => {
+    const store = await loadStore();
+    mocks.upstashPipeline
+      .mockResolvedValueOnce([{ result: ["classic/c1"] }, { result: "10" }])
+      .mockResolvedValueOnce([{ error: "WRONGTYPE" }]);
+    await expect(store.getViewerHints("octocat")).rejects.toThrow(/WRONGTYPE/);
+  });
+
   it("keeps every read path ON when the organizer has set no override", async () => {
     const on = await loadStore();
     mocks.upstashPipeline.mockResolvedValue([{ result: [] }, { result: null }]);

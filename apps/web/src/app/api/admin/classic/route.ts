@@ -242,6 +242,13 @@ function errorResponse(err: unknown): Response {
   return NextResponse.json({ error: "classic store write failed" }, { status: 503 });
 }
 
+/** A failed list read: 503, never an empty 200, so the panel stays unloaded
+ *  and its editors stay held rather than saving over what is stored. */
+function readErrorResponse(err: unknown): Response {
+  console.error("[admin/classic] store read failed:", adminErrorLabel(err));
+  return NextResponse.json({ error: "classic store unavailable" }, { status: 503 });
+}
+
 // Audit writes go through admin-store.ts's shared `writeAdminAudit` — see the
 // header comment on that function.
 
@@ -265,7 +272,7 @@ export async function GET(request: Request) {
       listAllAttachments("classic"),
     ]);
   } catch (err) {
-    return errorResponse(err);
+    return readErrorResponse(err);
   }
   // #186: each challenge's attachment METADATA, for the panel's own Export —
   // the same shape the server export writes, no ids or chunk counts.

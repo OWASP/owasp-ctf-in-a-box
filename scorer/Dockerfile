@@ -59,3 +59,12 @@ COPY entrypoints /usr/local/lib/ctf/entrypoints
 
 # Bare `docker run` of the image = leaderboard API (compose overrides nothing).
 CMD ["score", "serve"]
+
+# The commit this image was built from. The deploy scripts mirror the image
+# rather than build it, and read this label to warn when scorer/ has changed
+# since (scripts/lib/scorer-revision.sh). Pass it on every build:
+#   --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh)
+# That script stamps HEAD only while scorer/ matches it, and nothing otherwise.
+# Declared last so a new commit invalidates no cached layer above it.
+ARG SCORER_BUILD_REV=
+LABEL org.opencontainers.image.revision=$SCORER_BUILD_REV

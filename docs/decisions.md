@@ -1847,7 +1847,7 @@ The taxonomy is the whole decision:
 |---|---|---|
 | `duplicate` | Revision already handled — `since` is inclusive, so the boundary comment is re-read on most ticks | No |
 | `noMarker` | Bot comment with no `ctf-score:` marker — the workflow's own placeholder, other Actions' comments | No |
-| `invalid` | Marker **present** and unusable — schema drift, truncation, forgery | **Yes** |
+| `invalid` | Marker **present** and unusable — schema drift, truncation, forgery, or a target other than the repo it was read from | **Yes** |
 | `rejected` | Scorer returned `4xx`; the comment stays marked seen, so it is never retried | **Yes** |
 | `retried` | Submission failed transiently and was un-marked; next tick re-presents it | No — logged, not lost |
 | `refused` | Scorer returned `422`: posted before the launch, during a freeze, after the end or before a reset ([ADR 67](#adr-67-a-secure-development-solve-is-timed-and-judged-by-its-score-comment)); stays marked seen | No — the rule working, logged per PR |

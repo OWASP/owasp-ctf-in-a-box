@@ -163,7 +163,7 @@ export async function recordSignIn(path: string, newSession: unknown): Promise<v
  * Unlike the writer this THROWS on Redis failure: a reader with no data has
  * nothing useful to degrade to, and the route maps the throw to a 503.
  */
-export async function listActivity(offset: number, limit: number): Promise<{ entries: ActivityEntry[]; total: number }> {
+export async function listActivity(offset: number, limit: number): Promise<{ entries: ActivityEntry[]; total: number; next: number }> {
   const [range, len] = await upstashPipeline([
     ["LRANGE", ACTIVITY_LOG_KEY, offset, offset + limit - 1],
     ["LLEN", ACTIVITY_LOG_KEY],
@@ -192,5 +192,8 @@ export async function listActivity(offset: number, limit: number): Promise<{ ent
       continue;
     }
   }
-  return { entries, total: typeof len.result === "number" ? len.result : 0 };
+  // `next` counts the rows READ, skipped ones included: a caller paging by
+  // `entries.length` would start one row early per skipped row and show the
+  // row before it again.
+  return { entries, total: typeof len.result === "number" ? len.result : 0, next: offset + rows.length };
 }

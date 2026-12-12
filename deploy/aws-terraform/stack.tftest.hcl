@@ -333,6 +333,16 @@ run "secure_development_event_runs_scorer_and_sync" {
     ])
     error_message = "sync container must receive GITHUB_ORG too — sync/src/config.js refuses to start without one."
   }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.sync[0].container_definitions)[0].stopTimeout == 120
+    error_message = "sync needs a 120 s stopTimeout so its final cursor save is not killed at Fargate's 30 s default (docker-compose.yml's stop_grace_period)."
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.scorer[0].container_definitions)[0].stopTimeout == 40
+    error_message = "the scorer needs a 40 s stopTimeout, above its 35 s drain cap (createDrain in scorer/src/serve.js)."
+  }
 }
 
 // Final-review finding #3 (issue #386): the app must never receive a
@@ -434,6 +444,17 @@ run "snapshots_cannot_be_turned_off" {
   expect_failures = [var.cache_snapshot_retention_days]
 }
 
+run "destroy_leaves_a_final_snapshot_of_the_cache" {
+  command = plan
+
+  // Automatic snapshots go with the cache on destroy, so without this the
+  // event's progress is gone the moment the stack is.
+  assert {
+    condition     = aws_elasticache_replication_group.main.final_snapshot_identifier == "owasp-ctf-redis-final"
+    error_message = "The cache must take a final snapshot named <name>-redis-final on destroy: its automatic snapshots are deleted with it."
+  }
+}
+
 // --- the srh <-> ElastiCache wiring ---------------------------------------
 
 // `apply`, not `plan`: the connection string embeds the ElastiCache endpoint
@@ -481,6 +502,23 @@ run "only_srh_may_reach_elasticache" {
   assert {
     condition     = aws_vpc_security_group_ingress_rule.app_from_alb.referenced_security_group_id == aws_security_group.alb.id
     error_message = "The app must be reachable only from the ALB."
+  }
+}
+
+// `apply`, not `plan`: the cache group's ID is computed, and a plan cannot
+// tell whether the set holds it. Nothing is created — the providers are mocked.
+run "the_cache_sits_only_in_its_own_security_group" {
+  command = apply
+
+  // Any other group on the cache could admit something besides srh, and a
+  // group attached by hand shows up as drift that a plan removes (docs/aws.md,
+  // "A plan removes a security group from the cache").
+  assert {
+    condition = (
+      length(aws_elasticache_replication_group.main.security_group_ids) == 1
+      && contains(aws_elasticache_replication_group.main.security_group_ids, aws_security_group.cache.id)
+    )
+    error_message = "The cache must be in the module's cache security group and no other: that group's only ingress is from srh (ADR 41)."
   }
 }
 

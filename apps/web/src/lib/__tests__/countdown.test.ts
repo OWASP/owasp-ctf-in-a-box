@@ -29,8 +29,23 @@ describe("getRemaining", () => {
     expect(getRemaining(Number.NaN, AT)).toBeNull();
   });
 
-  it("floors partial seconds instead of rounding up", () => {
-    expect(at(1_999)?.seconds).toBe(1);
+  it("rounds partial seconds up", () => {
+    expect(at(1_001)?.seconds).toBe(2);
+    expect(at(1_999)?.seconds).toBe(2);
+    expect(at(2_000)?.seconds).toBe(2);
+  });
+
+  // The callers unlock their form only on null, so while any time is left the
+  // struct must not read all zeroes ("try again in 0s" over a locked form).
+  it("never returns all zeroes while time is still left", () => {
+    for (const ms of [1, 500, 999, 1_000]) {
+      expect(at(ms)).toEqual({ days: 0, hours: 0, minutes: 0, seconds: 1 });
+      expect(formatCompact(at(ms)!)).toBe("1s");
+    }
+  });
+
+  it("carries a rounded-up second into the next unit", () => {
+    expect(at(59_001)).toEqual({ days: 0, hours: 0, minutes: 1, seconds: 0 });
   });
 });
 

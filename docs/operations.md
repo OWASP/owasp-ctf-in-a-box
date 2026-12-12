@@ -26,6 +26,16 @@ live-GitHub scoring. For standing the kit up in the first place, see
 
 ## Running an event
 
+**Before: decide what is competitive.** This is an open-source teaching kit, so
+two things a contestant could use are public, and forked with the repository:
+`patches/<target>/<challenge-id>.patch` holds reference fixes for some Secure
+Development challenges (one challenge per file), and `scorer/rubric.owasp/`
+shows what each bundled check probes.
+That is deliberate, and the rules page says so to contestants. For a
+competitive event, put the competitive weight on Jeopardy, whose challenges and
+flags are your own private content, or score Secure Development against a
+private rubric.
+
 **During:**
 
 - The leaderboard and app live at the `EVENT_URL` you configured in `.env`.
@@ -427,6 +437,17 @@ The panel offers:
   with no recorded time counts as made after it, and only a sign-in by that
   player before the close stamps a time that releases.
 
+  **Finding a held score.** When a player says "my PR scored but I have 0
+  points", search **Support** for their GitHub login: the score held for that
+  login shows under the results, with its target, challenges, PR and whether
+  a link can still release it. The Activity tab records each hold and release
+  ("score held", "held score released") with the login, the PR and why it was
+  held (the author has not linked GitHub, linked at or after the close, has a
+  link with no recorded time, which counts as after it, or an older held score
+  for the same target goes first). Sync's own log notes
+  each one by target, challenge count and that reason, never the login or the
+  PR.
+
   **Read Ingested and Dropped together.** Ingested is points that reached the
   leaderboard; Dropped is points that reached a contestant's PR and stopped
   there — the scorer rejected the submission, or the comment carried a
@@ -614,7 +635,14 @@ The panel offers:
     trivially relayed, so a throwaway account could otherwise buy hints, eat
     a penalty nobody cares about, and pass the text to a real team. Requiring
     earned progress makes that cost the same real work the event scores. Set
-    to `0` to disable.
+    to `0` to disable. On **Jeopardy** the count is the player's solves
+    across the whole board, not one category, and includes solves on
+    challenges since disabled or deleted. The challenge a player wants a hint
+    for is one they haven't solved, so a player whose solves are all on the
+    board can only buy a hint when the board has **more** challenges than
+    this value: with the default `1`, a one-challenge board sells no hint to
+    a player who has solved nothing else. The **Hints** destination warns
+    when the board has that few challenges (#828).
   - **Unlock after** (`hintsUnlockAfterMin`, default **0**, at most
     **100000** minutes) — minutes after
     the scheduled scoring start before *any* hint can be bought, so the early
@@ -1084,6 +1112,9 @@ The four switches cover five announcement kinds:
   unclosed event that enters a held pause posts "Scoring is paused"; lifting
   that pause posts "Scoring resumed" once. A pause that begins while scoring
   is already closed is never announced, so lifting it later posts nothing.
+  Turning this switch off (or clearing the webhook) before a pause has
+  posted cancels it, and the resume it would have owed is forgotten too: the
+  channel never sees a "resumed" for a pause it was never told about.
 - **Remaining-time checks** — posts a "Time check" at each mark in **Marks
   before close** (default `1h, 15m`; each at least `1m`, at most `7d`, up to
   10 comma-separated marks). Marks post only while the event is launched,
@@ -1091,6 +1122,9 @@ The four switches cover five announcement kinds:
   claims them all but sends **one** check with the current time left, so a
   restart, a duplicate tick or turning the switch on mid-event cannot burst a
   backlog. Moving **Scoring closes** re-arms the marks for the new close.
+  A check still waiting to post when scoring closes (Discord was failing and
+  it was retrying) is dropped rather than posting a countdown to a window
+  that has shut.
 
 Each switch also offers **Preview**, which renders the live message format
 with sample data without reading the webhook or sending anything.
@@ -1098,13 +1132,29 @@ with sample data without reading the webhook or sending anything.
 **Send test** posts a test message straight to the configured webhook and
 reports the outcome beside the button: "Saved" on success, or the reason the
 server refused it (no webhook configured, the announcement store being
-unavailable, or Discord rejecting the message — the server log carries the
-status). It has no separate per-test timer: it obeys the same shared Discord
+unavailable, or what Discord answered: a `401`, `403` or `404` reads
+"Discord rejected the webhook (404): the URL is wrong or the webhook was
+deleted", a `5xx` is a problem on Discord's side, and no answer at all is
+"Could not reach Discord"). The webhook URL is never shown. It has no separate
+per-test timer: it obeys the same shared Discord
 rate-limit cooldown as the scheduled deliveries. If Discord has already
 returned a 429, Send test refuses with the retry time instead of hitting the
 limit again, and a test that itself draws a 429 parks the scheduled
 deliveries too, until the retry instant. The line under the card shows the
-last successful post and the last delivery failure.
+last successful post and the last delivery failure. While the last failure is
+newer than the last post (the webhook is failing now), a red line above it
+says so: "Last post failed at HH:MM — N pending, M dropped: …", with how
+many announcements are waiting to be delivered, how many ran out of attempts,
+and what Discord answered.
+
+A failed announcement is attempted five times in all: one minute after the
+first failure, then 5, 15 and 30 minutes apart, so a webhook fixed within
+about 50 minutes still delivers what queued while it was broken. Launch,
+pause and resume announcements keep their order: a later one waits behind an
+earlier one that is still retrying. Others can post ahead of an older one that
+is waiting out its retry delay. One that fails every attempt is dropped and
+counted on the card until a later post gets through. Send test, then a quick
+look at the card, is the check to run before the event opens.
 
 ![A Discord channel message from the kit: a red "First blood" embed reading that bhushan4work solved Discord Announcement Demo first, with a Points field showing 10](assets/discord-announcement.jpg)
 
@@ -1311,7 +1361,9 @@ refused in any letter case. Scores, team and GitHub link are untouched. The
 renamed player's header can keep showing the old name for up to 5 minutes.
 
 **Unlink GitHub** (Secure Development on only). Releases the player's GitHub
-link so they can link another account. It is refused once the link has scored
+link so they can link another account. It is also offered for a player with a
+GitHub account and no link, which a refused link leaves behind (#769), and
+removes that account. It is refused once the link has scored
 a Secure Development solve, and refused when the player would have no other
 way to sign in. Another way means a password with a username. For a player who signs in only
 with GitHub, first set a username for them in Support (type it in the

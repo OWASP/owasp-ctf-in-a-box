@@ -65,12 +65,16 @@ describe("Caddy's defence-in-depth header block", () => {
   it("sets each header to the same value the app sends", () => {
     expect(block).not.toBe("");
     const set = Object.fromEntries(
-      [...block.matchAll(/^\s*([A-Za-z-]+)\s+"([^"]*)"\s*$/gm)].map((m) => [m[1].toLowerCase(), m[2]]),
+      [...block.matchAll(/^\s*\??([A-Za-z-]+)\s+"([^"]*)"\s*$/gm)].map((m) => [m[1].toLowerCase(), m[2]]),
     );
     expect(set).toEqual(EXPECTED);
   });
 
   it("is deferred, so it overwrites the proxied app's copy instead of appending a duplicate", () => {
     expect(block).toMatch(/^\s*defer\s*$/m);
+  });
+
+  it("sets the CSP only when the app sent none, so an enforced full policy passes through", () => {
+    expect(block).toMatch(/^\s*\?Content-Security-Policy\s+"frame-ancestors 'none'"\s*$/m);
   });
 });

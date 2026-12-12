@@ -2,7 +2,7 @@
 // added just for this test. renderToStaticMarkup (ships with react-dom) is
 // enough to check the initial server render, since we only assert on markup
 // text — same pattern as admin/__tests__/page.test.tsx.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // #464 pre-launch lock: launched by default in this file; the "pre-launch
 // lock" test below drives the refused path. The lock itself is unit-tested in
 // lib/__tests__/launch.test.ts.
@@ -190,6 +190,45 @@ describe("quiz page view model", () => {
 
     const html = renderToStaticMarkup(await QuizPage());
     expect(html).toContain("Round 1");
+  });
+});
+
+// A failed question or viewer read renders the page around an "unavailable"
+// card: never the empty-bank copy ("no questions yet" is a different fact),
+// and never the board with the viewer's answers missing.
+describe("quiz page with a failed store read", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  afterEach(() => errorSpy.mockRestore());
+  beforeEach(() => {
+    moduleLive.mockReturnValue(true);
+    getSession.mockResolvedValue({ user: { id: BOB_ID, login: "bob" } });
+    getAdminSettings.mockResolvedValue({ quizMaxAttempts: null, quizRetryAfterMin: null });
+    getResolvedModules.mockResolvedValue([{ id: "quiz", title: "Round 1", blurb: "Ten questions." }]);
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("renders the header and an unavailable card when the question read fails", async () => {
+    listQuestions.mockRejectedValue(new Error("quiz question read failed: NOAUTH"));
+    getViewerQuiz.mockResolvedValue({ answered: {}, attempts: {} });
+
+    const html = renderToStaticMarkup(await QuizPage());
+
+    expect(html).toContain("Round 1");
+    expect(html).toContain("Ten questions.");
+    expect(html).not.toMatch(/no quiz questions/i);
+    expect(html).not.toContain('role="progressbar"');
+    expect(html).toMatch(/quiz questions are unavailable right now/i);
+  });
+
+  it("withholds the board when the viewer read fails, rather than offering answered questions as open", async () => {
+    listQuestions.mockResolvedValue(baseQuestions);
+    getViewerQuiz.mockRejectedValue(new Error("quiz viewer read failed: NOAUTH"));
+
+    const html = renderToStaticMarkup(await QuizPage());
+
+    expect(html).not.toContain("Never attempted");
+    expect(html).not.toMatch(/submit answer/i);
+    expect(html).toMatch(/quiz questions are unavailable right now/i);
   });
 });
 

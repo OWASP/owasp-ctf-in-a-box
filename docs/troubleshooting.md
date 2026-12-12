@@ -173,8 +173,12 @@ Work down this list — each item is a different subsystem:
    could not read the Secure Development target list from
    `ctf:admin:settings` — it waits rather than guessing, so fix Redis and the
    next tick catches up. A tick log with `dropped` counts names why a comment
-   was refused (forged author, unknown target, malformed marker, or a
-   rejected release of a held score). A PR author who has not linked GitHub is
+   was refused (forged author, unknown target, malformed marker, a marker
+   whose target is not the repo it was posted in, or a held score that was
+   rejected on release or whose target is not its repo's).
+   `scores target <x>, not <y>` means that repo's scoring workflow names the
+   wrong target: fix its `<TARGET>` and re-run the PRs.
+   A PR author who has not linked GitHub is
    not a drop: the score is **held** (`held` count, listed on the Secure
    Development admin tab) and released on a later tick once the author links
    before Scoring closes; one linked at or after the close shows as
@@ -278,7 +282,7 @@ section has the card's full behavior.
 platform pin — GitHub's runners are amd64.
 
 **Fix.** Rebuild pinned and push:
-`docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t <SCORE_IMAGE> --push scorer/`
+`docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) -t <SCORE_IMAGE> --push scorer/`
 (the wizard's own build step already pins this).
 
 ## Services log `NOAUTH Authentication required`
@@ -540,7 +544,9 @@ linking to any account until the next master reset, so a deleted player's
 scores cannot be claimed by a new account. If that login belongs to someone
 who should be playing, run the master reset (it clears the block along with
 the rest of the event's progress). Before the event that is fine; mid-event
-the player needs a different GitHub account. Unlinking a link
+the player needs a different GitHub account. If their first link attempt was
+refused, an organizer first runs **Unlink GitHub** for them in Support, or the
+new link is refused with "A GitHub account is already linked." Unlinking a link
 that has not scored, from the Support tab, does not block the login. See
 [Accounts](operations.md#accounts).
 

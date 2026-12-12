@@ -13,8 +13,18 @@
 /** A contestant's own record. Field `team` holds their team slug, if any. */
 export const userKey = (login: string) => `ctf:user:${login}`;
 
-/** The team hash: `name`, `captain`, `createdAt`, `joinCode`. */
+/** The team hash: `name`, `captain`, `createdAt`, `joinCode`, `nameKey`
+ *  (the TEAM_NAMES_KEY field the team's current name claims). */
 export const teamKey = (slug: string) => `ctf:team:${slug}`;
+
+/** Which team shows which name: hash, name key -> team slug. A team keeps the
+ *  slug it was created with, so its slug key alone cannot tell which names are
+ *  in use once it renames. An entry counts only while the team it names still
+ *  has that `nameKey`, so a team deleted or renamed by any path frees its name
+ *  without touching this hash. `_` never occurs in a slug, the key does not
+ *  end in `:members` (every team listing scans for that), and the master
+ *  reset's `ctf:team:*` sweep clears it with the teams. */
+export const TEAM_NAMES_KEY = "ctf:team:_names";
 
 /** The team's member set (logins). */
 export const membersKey = (slug: string) => `ctf:team:${slug}:members`;

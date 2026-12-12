@@ -265,7 +265,7 @@ test("nothing held: one read, nothing else", async () => {
   const redis = { ...fakeRedis(), readScoringWindow: async () => { windowReads++; return { startsAt: "", endsAt: END }; } };
   const r = await releaseHeldScores({ cfg: CFG, redis, fetchImpl: scorer().fetchImpl, log: () => {} });
   assert.equal(windowReads, 0);
-  assert.deepEqual(r, { released: 0, accepted: 0, refused: 0, rejected: 0, kept: 0, retried: 0, unreadable: 0 });
+  assert.deepEqual(r, { released: 0, accepted: 0, refused: 0, rejected: 0, misfiled: 0, kept: 0, retried: 0, unreadable: 0 });
 });
 
 test("linkAfterClose: the one close rule, end-exclusive for a link", () => {
@@ -332,6 +332,63 @@ test("a held score the scorer rejects on release is counted as dropped", async (
   assert.equal(state.ingested, 1);
 });
 
+// A score held before sync compared a marker's target with its repo can be
+// misfiled: read from DVWA, naming juice-shop. Releasing it would credit the
+// wrong target, the very thing the comment pass now refuses.
+const misfiled = { target: "juice-shop", solved: ["restfulXss"], pr: 11, sha: "fff999", at: "2026-11-13T09:00:00Z", repo: "DVWA" };
+const noRepo = { target: "vampi", solved: ["bola"], pr: 13, sha: "ddd444", at: "2026-11-13T09:30:00Z" };
+
+test("a held score whose target is not its repo's leaves the hold as a drop and is never posted", async () => {
+  const held = {
+    octocat: {
+      "9@2026-11-13T09:00:00Z": JSON.stringify(misfiled),
+      "1@2026-11-13T10:00:00Z": JSON.stringify(entryA),
+      "13@2026-11-13T09:30:00Z": JSON.stringify(noRepo),
+    },
+  };
+  const redis = fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held });
+  const { posts, fetchImpl } = scorer();
+  const r = await releaseHeldScores({ cfg: CFG, redis, fetchImpl, log: () => {} });
+  assert.deepEqual(posts.map((p) => p.sha), ["ddd444", "aaa111"], "the misfiled entry is never posted; one with no repo cannot be judged and releases as before");
+  assert.deepEqual(redis.held, {}, "the misfiled entry is deleted, so no later tick posts it either");
+  assert.equal(r.misfiled, 1);
+  assert.equal(r.released, 3);
+  assert.equal(r.accepted, 2);
+});
+
+test("a failed removal of one misfiled entry keeps only that entry, and the counts say so", async () => {
+  const second = { ...misfiled, pr: 12, sha: "fff000", at: "2026-11-13T09:10:00Z" };
+  const held = { octocat: { "9@2026-11-13T09:00:00Z": JSON.stringify(misfiled), "12@2026-11-13T09:10:00Z": JSON.stringify(second) } };
+  const base = fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held });
+  const redis = {
+    ...base,
+    releaseHeld: async (login, field) => {
+      if (field.startsWith("12@")) throw new Error("upstash: NOAUTH");
+      return base.releaseHeld(login, field);
+    },
+  };
+  const { posts, fetchImpl } = scorer();
+  const r = await releaseHeldScores({ cfg: CFG, redis, fetchImpl, log: () => {} });
+  assert.deepEqual(posts, []);
+  assert.deepEqual(Object.keys(base.held.octocat), ["12@2026-11-13T09:10:00Z"], "the removed entry stays removed; the failed one stays held");
+  assert.deepEqual(
+    { released: r.released, misfiled: r.misfiled, kept: r.kept, retried: r.retried },
+    { released: 1, misfiled: 1, kept: 1, retried: 1 },
+  );
+});
+
+test("a misfiled held score is counted as dropped by the tick, even for a target it does not poll", async () => {
+  const order = [];
+  const { posts, fetchImpl } = tickFetch(order);
+  const state = { repos: {} };
+  const redis = tickRedis(fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held: { octocat: { "9@2026-11-13T09:00:00Z": JSON.stringify(misfiled) } } }));
+  await tick(CFG, state, { redis, fetchImpl, log: () => {} });
+  assert.ok(posts.every((p) => p.target !== "juice-shop"), "nothing reaches the scorer for juice-shop");
+  assert.equal(state.dropped, 1);
+  assert.match(state.lastDrop, /^release: 1 held score for a target other than its repo's, dropped$/);
+  assert.deepEqual(redis.held, {});
+});
+
 // The author index, which only the release step reads. (An unreadable window
 // stops the comment pass from judging a link too: tick.test.js.)
 const releaseDown = (over = {}) => tickRedis({ heldAuthors: async () => { throw new Error("upstash: NOAUTH"); }, holdScore: async () => {}, ...over });
@@ -356,7 +413,7 @@ test("a newer score for a target with an older one still held is held behind it,
   await tick(CFG, { repos: {} }, { redis, fetchImpl, log: (m) => logs.push(m) });
   assert.deepEqual(posts, [], "posting it would replace the older comment's solve time");
   assert.deepEqual(holds, [["octocat", "50@2026-11-13T12:00:00Z", { target: "dvwa", solved: ["xss-low"], pr: 12, sha: "ccc333", at: "2026-11-13T12:00:00Z", repo: "DVWA" }]]);
-  assert.ok(logs.some((l) => /held \(an older held score for this target goes first\)/.test(l)), JSON.stringify(logs));
+  assert.ok(logs.some((l) => /^hold: dvwa, 1 challenge \(an older held score for this target goes first\)$/.test(l)), JSON.stringify(logs));
 });
 
 test("the same gate applies when the scorer fails the older release this tick", async () => {
@@ -415,4 +472,48 @@ test("release log lines carry counts and reasons only — no login, player id, P
       assert.ok(!l.includes(secret), `log line leaks ${secret}: ${l}`);
     }
   }
+});
+
+test("a stop between held scores releases the one in hand and keeps the rest held", async () => {
+  const redis = fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held: twoHeld() });
+  let stop = false;
+  const { posts, fetchImpl } = scorer(() => {
+    stop = true; // SIGTERM lands while the first held score is submitted
+    return 202;
+  });
+  const r = await releaseHeldScores({ cfg: CFG, redis, fetchImpl, log: () => {}, shouldStop: () => stop });
+  assert.equal(posts.length, 1, "the next held score is not started");
+  assert.equal(r.released, 1, "the one in hand finished its release");
+  assert.equal(r.kept, 1);
+  assert.equal(Object.keys(redis.held.octocat).length, 1, "the rest stays held for the next process");
+});
+
+test("a release writes an admin activity row naming the login, the player and the PR", async () => {
+  const rows = [];
+  const redis = { ...fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held: twoHeld() }), logActivity: async (r) => rows.push(r) };
+  const { fetchImpl } = scorer();
+  await releaseHeldScores({ cfg: CFG, redis, fetchImpl, log: () => {} });
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    rows.map(({ type, userId, login, name, detail }) => ({ type, userId, login, name, detail })),
+    [
+      { type: "sd-released", userId: PLAYER, login: "octocat", name: "@octocat", detail: "dvwa PR #7, 1 challenge: scored" },
+      { type: "sd-released", userId: PLAYER, login: "octocat", name: "@octocat", detail: "vampi PR #9, 1 challenge: scored" },
+    ],
+  );
+  assert.ok(rows.every((r) => Number.isFinite(Date.parse(r.at))));
+});
+
+test("a throwing activity write never turns a finished release into a retry", async () => {
+  const redis = {
+    ...fakeRedis({ links: { octocat: { player: PLAYER, linkedAt: T - MIN } }, held: twoHeld() }),
+    logActivity: async () => {
+      throw new Error("NOAUTH");
+    },
+  };
+  const { posts, fetchImpl } = scorer();
+  const r = await releaseHeldScores({ cfg: CFG, redis, fetchImpl, log: () => {} });
+  assert.equal(posts.length, 2, "the second held score is still released");
+  assert.equal(r.released, 2);
+  assert.equal(r.retried, 0);
 });

@@ -33,9 +33,22 @@ describe("checkEventUrl", () => {
     "http://localhost:3000",
     "http://ctf.localhost",
     "http://127.0.0.1:3000",
+    "http://127.1.2.3",
+    "http://127.1",
+    "http://0x7f.0.0.1",
     "http://[::1]:3000",
   ])("leaves %s alone", (url) => {
     expect(checkEventUrl({ url, ...prod }).level).toBe("ok");
+  });
+
+  // A name that only starts like a loopback address is public DNS: plain HTTP
+  // to it carries the session cookie across the network like any other host.
+  it.each([
+    "http://127.ctf.example.org",
+    "http://127.0.0.1.example.org",
+    "http://127.0.0.1.nip.io:3000",
+  ])("refuses %s in production: a DNS name, not a loopback address", (url) => {
+    expect(checkEventUrl({ url, ...prod }).level).toBe("fail");
   });
 
   it("warns but does not block outside production", () => {

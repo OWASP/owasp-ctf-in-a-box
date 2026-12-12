@@ -212,16 +212,24 @@ describe("GET /api/admin/classic", () => {
   // rejected in turn so a fix that only guards one of the two calls (e.g.
   // `Promise.all` wrapped, but only the FIRST leg awaited defensively) can't
   // pass by accident.
+  // A failed read is a read failure, not a "write failed" the organizer
+  // never attempted, and it carries no list for the panel to load as empty.
   it("503s (not throw) when listChallengesForAdmin rejects", async () => {
     listChallengesForAdmin.mockRejectedValue(new Error("upstash down"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await GET(adminReq("GET"));
+    spy.mockRestore();
     expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "classic store unavailable" });
   });
 
   it("503s (not throw) when listCategories rejects", async () => {
     listCategories.mockRejectedValue(new Error("upstash down"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     const res = await GET(adminReq("GET"));
+    spy.mockRestore();
     expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "classic store unavailable" });
   });
 
   it("503s and logs neither a flag nor any other own property of the thrown error", async () => {
@@ -395,7 +403,9 @@ describe("POST /api/admin/classic — categories", () => {
     expect((await POST(adminReq("POST", { categories: ["Web"] }))).status).toBe(400);
 
     setCategories.mockRejectedValue(new Error("upstash down"));
-    expect((await POST(adminReq("POST", { categories: ["Web"] }))).status).toBe(503);
+    const res = await POST(adminReq("POST", { categories: ["Web"] }));
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "classic store write failed" });
   });
 
   it("replaces categories, echoes the stored list, and writes an audit line", async () => {

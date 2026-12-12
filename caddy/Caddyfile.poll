@@ -7,13 +7,16 @@
 # `defer` applies it after reverse_proxy has copied the app's headers, so each
 # field is set once, not appended as a duplicate. HSTS only bites on HTTPS
 # (Caddy auto-provisions TLS for a real domain in EVENT_HOST; browsers ignore
-# it on http://localhost).
+# it on http://localhost). The CSP line is `?` (set only when absent): the
+# app's own CSP passes through untouched, which keeps a full policy intact if
+# an organizer moves the Report-Only CSP to enforcement (docs/hosting.md), and
+# Caddy still adds it to any proxied response that arrives without one.
 header {
 	defer
 	Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	X-Content-Type-Options "nosniff"
 	X-Frame-Options "DENY"
-	Content-Security-Policy "frame-ancestors 'none'"
+	?Content-Security-Policy "frame-ancestors 'none'"
 	Referrer-Policy "strict-origin-when-cross-origin"
 	-Server
 }

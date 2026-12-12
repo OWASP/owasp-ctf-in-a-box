@@ -1,0 +1,1 @@
+- **Fixed: a challenge description link whose URL contains parentheses now points at the whole URL (#892).** `[salts](https://en.wikipedia.org/wiki/Salt_(cryptography))` linked to `…/Salt_(cryptography`, a missing page, and left a stray `)` in the text. A link destination now keeps one level of balanced parentheses, as CommonMark does. Nothing to change on the box.

@@ -4,12 +4,16 @@ import { existsSync } from "node:fs";
 const score = (author, target, solved, pr) =>
   `Scored ✅\n<!-- ctf-score: ${JSON.stringify({ author, target, solved, pr, sha: "deadbeef" })} -->`;
 
+// Each comment lives in ONE repo, as on GitHub: sync refuses a marker whose
+// target is not the repo it was read from, so serving every comment from every
+// repo would make each out-of-repo copy a drop. `repo` is the name in
+// sync/src/config.js REPO_NAMES and is not part of the served payload.
 const comments = [
-  { id: 1, user: { login: "github-actions[bot]" }, updated_at: "2026-08-13T10:00:00Z",
+  { repo: "DVWA", id: 1, user: { login: "github-actions[bot]" }, updated_at: "2026-08-13T10:00:00Z",
     body: score("octocat", "dvwa", ["sqli-low", "exec-low"], 7) },
-  { id: 2, user: { login: "mallory" }, updated_at: "2026-08-13T10:05:00Z",
+  { repo: "DVWA", id: 2, user: { login: "mallory" }, updated_at: "2026-08-13T10:05:00Z",
     body: score("mallory", "dvwa", ["sqli-low", "exec-low", "csrf-low", "upload-low"], 8) }, // forged — must be ignored
-  { id: 3, user: { login: "github-actions[bot]" }, updated_at: "2026-08-13T10:10:00Z",
+  { repo: "juice-shop", id: 3, user: { login: "github-actions[bot]" }, updated_at: "2026-08-13T10:10:00Z",
     body: score("mona", "juice-shop", ["restfulXss"], 3) },
 ];
 
@@ -18,12 +22,14 @@ const comments = [
 // contributor score landing while scoring is frozen, without needing to
 // rebuild this fixture (or the sync image) mid-test.
 const EXTRA_COMMENT_FLAG = "/tmp/extra-comment";
-const extraComment = { id: 4, user: { login: "github-actions[bot]" }, updated_at: "2026-08-13T10:15:00Z",
+const extraComment = { repo: "DVWA", id: 4, user: { login: "github-actions[bot]" }, updated_at: "2026-08-13T10:15:00Z",
   body: score("trinity", "dvwa", ["csrf-low"], 9) };
 
 createServer((req, res) => {
-  if (/^\/repos\/[^/]+\/[^/]+\/issues\/comments/.test(req.url)) {
-    const body = existsSync(EXTRA_COMMENT_FLAG) ? [...comments, extraComment] : comments;
+  const listing = /^\/repos\/[^/]+\/([^/]+)\/issues\/comments/.exec(req.url);
+  if (listing) {
+    const all = existsSync(EXTRA_COMMENT_FLAG) ? [...comments, extraComment] : comments;
+    const body = all.filter((c) => c.repo === listing[1]).map(({ repo: _repo, ...c }) => c);
     res.writeHead(200, { "content-type": "application/json", etag: 'W/"fixture"' });
     res.end(JSON.stringify(body));
     return;

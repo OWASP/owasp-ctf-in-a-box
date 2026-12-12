@@ -201,3 +201,48 @@ gate_scripts() {
   fi
   [ -z "$bad" ]
 }
+
+# acceptance-app.sh runs wait_for_html inside $(...) under `set -e`, so a FAIL
+# line on stdout is captured into the variable and the run ends with no reason
+# in the log. This runs the script's own function (deadline cut to 1s) against
+# a port nothing listens on and requires the FAIL line on stderr.
+@test "acceptance-app.sh's wait_for_html reports a dead container on stderr" {
+  fn="$(sed -n '/^wait_for_html() {/,/^}/p' "$ROOT/scripts/acceptance-app.sh" | sed 's/SECONDS + 60/SECONDS + 1/')"
+  err="$(bash -c "$fn"$'\n''got=$(wait_for_html http://127.0.0.1:1/) || true' 2>&1 >/dev/null)"
+  want="FAIL: http://127.0.0.1:1/ never came up"
+  if [ "$err" != "$want" ]; then
+    echo "stderr was [$err], wanted [$want]"
+  fi
+  [ "$err" = "$want" ]
+}
+
+# The CSP check's header fetch runs inside $(...) under `set -e`: a transport
+# error there (the container died after wait_for_html answered) must print a
+# FAIL line, not end the run on the assignment. This runs the script's own
+# fetch, pointed at a port nothing listens on, and requires that line.
+@test "acceptance-app.sh's CSP header fetch reports a transport error" {
+  fetch="$(sed -n '/^CSP_HEADERS=\$(curl/,/exit 1; }/p' "$ROOT/scripts/acceptance-app.sh" | sed 's|http://localhost:3100/|http://127.0.0.1:1/|')"
+  out="$(TMPDIR="$BATS_TEST_TMPDIR" bash -c "set -euo pipefail"$'\n'"$fetch" 2>&1 || true)"
+  want="FAIL: could not fetch / for the CSP check"
+  if [ "$out" != "$want" ]; then
+    echo "output was [$out], wanted [$want]"
+  fi
+  [ "$out" = "$want" ]
+}
+
+# Same failure mode at every other fetch: a bare `x=$(curl ...)` under
+# `set -e` ends the run on a transport error before the FAIL line that reads
+# its result can print. Every $(curl ...) assignment in acceptance-app.sh must
+# carry its own `||` guard.
+@test "every \$(curl ...) assignment in acceptance-app.sh is guarded with ||" {
+  bare="$(awk '
+    { line = $0; sub(/^[ \t]+/, "", line) }
+    line ~ /^#/ { next }
+    line ~ /^[A-Za-z_][A-Za-z_0-9]*="?\$\(curl / && line !~ /\|\|[ \t]*$/ { print FNR ": " $0 }
+  ' "$ROOT/scripts/acceptance-app.sh")"
+  if [ -n "$bare" ]; then
+    echo "UNGUARDED fetch(es) — add '|| { echo \"FAIL: could not fetch ...\"; exit 1; }':"
+    echo "$bare"
+  fi
+  [ -z "$bare" ]
+}

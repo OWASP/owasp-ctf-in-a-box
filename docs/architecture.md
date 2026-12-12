@@ -470,6 +470,16 @@ denominator. A failed question-list read degrades to a missing denominator
 "1 / 0"), never to lost points — points and the ranking they drive must not
 hinge on a cosmetic read.
 
+Both question reads (`listQuestions`, `listQuestionsForAdmin`) throw on a
+per-command error rather than reading it as an empty catalogue, and each
+caller picks its direction. Display pages contain the failure: `/quiz`
+renders its header around an "unavailable" card, `/profile` keeps every
+non-quiz section and shows the quiz block as unavailable with no bar,
+denominator or all-module ceiling, and `/api/board/items` still returns the
+classic list with `quiz: null` and `quizUnavailable: true`. Admin paths fail:
+`GET /api/admin/quiz` answers 503 and the event export errors, rather than
+hand an organizer an empty bank to author or import over.
+
 The master reset (below) wipes `ctf:quiz:answers:*`, `ctf:quiz:attempts:*`,
 `ctf:quiz:points`, `ctf:quiz:answered` and `ctf:quiz:lastAt` — contestant progress — but
 deliberately leaves `ctf:quiz:questions` and `ctf:quiz:key` untouched, the
@@ -628,6 +638,27 @@ notice in review. **A flag is genuinely stored in plaintext and visible to
 anyone with `/admin` access** — see `docs/operations.md`'s "Jeopardy" section
 for the organizer-facing statement of that trade-off.
 
+**A failed challenge read is "unavailable", never "no challenges".** Both
+list reads (`listChallenges`, `listChallengesForAdmin`) and the category read
+(`listCategories`) throw on a per-command error rather than reading it as an
+empty board or "no categories yet" (an absent or corrupt category value still
+reads as an empty list), and each caller picks its direction. Display pages contain the failure: `/flags` and
+`/flags/<id>` render an "unavailable" card (the same one for every id, so it
+says nothing about whether a challenge exists), `/profile` keeps every
+non-Jeopardy section and shows the Jeopardy block as unavailable with no bar,
+denominator or all-module ceiling, `/api/board/items` still returns the quiz
+list with `classic: null` and `classicUnavailable: true`, and the landing
+card drops its count line. The leaderboard keeps the degrade it documents
+for a failed catalogue read: points and the ranking stay, and each row's
+denominator clamps to its own solved count. Paths that decide visibility
+fail closed: `classicVisibility` throws (an error page, a 503 download) and
+`/api/hints` withholds the bought Jeopardy text. Admin paths fail:
+`GET /api/admin/classic` answers 503 ("classic store unavailable", not the
+write paths' "write failed"), the event export errors, a challenge save or
+category rename fails as a store error rather than a "no such category"
+refusal, and the panel holds its category and story editors until a list
+read succeeds, since each of those saves replaces the stored list whole.
+
 **Deleting a challenge retires it — contestant history and banked points are
 untouched.** `deleteChallenge` removes the challenge and both flag rows, but
 deliberately leaves `solves:<id>`/`attempts:<id>` rows and the three
@@ -684,8 +715,9 @@ See [ADR 68](decisions.md#adr-68-a-jeopardy-challenge-can-be-hidden-or-scheduled
   player signs in with GitHub or, with Secure Development on, links GitHub
   from their profile: one GitHub account links to one kit account, a login
   already linked to another player is not taken over, a player already linked
-  cannot start a second link (`/link-social` answers `403`), and there is no
-  unlink.
+  cannot start a second link (`/link-social` answers `403`) or complete one
+  (the link callback is refused with `GITHUB_ALREADY_LINKED`, #769), and a
+  player cannot unlink (an organizer can, with **Unlink GitHub** in Support).
   Email is not identity (`allowDifferentEmails`), and a GitHub sign-in does
   not refresh the name or avatar. They exist only so sync can map a PR author
   to a player and decide whether a held score may release, sit outside the
@@ -711,10 +743,14 @@ See [ADR 68](decisions.md#adr-68-a-jeopardy-challenge-can-be-hidden-or-scheduled
   explains why one field could not serve both: reusing `joinedAt` for the
   engagement funnel would report every team-switcher's conversion at their
   *latest* join.
-- **`ctf:team:<slug>`** — `name`, `captain`, `createdAt`, `joinCode`; with
-  **`ctf:team:<slug>:members`** (a SET) and **`ctf:joincode:<code>`** (the
-  reverse index that makes `/join/<code>` resolvable, ADR 45's shareable
-  invite).
+- **`ctf:team:<slug>`** — `name`, `captain`, `createdAt`, `joinCode`,
+  `nameKey`; with **`ctf:team:<slug>:members`** (a SET) and
+  **`ctf:joincode:<code>`** (the reverse index that makes `/join/<code>`
+  resolvable, ADR 45's shareable invite). **`ctf:team:_names`** is a hash
+  of name key → slug that keeps display names unique: a team keeps its
+  creation slug when it renames, so the create and rename scripts claim and
+  release names there, and an entry counts only while its team's `nameKey`
+  still matches, so a deleted team frees its name with no cleanup.
 - **`ctf:user:<id>:hints`** — a SET of `<target>/<challengeId>` the
   contestant bought, where `<target>` is a secure-development app id or the
   literal `classic` (`hint-store.ts`'s `HintTarget`; classic hints
@@ -1449,8 +1485,20 @@ build.
   copy rather than duplicating it; `security-headers.test.ts` fails if the two
   disagree. HSTS is sent unconditionally: browsers ignore it over plain HTTP,
   and `next.config` headers are fixed at build time, so they cannot follow the
-  runtime `EVENT_URL`. The CSP carries `frame-ancestors` only. A full policy
-  would have to allow Next's inline scripts, so it is a separate change.
+  runtime `EVENT_URL`. The enforced CSP carries `frame-ancestors` only.
+- **A full nonce-based CSP runs in Report-Only mode.** `src/proxy.ts` runs on
+  every page, makes a fresh nonce, and sends
+  `Content-Security-Policy-Report-Only` (built in `src/lib/csp.ts`:
+  `script-src 'nonce-…' 'strict-dynamic'`, `object-src 'none'`,
+  `base-uri`/`form-action 'self'` and the rest). It forwards the same policy on
+  the request, because Next takes the nonce for its own scripts from the
+  request's CSP header, and it drops any `Content-Security-Policy` header the
+  client sent, which Next would otherwise read first. A nonce needs every page
+  rendered per request; every page already is (`/` must not be prerendered,
+  see the build check in CI). `csp-proxy.test.ts` runs Next's own nonce
+  extractor over the forwarded headers, and `scripts/acceptance-app.sh` checks
+  that the built page's scripts carry the header's nonce. Switching to
+  enforcement is in `docs/hosting.md`.
 - **Module content is locked until launch (#464, ADR 59).** Before the
   event's scoring start has passed, every module page redirects a non-admin
   to `/` before it loads any content, and the module APIs answer

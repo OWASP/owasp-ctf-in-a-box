@@ -157,6 +157,7 @@ git clone https://github.com/OWASP/owasp-ctf-in-a-box && cd owasp-ctf-in-a-box
 #    Apple Silicon) fails scoring with "no matching manifest for linux/amd64".
 docker login ghcr.io   # token with write:packages
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+  --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) \
   -t ghcr.io/<your-org>/score:latest --push scorer/
 #    MANUAL: add SCORE_IMAGE=ghcr.io/<your-org>/score:latest to .env
 #    (the wizard builds + pins amd64 for you at step 4)
@@ -259,11 +260,15 @@ self-contained path and it needs no upstream access:
 
 ```sh
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+  --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) \
   -t ghcr.io/<your-org>/score:latest --push scorer/
 ```
 
 (`--platform linux/amd64` is required — GitHub runners are amd64, and
-`ctf-setup org`'s mirror step refuses a non-amd64 image.)
+`ctf-setup org`'s mirror step refuses a non-amd64 image.) `SCORER_BUILD_REV`
+stamps the image with the commit it was built from; the Fly and AWS deploy
+scripts read it and warn when `scorer/` has changed since, so a box does not
+run new app code beside an old scorer without saying so.
 
 The upstream image `ghcr.io/owasp-ctf/score` is private with no formal access
 process; if the OWASP-CTF maintainers grant you access, point `SCORE_IMAGE` at
@@ -450,7 +455,7 @@ That matters most for the changes you least want stranded — a security fix to
 The rendered workflow carries a version stamp copied from the template:
 
 ```
-# ctf-workflow-version: 3
+# ctf-workflow-version: 4
 ```
 
 `doctor` reports every fork's version against the kit's, and names the fix
@@ -458,9 +463,9 @@ The rendered workflow carries a version stamp copied from the template:
 says in your checkout):
 
 ```
-scoring workflow version (template is v3):
-  juice-shop         ✅ v3
-  dvwa               ❌ v2 — stale (template v3); run: ./setup/ctf-setup.sh upgrade
+scoring workflow version (template is v4):
+  juice-shop         ✅ v4
+  dvwa               ❌ v3 — stale (template v4); run: ./setup/ctf-setup.sh upgrade
   webgoat            ❌ pre-versioning — provisioned before workflow stamping; run: ./setup/ctf-setup.sh upgrade
 ```
 
@@ -728,7 +733,11 @@ events, not during one.
    each player links GitHub from `/profile` so their PRs score.
 
 **Redis compatibility:** v2 checks Redis before starting. If it finds
-recognizable v1 event data, startup is refused. A box already running a
+recognizable v1 event data, startup is refused, logged once as `Redis
+compatibility check failed: …`. A Redis that is still starting is not a
+refusal: the app, scorer and sync each log `waiting for Redis (…), retrying`
+and keep trying, 30 tries two seconds apart (longer when each try times out),
+then exit with `Redis did not answer after N tries`. A box already running a
 pre-release v2 build may also be refused: its v2 data may not have the schema
 marker yet, so it is indistinguishable from legacy data. Before deploying this
 release, export the event and run the master reset on that box, just as for a
@@ -851,6 +860,25 @@ requests fall back to the shared edge budget: nothing is refused for a wrong
 secret, but a whole room signing in at that moment can exhaust that one
 budget and get `429` until it resets.
 
+**Known limit: the origin still answers requests that skip Cloudflare.**
+Cloudflare only sees traffic sent to your proxied hostname. The box itself
+still answers anyone who reaches it directly: on Fly, `https://<app>.fly.dev`
+and the app's public anycast IP (with the event's hostname as SNI); on AWS,
+the ALB's own DNS name; on a VM, its public IP. Those requests never pass
+your Cloudflare rules, including the rate-limiting rule below. The app's own
+controls still apply to them, each with its usual scope: the sign-up and
+sign-in budgets key on the direct caller's own address (such a request
+carries no `x-ctf-origin-secret`, so its `CF-Connecting-IP` is not trusted),
+the per-login limiter covers team join and hint reveal, and the per-item
+cooldowns and the quiz attempt cap run inside the grading scripts. The
+origin secret does not refuse these requests: it only decides which address
+the sign-up and sign-in budgets key on. To close the gap
+today, front the box with a Cloudflare Tunnel and release its public
+addresses (on Fly, `fly ips release`; then the `fly.dev` name and the IP stop
+answering). Having the box refuse any request that lacks the origin secret
+is tracked in
+[#690](https://github.com/OWASP/owasp-ctf-in-a-box/issues/690).
+
 **One rate-limiting rule, on the Free plan.** Cloudflare's Free plan includes
 exactly one rate-limiting rule, counted by IP over a 10-second window with a
 Block action. Create it at the **zone** level (pick the domain, then
@@ -889,6 +917,15 @@ Cloudflare stops gross floods before they reach the box.
 Issue #438 tracks the per-login buckets still missing on the two submit
 routes and an Insights view of throttled logins.
 
+**Cloudflare replaces an origin 502 or 504 with its own error page.** The
+browser gets Cloudflare's "Bad gateway" page instead of the app's body, so
+an error message in it never arrives. The app does not answer either status
+for anything it means to explain (Send test answers a refused Discord post
+with `424`). So a bare `Request failed (502)` on an `/admin` control behind
+Cloudflare is not the feature's own refusal: either the box did not answer
+or Cloudflare's edge failed. Check `/health` first, then the box's logs and
+Cloudflare's dashboard, before looking at the feature.
+
 ### Origin reachable around Cloudflare
 
 The origin — `*.fly.dev` and the Fly IP addresses — is reachable without
@@ -909,6 +946,49 @@ through a [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/get-start
 then release the app's public IPs with `fly ips release <address> --app <app-name>`
 so the only way in is through Cloudflare. The tracked fix is
 [issue #690](https://github.com/OWASP/owasp-ctf-in-a-box/issues/690).
+
+## Content Security Policy
+
+Every response from the app carries an **enforced**
+`Content-Security-Policy: frame-ancestors 'none'` (with `X-Frame-Options`,
+HSTS, `nosniff` and a referrer policy, from `apps/web/next.config.ts`), so no
+other site can frame the box. Every page also carries a full policy in
+**Report-Only** mode, sent by `apps/web/src/proxy.ts` with a fresh nonce on
+each request:
+
+```text
+Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'nonce-<per request>' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
+
+Report-Only blocks nothing. A browser checks each page against the policy
+and writes any violation to its developer console ("[Report Only] Refused to
+load ..."). Nothing is collected on the server: there is no report endpoint.
+The policy is defined in `apps/web/src/lib/csp.ts`, which also says why each
+source is on the list.
+
+**Before you rely on it.** Open the landing page, `/flags`, `/quiz`, the
+leaderboard, `/profile` and `/admin` with the console open, signed in, and
+look for Report-Only messages. Anything the edge injects into the page shows
+up here: Cloudflare's Rocket Loader, Email Address Obfuscation and Web
+Analytics each add a script the policy does not allow. Turn those features
+off for the event hostname, or expect them to break once the policy is
+enforced.
+
+**Moving to enforcement.** When a rehearsal shows a clean console on every
+page, change the response header name in `withReportOnlyCsp` in
+`apps/web/src/proxy.ts` from `CSP_REPORT_ONLY_HEADER` to
+`Content-Security-Policy`, keep the request header the proxy forwards as it
+is, update `csp-proxy.test.ts` and the CSP step in
+`scripts/acceptance-app.sh` (it reads the nonce from the
+`Content-Security-Policy-Report-Only` header and fails when that header is
+missing, so point both at the enforced header), and rebuild the image. On
+compose, Caddy's own CSP line is set-if-absent (`?Content-Security-Policy` in
+`caddy/Caddyfile.poll`), so the app's full policy passes through unchanged;
+check it on the deployed host with `curl -sI https://<host>/`, which should
+show the full policy under `Content-Security-Policy`. A response then carries
+two enforced policies, the `frame-ancestors` one and the full one, and the
+browser applies both. The kit ships Report-Only so that a source it missed
+cannot break a live event.
 
 ## Configuration
 
@@ -1113,7 +1193,7 @@ provisioning — is documented in [docs/modules.md](modules.md).
 | Anything in `/admin` — modules, targets, identity, schedule, hints, teams, content | Nothing. It is live on the next request. |
 | `ADMIN_CLAIM_CODE_HASH`, `GITHUB_ORG`, `EVENT_URL`, a secret | Edit `.env` (`ctf-setup.sh admin-code` edits the hash for you), then bring the stack back up with the same profiles the table above gives for your event — `--profile app` with no `SCORE_IMAGE`, `--profile secdev --profile app` with one — to recreate the containers with the new environment. No rebuild in any case. A new `EVENT_URL` also needs the GitHub OAuth app's callback changed to `<EVENT_URL>/api/auth/callback/github`, or sign-in fails. |
 | `SCORE_IMAGE` (adding or dropping Secure Development's containers) | Edit `.env`, then bring the stack up with the profiles that now match it: `--profile secdev --profile app` once it is set, `--profile app` alone once it is empty. |
-| The app's own code (a kit upgrade) | Without `SCORE_IMAGE`: `docker compose --profile app up -d --build`. With it, update the scorer image too: if you build your own, rebuild and push it (`docker buildx build --platform linux/amd64 --provenance=false --sbom=false -t <SCORE_IMAGE> --push scorer/`); if `SCORE_IMAGE` points at an image someone else publishes, wait for their new build. Then re-run `./setup/ctf-setup.sh org` so the event org's mirror picks it up, then `docker compose --profile secdev pull scorer` (the scorer is an `image:` service, so `up --build` alone keeps the cached one) and `docker compose --profile secdev --profile app up -d --build`. Per-release upgrade notes are in the [CHANGELOG](https://github.com/OWASP/owasp-ctf-in-a-box/blob/main/CHANGELOG.md). |
+| The app's own code (a kit upgrade) | Without `SCORE_IMAGE`: `docker compose --profile app up -d --build`. With it, update the scorer image too: if you build your own, rebuild and push it (`docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) -t <SCORE_IMAGE> --push scorer/`); if `SCORE_IMAGE` points at an image someone else publishes, wait for their new build. Then re-run `./setup/ctf-setup.sh org` so the event org's mirror picks it up, then `docker compose --profile secdev pull scorer` (the scorer is an `image:` service, so `up --build` alone keeps the cached one) and `docker compose --profile secdev --profile app up -d --build`. Per-release upgrade notes are in the [CHANGELOG](https://github.com/OWASP/owasp-ctf-in-a-box/blob/main/CHANGELOG.md). |
 
 The contestant app (`apps/web/`, vendored — see
 [`apps/web/VENDORED.md`](https://github.com/OWASP/owasp-ctf-in-a-box/blob/main/apps/web/VENDORED.md))

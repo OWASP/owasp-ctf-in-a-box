@@ -235,3 +235,32 @@ describe("CategoryEditor — the rename affordance", () => {
     expect(renderToStaticMarkup(<CategoryEditor {...props} />)).toContain("carries its challenges across");
   });
 });
+
+// A failed list read leaves the panel unloaded. The categories POST replaces
+// the whole stored list, so an Add from an unread (empty) list would write a
+// one-name list over every stored category: nothing that writes is offered
+// until a read succeeds.
+describe("CategoryEditor before a successful read", () => {
+  const props = {
+    categories: [] as string[],
+    input: "Forensics",
+    error: null,
+    pending: false,
+    onInput: noop,
+    onAdd: noop,
+    onRemove: noop,
+    onMove: noop,
+  };
+  const addButton = (html: string) => html.slice(html.lastIndexOf("<button"), html.indexOf(">Add category<"));
+
+  it("holds the new-category input and Add", () => {
+    const html = renderToStaticMarkup(<CategoryEditor {...props} loading />);
+    expect(addButton(html)).toContain('disabled=""');
+    expect(html).toMatch(/<input[^>]*placeholder="New category"[^>]*disabled=""/);
+  });
+
+  it("offers Add once the list is read", () => {
+    const html = renderToStaticMarkup(<CategoryEditor {...props} />);
+    expect(addButton(html)).not.toContain('disabled=""');
+  });
+});

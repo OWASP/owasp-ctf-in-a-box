@@ -40,10 +40,13 @@ cleanup() {
 trap cleanup EXIT
 
 # Waits (up to ~60s) for a container to answer GET / and prints the body.
+# Every caller captures stdout with $(...), so the FAIL line goes to stderr:
+# on stdout it would land in the caller's variable, `set -e` would exit on
+# the assignment, and the log would stop with no reason.
 wait_for_html() {
   local url=$1 deadline=$((SECONDS + 60))
   until curl -sf "$url" 2>/dev/null; do
-    [ "$SECONDS" -ge "$deadline" ] && { echo "FAIL: $url never came up"; return 1; }
+    [ "$SECONDS" -ge "$deadline" ] && { echo "FAIL: $url never came up" >&2; return 1; }
     sleep 1
   done
 }
@@ -66,12 +69,39 @@ docker run -d --name web-acceptance -p 3100:3000 \
 
 HOME_HTML=$(wait_for_html http://localhost:3100/)
 
+# The Report-Only CSP is only worth anything if Next stamps the header's nonce
+# on its own scripts. That happens in the built server's render, which no
+# vitest suite reaches, so it is checked here against the production image.
+echo "--- every script on / carries the Report-Only CSP's per-request nonce; the enforced CSP is unchanged"
+# A transport error (the container died after wait_for_html) would otherwise
+# end the run on this assignment under `set -e` with no reason in the log.
+CSP_HEADERS=$(curl -s -D - -o "${TMPDIR:-/tmp}/aa-csp-body.html" http://localhost:3100/) ||
+  { echo "FAIL: could not fetch / for the CSP check"; exit 1; }
+if ! grep -qi "^content-security-policy: frame-ancestors 'none'" <<< "$CSP_HEADERS"; then
+  echo "FAIL: / is missing the enforced 'Content-Security-Policy: frame-ancestors 'none'' header"; exit 1
+fi
+# `|| true` on each grep that may match nothing: under `pipefail` a no-match
+# grep fails the whole substitution and `set -e` exits on the assignment, so
+# the FAIL lines below would never print and the log would just stop. `sed -n
+# .../p` keeps a Report-Only header without a nonce from passing through whole.
+CSP_NONCE=$({ grep -i "^content-security-policy-report-only:" <<< "$CSP_HEADERS" || true; } | sed -nE "s/.*'nonce-([A-Za-z0-9+\/=_-]+)'.*/\1/p" | tr -d '\r')
+if [ -z "$CSP_NONCE" ]; then
+  echo "FAIL: / has no Content-Security-Policy-Report-Only header with a nonce"; exit 1
+fi
+CSP_SCRIPTS=$({ grep -o "<script" "${TMPDIR:-/tmp}/aa-csp-body.html" || true; } | wc -l | tr -d ' ')
+CSP_STAMPED=$(grep -o "<script[^>]*>" "${TMPDIR:-/tmp}/aa-csp-body.html" | grep -cF "nonce=\"$CSP_NONCE\"" || true)
+rm -f "${TMPDIR:-/tmp}/aa-csp-body.html"
+if [ "$CSP_SCRIPTS" -eq 0 ] || [ "$CSP_STAMPED" -lt "$CSP_SCRIPTS" ]; then
+  echo "FAIL: only $CSP_STAMPED of $CSP_SCRIPTS <script> tags on / carry the header's nonce $CSP_NONCE"; exit 1
+fi
+
 # web-acceptance has NO Redis at all. Since #464 the module pages are behind
 # the launch lock, which fails CLOSED on an unreadable settings read — so a box
 # whose datastore is down must redirect a visitor away from /challenges rather
 # than render it. That is the right answer, and asserted here.
 echo "--- with Redis unreachable, /challenges redirects to the landing page (launch lock fails closed)"
-got="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:3100/challenges)"
+got="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:3100/challenges)" ||
+  { echo "FAIL: could not fetch /challenges for the launch-lock check"; exit 1; }
 case "$got" in
   30[1278]" http://localhost:3100/") ;;
   *) echo "FAIL: /challenges with Redis down should redirect to /, got: $got"; exit 1 ;;
@@ -152,7 +182,8 @@ if grep -qF "No boards are open yet." <<< "$HOME_HTML"; then
   echo "FAIL: landing page shows the no-boards state although a scorer image is set"; exit 1
 fi
 for route in /quiz /flags /ai; do
-  code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:3100$route")
+  code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:3100$route") ||
+    { echo "FAIL: could not fetch $route for the content-module check"; exit 1; }
   if [ "$code" != "404" ]; then echo "FAIL: $route returned $code, want 404 — a content module is on by default"; exit 1; fi
 done
 
@@ -205,7 +236,8 @@ echo "--- /health/deep reports Redis down on a box that has none, and discloses 
 # under /health's disclosure rule — two words per dependency, no host, no
 # error text — so the same leak loop runs against it.
 DEEP_BODY=$(mktemp)
-DEEP_CODE=$(curl -s -o "$DEEP_BODY" -w '%{http_code}' http://localhost:3100/health/deep)
+DEEP_CODE=$(curl -s -o "$DEEP_BODY" -w '%{http_code}' http://localhost:3100/health/deep) ||
+  { echo "FAIL: could not fetch /health/deep"; rm -f "$DEEP_BODY"; exit 1; }
 DEEP_JSON=$(cat "$DEEP_BODY"); rm -f "$DEEP_BODY"
 if [ "$DEEP_CODE" != "503" ]; then echo "FAIL: /health/deep returned $DEEP_CODE with no Redis, want 503"; exit 1; fi
 expect_in "$DEEP_JSON" '"status":"degraded"' "/health/deep did not report degraded without Redis"
@@ -225,7 +257,8 @@ docker run -d --name web-noscorer -p 3102:3000 \
 NOSCORER_HTML=$(wait_for_html http://localhost:3102/)
 expect_in "$NOSCORER_HTML" "No boards are open yet." "no-scorer build did not render the no-boards state"
 expect_in "$NOSCORER_HTML" "An organizer switches them on in the admin panel." "no-boards state lacks the pointer to /admin"
-code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3102/challenges)
+code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3102/challenges) ||
+  { echo "FAIL: could not fetch /challenges on the no-scorer box"; exit 1; }
 if [ "$code" != "404" ]; then echo "FAIL: /challenges returned $code without a scorer image, want 404"; exit 1; fi
 
 echo "--- default run (no GITHUB_ORG) is neutral (no DEF CON, name OWASP CTF in a Box)"

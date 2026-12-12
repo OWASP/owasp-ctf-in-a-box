@@ -9,8 +9,9 @@
 // The whole list is one draft, saved with one POST of `{ stories }` — the
 // route checks every step exists and `setStories` checks the rest (one story
 // per challenge, caps, id grammar), so a refusal is shown here verbatim. The
-// draft is seeded from `stories` and never re-synced from it while mounted:
-// the panel remounts this component (by key) when the server's list changes.
+// draft is seeded from `stories` and re-synced only when the first read
+// lands (see `wasLoading`): the panel remounts this component (by key) when
+// the server's list changes after that.
 
 import { useState } from "react";
 import { type DescribeError, sendJson } from "@/components/admin/fetch";
@@ -34,6 +35,15 @@ const STEP_BUTTON =
 const ACTION_BUTTON =
   "rounded-md border border-[#2563eb]/45 px-3 py-1.5 text-sm font-medium text-white hover:bg-white/[0.06] disabled:opacity-50";
 
+/** The draft to take when `loading` changes, or null to keep the current one.
+ *  Mounted while loading, the editor holds the unread (empty) list; when the
+ *  first read lands it takes the stored stories before the controls unlock,
+ *  or a Save would replace them. No edit is possible while loading, so
+ *  nothing unsaved is lost. */
+export function draftOnLoad(wasLoading: boolean, loading: boolean, stories: readonly Story[]): Story[] | null {
+  return wasLoading && !loading ? [...stories] : null;
+}
+
 export default function AdminClassicStories({
   challenges,
   stories,
@@ -46,7 +56,9 @@ export default function AdminClassicStories({
   challenges: readonly { id: string; title: string }[];
   /** The stored list; seeds the draft. */
   stories: readonly Story[];
-  /** True while the first read is still in flight. */
+  /** True until the first read succeeds, including after it failed: every
+   *  control is held, since a Save from a list this panel has not read would
+   *  replace the stored stories. */
   loading?: boolean;
   /** The list the route stored, after a successful Save. */
   onSaved: (stories: Story[]) => void;
@@ -60,6 +72,13 @@ export default function AdminClassicStories({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const locked = pending || loading;
+  const [wasLoading, setWasLoading] = useState(loading);
+  if (wasLoading !== loading) {
+    setWasLoading(loading);
+    const seeded = draftOnLoad(wasLoading, loading, stories);
+    if (seeded) setDraft(seeded);
+  }
 
   // Every view and every edit works on the PRUNED list: a challenge deleted
   // while this draft is open has already left its story in the store, so the
@@ -75,6 +94,9 @@ export default function AdminClassicStories({
   }
 
   async function save() {
+    // The button is held too; this keeps the rule if a caller ever wires
+    // Save some other way.
+    if (loading) return;
     setPending(true);
     setError(null);
     const result = await sendJson<{ error?: string; stories?: Story[] }>(
@@ -112,11 +134,11 @@ export default function AdminClassicStories({
                   <input
                     value={st.title}
                     aria-label={`Title of story ${st.id}`}
-                    disabled={pending}
+                    disabled={locked}
                     onChange={(e) => edit(renameStory(shown, st.id, e.target.value))}
                     className={`flex-1 ${INPUT_CLASS}`}
                   />
-                  <button type="button" disabled={pending} onClick={() => edit(removeStory(shown, st.id))} className={ACTION_BUTTON}>
+                  <button type="button" disabled={locked} onClick={() => edit(removeStory(shown, st.id))} className={ACTION_BUTTON}>
                     Remove story
                   </button>
                 </div>
@@ -125,7 +147,7 @@ export default function AdminClassicStories({
                   aria-label={`Intro of ${name}`}
                   placeholder="Intro (optional) — shown above the story's steps"
                   rows={2}
-                  disabled={pending}
+                  disabled={locked}
                   onChange={(e) => edit(setIntro(shown, st.id, e.target.value))}
                   className={INPUT_CLASS}
                 />
@@ -142,7 +164,7 @@ export default function AdminClassicStories({
                           <button
                             type="button"
                             aria-label={`Move "${label}" up`}
-                            disabled={pending || i === 0}
+                            disabled={locked || i === 0}
                             onClick={() => edit(moveStep(shown, st.id, i, -1))}
                             className={STEP_BUTTON}
                           >
@@ -151,7 +173,7 @@ export default function AdminClassicStories({
                           <button
                             type="button"
                             aria-label={`Move "${label}" down`}
-                            disabled={pending || i === st.steps.length - 1}
+                            disabled={locked || i === st.steps.length - 1}
                             onClick={() => edit(moveStep(shown, st.id, i, 1))}
                             className={STEP_BUTTON}
                           >
@@ -160,7 +182,7 @@ export default function AdminClassicStories({
                           <button
                             type="button"
                             aria-label={`Remove "${label}" from ${name}`}
-                            disabled={pending}
+                            disabled={locked}
                             onClick={() => edit(removeStep(shown, st.id, i))}
                             className={STEP_BUTTON}
                           >
@@ -175,7 +197,7 @@ export default function AdminClassicStories({
                   <select
                     value={pick}
                     aria-label={`Challenge to add to ${name}`}
-                    disabled={pending || free.length === 0}
+                    disabled={locked || free.length === 0}
                     onChange={(e) => setPicks({ ...picks, [st.id]: e.target.value })}
                     className={`flex-1 ${INPUT_CLASS}`}
                   >
@@ -191,7 +213,7 @@ export default function AdminClassicStories({
                   </select>
                   <button
                     type="button"
-                    disabled={pending || !pick}
+                    disabled={locked || !pick}
                     onClick={() => edit(addStep(shown, st.id, pick))}
                     className={ACTION_BUTTON}
                   >
@@ -207,13 +229,13 @@ export default function AdminClassicStories({
         <input
           value={newTitle}
           placeholder="New story title"
-          disabled={pending}
+          disabled={locked}
           onChange={(e) => setNewTitle(e.target.value)}
           className={`flex-1 ${INPUT_CLASS}`}
         />
         <button
           type="button"
-          disabled={pending || newTitle.trim().length === 0}
+          disabled={locked || newTitle.trim().length === 0}
           onClick={() => {
             edit(addStory(shown, newTitle));
             setNewTitle("");
@@ -222,7 +244,7 @@ export default function AdminClassicStories({
         >
           New story
         </button>
-        <button type="button" disabled={pending || !dirty} onClick={() => void save()} className={ACTION_BUTTON}>
+        <button type="button" disabled={locked || !dirty} onClick={() => void save()} className={ACTION_BUTTON}>
           {pending ? "Saving…" : "Save stories"}
         </button>
       </div>

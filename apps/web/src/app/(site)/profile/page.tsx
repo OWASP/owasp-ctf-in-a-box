@@ -96,6 +96,26 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
+/** A failed quiz read on this page: logged, and read as null so the page
+ *  renders with the quiz marked unavailable. */
+function quizReadFailed(err: unknown): null {
+  console.error(`profile: quiz read failed: ${errorLabel(err)}`);
+  return null;
+}
+
+/** A failed Jeopardy read on this page, contained the same way. */
+function classicReadFailed(err: unknown): null {
+  console.error(`profile: classic read failed: ${errorLabel(err)}`);
+  return null;
+}
+
+/** A failed hint read: the net score cannot be known without the spend, so
+ *  it is withheld rather than shown with no penalty subtracted. */
+function hintsReadFailed(err: unknown): null {
+  console.error(`profile: hint read failed: ${errorLabel(err)}`);
+  return null;
+}
+
 /** The viewer's own progress page: the shared leaderboard pipeline for the
  *  totals, plus the per-item reads no list row carries — the viewer's solve
  *  records and their team's story locks — which set the classic reachable
@@ -167,18 +187,25 @@ export default async function ProfilePage({
     await Promise.all([
       getLeaderboardSource().then((source) => source.getUser(playerId)),
       getViewerTeam(playerId),
-      getViewerHints(playerId),
-      quizEnabled ? getQuizTotals() : Promise.resolve(new Map<string, QuizTotal>()),
-      quizEnabled ? listQuestions() : Promise.resolve([] as Question[]),
-      classicEnabled ? getClassicTotals() : Promise.resolve(new Map<string, ClassicTotal>()),
+      getViewerHints(playerId).catch(hintsReadFailed),
+      // A failed counter read leaves the quiz unavailable and its points out
+      // of the total, as the public board does with the same failure
+      // (module-contributions), so the two still agree.
+      quizEnabled ? getQuizTotals().catch(quizReadFailed) : Promise.resolve(new Map<string, QuizTotal>()),
+      quizEnabled ? listQuestions().catch(quizReadFailed) : Promise.resolve([] as Question[]),
+      // Same containment as the quiz pair above: a failed counter read leaves
+      // Jeopardy points out of the total, as the public board does.
+      classicEnabled ? getClassicTotals().catch(classicReadFailed) : Promise.resolve(new Map<string, ClassicTotal>()),
       // Visible challenges only: a hidden one (disabled, or not yet released)
       // is out of the list, every denominator and the points ceiling. Points
       // banked on it stay, named by the "no longer on the board" line below.
-      classicEnabled ? listChallenges().then(visibleNow) : Promise.resolve([] as Challenge[]),
+      classicEnabled ? listChallenges().then(visibleNow).catch(classicReadFailed) : Promise.resolve([] as Challenge[]),
       // The viewer's OWN per-item progress, for the blocks' Show-N lists —
       // the same reads the boards themselves make, module-gated identically.
-      quizEnabled ? getViewerQuiz(playerId) : Promise.resolve<ViewerQuiz>({ answered: {}, attempts: {} }),
-      classicEnabled ? getViewerClassic(playerId) : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
+      quizEnabled ? getViewerQuiz(playerId).catch(quizReadFailed) : Promise.resolve<ViewerQuiz>({ answered: {}, attempts: {} }),
+      classicEnabled
+        ? getViewerClassic(playerId).catch(classicReadFailed)
+        : Promise.resolve<ViewerClassic>({ solved: {}, attempts: {} }),
       getResolvedModules(),
       // The SAME resolver joinTeam uses. Reading TEAM_MAX_MEMBERS here instead
       // would advertise a limit the join path does not enforce — the split
@@ -223,9 +250,9 @@ export default async function ProfilePage({
   // withHintPenalties (subtract, floor at 0) followed by
   // withModuleContributions (add quiz and classic points on top) — so the
   // profile matches the contestant's public row.
-  const quizTotal = quizTotals.get(playerId);
+  const quizTotal = quizTotals?.get(playerId);
   const quizPoints = quizTotal?.points ?? 0;
-  const classicTotal = classicTotals.get(playerId);
+  const classicTotal = classicTotals?.get(playerId);
   const classicPoints = classicTotal?.points ?? 0;
   // Net-of-hints TOTAL: the penalty subtracts from the all-module sum,
   // floored at 0 — the same math (and the same single application) as the
@@ -233,7 +260,10 @@ export default async function ProfilePage({
   // Netting scorer points alone (the old form) made hints free whenever the
   // spend exceeded scorer points — every classic- or quiz-heavy
   // contestant.
-  const netPoints = Math.max(0, (profile?.points ?? 0) + quizPoints + classicPoints - viewerHints.spent);
+  // Null when the hint spend could not be read: the header then draws no bar
+  // or "of M" label, and the points tile shows a dash.
+  const netPoints =
+    viewerHints === null ? null : Math.max(0, (profile?.points ?? 0) + quizPoints + classicPoints - viewerHints.spent);
   // The bar's denominator covers every enabled module, because its numerator
   // does: netPoints already includes quiz and classic. Dividing an all-module
   // numerator by secure-development's maxPoints alone (the old behaviour) let
@@ -241,7 +271,12 @@ export default async function ProfilePage({
   // ceiling they weren't playing toward (issue #200, 2.4). Clamped because a
   // deleted question/challenge deliberately leaves banked points in place, so
   // the numerator can legitimately exceed a shrunken denominator.
-  const quizMaxPoints = quizQuestions.reduce((sum, q) => sum + (Number(q.points) || 0), 0);
+  // A failed catalogue or viewer read leaves the quiz unavailable rather than
+  // empty: its block, item list, stat tile, "still winnable" share and the
+  // header's all-module ceiling are all withheld, so no figure divides by a
+  // catalogue this page could not read.
+  const quizUnavailable = quizEnabled && (quizTotals === null || quizQuestions === null || viewerQuiz === null);
+  const quizMaxPoints = (quizQuestions ?? []).reduce((sum, q) => sum + (Number(q.points) || 0), 0);
   // Only the apps the event actually enabled — same filter the per-app grid
   // used before this task, kept so a target an organizer turned off never
   // shows up in the breakdown just because a stale scored row mentions it.
@@ -255,8 +290,13 @@ export default async function ProfilePage({
   // exactly when that module is disabled, which is what keeps a disabled
   // module out of every derived figure below.
   // #463: story steps still locked for this viewer's team never reach the
-  // page — not their title, points or category (review C1). A stories read
-  // that fails errors the page, like the challenge list would.
+  // page — not their title, points or category (review C1). A failed
+  // challenge, viewer, story or team read leaves Jeopardy unavailable, the
+  // quiz's rule: its block, list, tile, "still winnable" share and the
+  // header ceiling are withheld, so nothing divides by an unread catalogue
+  // and no locked step can surface through a missing story list.
+  let classicUnavailable =
+    classicEnabled && (classicTotals === null || classicChallenges === null || viewerClassic === null);
   const classicLocked: Set<string> = new Set();
   let classicReachableTotal = 0;
   let classicReachableMaxPoints = 0;
@@ -264,63 +304,68 @@ export default async function ProfilePage({
   // because a disabled classic module must read 0 rather than an
   // uninitialised name.
   let classicLockedCount = 0;
-  if (classicEnabled) {
-    const stories = await listStories();
-    const viewerSolved = viewerClassic.solved;
-    // Two sets, two jobs (ADR 60). What OPENS a step is solve-time
-    // membership: `unlockingSolvedIds` over the roster this page already
-    // resolved counts a member's solve only if their user record still names
-    // the team asked about and the solve is no older than their `joinedAt`
-    // (the rule `getTeamClassicSolvedIds` applies; with team writes off the
-    // cookie team names no record, so it is asked as a team of one). What
-    // the CEILING counts is the historical fold: solve records — a teammate's
-    // banked solve, including one carried in from another team — keep its
-    // points in the total even where it opens nothing. Both halves come from
-    // the SAME team read (the roster and the fold below), or they drift apart:
-    // pairing a team-wide id set with only the viewer's own records puts a
-    // teammate's solve of a since-deleted challenge in the count with no
-    // points behind it (issue #570). A solo contestant (no team) is a team of
-    // one: their own solves unlock the next step the same way a team's do.
-    const roster = [...new Set([playerId, ...(storeTeam?.members ?? [])])];
-    const scope = TEAM_WRITES_ENABLED && storeTeam?.slug ? storeTeam.slug : null;
-    const solvedRecords: Record<string, { points?: number }> = {};
-    const [teamClassic, teamSolved] = await Promise.all([
-      storeTeam ? getTeamClassicTotalsBatch([roster]) : Promise.resolve(undefined),
-      // No story means nothing to lock: skip the eligibility read entirely.
-      stories.length > 0 ? unlockingSolvedIds(roster, scope) : Promise.resolve(new Set<string>()),
-    ]);
-    if (storeTeam) {
-      // Folded through the same `getTeamClassicTotalsBatch` the leaderboard
-      // rows use, so the profile and the board can't disagree about what the
-      // team solved or what its solves are worth.
-      for (const [id, points] of Object.entries(teamClassic?.[0]?.itemPoints ?? {})) {
-        solvedRecords[id] = { points };
-      }
-    } else {
-      // No team: no fold read is needed for the records half — they are the
-      // same per-player hash this page already read for the Show-N lists, so a
-      // challenge they solved and an organizer has since deleted keeps its
-      // banked points in the ceiling.
-      for (const [id, solve] of Object.entries(viewerSolved)) {
-        solvedRecords[id] = { points: solve.points };
-      }
-    }
-    const reachable = classicReachableDenominator(classicChallenges, stories, teamSolved, solvedRecords);
-    classicReachableTotal = reachable.total;
-    classicReachableMaxPoints = reachable.max;
-    classicLockedCount = reachable.locked;
-    // Build the locked set for moduleItemsFor filtering (locked live steps
-    // only): every step ADR 60 eligibility keeps locked, even one the fold
-    // holds a banked solve for. A solve carried in from another team keeps
-    // its points in the counts and ceiling above, but it must not surface
-    // the step's title — hiding a locked step never drops its records.
-    if (stories.length > 0) {
-      const positions = storyPositions(stories, new Set(classicChallenges.map((c) => c.id)));
-      for (const pos of positions.values()) {
-        if (isLocked(pos, teamSolved)) {
-          classicLocked.add(pos.id);
+  if (classicEnabled && !classicUnavailable && classicChallenges !== null && viewerClassic !== null) {
+    try {
+      const stories = await listStories();
+      const viewerSolved = viewerClassic.solved;
+      // Two sets, two jobs (ADR 60). What OPENS a step is solve-time
+      // membership: `unlockingSolvedIds` over the roster this page already
+      // resolved counts a member's solve only if their user record still names
+      // the team asked about and the solve is no older than their `joinedAt`
+      // (the rule `getTeamClassicSolvedIds` applies; with team writes off the
+      // cookie team names no record, so it is asked as a team of one). What
+      // the CEILING counts is the historical fold: solve records — a teammate's
+      // banked solve, including one carried in from another team — keep its
+      // points in the total even where it opens nothing. Both halves come from
+      // the SAME team read (the roster and the fold below), or they drift apart:
+      // pairing a team-wide id set with only the viewer's own records puts a
+      // teammate's solve of a since-deleted challenge in the count with no
+      // points behind it (issue #570). A solo contestant (no team) is a team of
+      // one: their own solves unlock the next step the same way a team's do.
+      const roster = [...new Set([playerId, ...(storeTeam?.members ?? [])])];
+      const scope = TEAM_WRITES_ENABLED && storeTeam?.slug ? storeTeam.slug : null;
+      const solvedRecords: Record<string, { points?: number }> = {};
+      const [teamClassic, teamSolved] = await Promise.all([
+        storeTeam ? getTeamClassicTotalsBatch([roster]) : Promise.resolve(undefined),
+        // No story means nothing to lock: skip the eligibility read entirely.
+        stories.length > 0 ? unlockingSolvedIds(roster, scope) : Promise.resolve(new Set<string>()),
+      ]);
+      if (storeTeam) {
+        // Folded through the same `getTeamClassicTotalsBatch` the leaderboard
+        // rows use, so the profile and the board can't disagree about what the
+        // team solved or what its solves are worth.
+        for (const [id, points] of Object.entries(teamClassic?.[0]?.itemPoints ?? {})) {
+          solvedRecords[id] = { points };
+        }
+      } else {
+        // No team: no fold read is needed for the records half — they are the
+        // same per-player hash this page already read for the Show-N lists, so a
+        // challenge they solved and an organizer has since deleted keeps its
+        // banked points in the ceiling.
+        for (const [id, solve] of Object.entries(viewerSolved)) {
+          solvedRecords[id] = { points: solve.points };
         }
       }
+      const reachable = classicReachableDenominator(classicChallenges, stories, teamSolved, solvedRecords);
+      classicReachableTotal = reachable.total;
+      classicReachableMaxPoints = reachable.max;
+      classicLockedCount = reachable.locked;
+      // Build the locked set for moduleItemsFor filtering (locked live steps
+      // only): every step ADR 60 eligibility keeps locked, even one the fold
+      // holds a banked solve for. A solve carried in from another team keeps
+      // its points in the counts and ceiling above, but it must not surface
+      // the step's title — hiding a locked step never drops its records.
+      if (stories.length > 0) {
+        const positions = storyPositions(stories, new Set(classicChallenges.map((c) => c.id)));
+        for (const pos of positions.values()) {
+          if (isLocked(pos, teamSolved)) {
+            classicLocked.add(pos.id);
+          }
+        }
+      }
+    } catch (err) {
+      classicReadFailed(err);
+      classicUnavailable = true;
     }
   }
 
@@ -330,9 +375,19 @@ export default async function ProfilePage({
     challengeCount,
     enabledMaxPoints: enabledTotals.maxPoints,
     secureDev: secureDevEnabled,
-    quiz: quizEnabled ? { total: quizTotal, questions: quizQuestions, maxPoints: quizMaxPoints, viewer: viewerQuiz } : undefined,
+    quiz: quizEnabled
+      ? {
+          total: quizTotal,
+          questions: quizQuestions ?? [],
+          maxPoints: quizMaxPoints,
+          viewer: viewerQuiz ?? { answered: {}, attempts: {} },
+          ...(quizUnavailable ? { unavailable: true as const } : {}),
+        }
+      : undefined,
     classic: classicEnabled
-      ? { total: classicTotal, challenges: classicChallenges, maxPoints: classicReachableMaxPoints, viewer: viewerClassic, locked: classicLocked, reachableTotal: classicReachableTotal, lockedCount: classicLockedCount }
+      ? classicUnavailable
+        ? { total: classicTotal, challenges: [], maxPoints: 0, viewer: { solved: {}, attempts: {} }, unavailable: true as const }
+        : { total: classicTotal, challenges: classicChallenges ?? [], maxPoints: classicReachableMaxPoints, viewer: viewerClassic ?? { solved: {}, attempts: {} }, locked: classicLocked, reachableTotal: classicReachableTotal, lockedCount: classicLockedCount }
       : undefined,
   };
 
@@ -340,19 +395,22 @@ export default async function ProfilePage({
   // rows beneath it: points banked on a challenge an organizer has since
   // deleted still count, and a live-catalogue ceiling alone renders
   // "870 of 850 pts available" (issue #330).
-  const maxPointsAllModules = maxPointsAcrossModules(moduleInput, profile?.points ?? 0);
+  // Null while the quiz or Jeopardy is unavailable: the ceiling is unknown,
+  // and the header then draws neither the bar nor its "of M" label.
+  const maxPointsAllModulesOrNull = maxPointsAcrossModules(moduleInput, profile?.points ?? 0);
+  const maxPointsAllModules = maxPointsAllModulesOrNull ?? 0;
   // Sources without per-challenge point data (lambda/upstash) report
   // maxPoints 0 — fall back to patched/total so the bar still means something.
   const progressPct =
     maxPointsAllModules > 0
-      ? Math.min(100, (netPoints / maxPointsAllModules) * 100)
+      ? Math.min(100, ((netPoints ?? 0) / maxPointsAllModules) * 100)
       : challengeCount > 0
         ? (patchedCount / challengeCount) * 100
         : 0;
   // Whichever numerator actually drove progressPct above — points when the
   // bar has point data, the patched count when it fell back — so the fill
   // floor triggers exactly when there is genuine nonzero progress to show.
-  const progressValue = maxPointsAllModules > 0 ? netPoints : patchedCount;
+  const progressValue = maxPointsAllModules > 0 ? (netPoints ?? 0) : patchedCount;
 
   const moduleProgress = buildModuleProgress(moduleInput);
   const classicOffBoard = offBoardClassicPoints(moduleInput);
@@ -366,14 +424,16 @@ export default async function ProfilePage({
     name: player.name,
     image: player.image,
     team: effectiveTeam,
-    points: netPoints,
+    points: netPoints ?? 0,
     patched: profile?.patched ?? 0,
     failed: profile?.failed ?? 0,
     total: profile?.total ?? 0,
     apps: appsRecord,
     updatedAt: profile?.updatedAt ?? null,
   };
-  const moduleBlocks = resolvedModules.filter((m) => moduleProgress[m.id]);
+  const unavailableModule = (id: string): boolean =>
+    (id === "quiz" && quizUnavailable) || (id === "classic" && classicUnavailable);
+  const moduleBlocks = resolvedModules.filter((m) => moduleProgress[m.id] || unavailableModule(m.id));
   // Header tiles, in enabled-module order. Each denominator is clamped to its
   // own numerator for the same reason every other one on this page is: a
   // deleted item leaves banked points and the count behind it.
@@ -386,12 +446,12 @@ export default async function ProfilePage({
       total: Math.max(challengeCount, patchedCount),
       accent: "#22c55e",
     },
-    quizEnabled && quizQuestions.length > 0 && {
+    quizEnabled && !quizUnavailable && quizQuestions !== null && quizQuestions.length > 0 && {
       unit: moduleUnit("quiz"),
       done: quizTotal?.answered ?? 0,
       total: Math.max(quizQuestions.length, quizTotal?.answered ?? 0),
     },
-    classicEnabled && classicChallenges.length > 0 && {
+    classicEnabled && !classicUnavailable && classicChallenges !== null && classicChallenges.length > 0 && {
       unit: moduleUnit("classic"),
       done: classicTotal?.solved ?? 0,
       total: Math.max(classicReachableTotal, classicTotal?.solved ?? 0),
@@ -460,23 +520,29 @@ export default async function ProfilePage({
               </span>
             )}
           </div>
-          <div className="mt-3 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/[0.06]">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#2563eb] to-[#14b8a6]"
-              style={fillStyle(progressPct, progressValue)}
-            />
-          </div>
-          {/* The bar says WHAT it measures — an unlabeled bar reads as
-              decoration, and its denominator (every enabled module's points)
-              is not guessable. Falls back to the same done/total pair the
-              percentage itself falls back to. */}
-          <p className="mt-1.5 font-mono text-[11px] tabular-nums text-muted">
-            {maxPointsAllModules > 0
-              ? `${netPoints.toLocaleString("en-US")} of ${maxPointsAllModules.toLocaleString("en-US")} pts available`
-              : challengeCount > 0
-                ? `${patchedCount} of ${challengeCount} done`
-                : null}
-          </p>
+          {maxPointsAllModulesOrNull === null || netPoints === null ? (
+            <p className="mt-3 text-xs text-muted">Event progress is unavailable right now.</p>
+          ) : (
+            <>
+              <div className="mt-3 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-white/[0.06]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#2563eb] to-[#14b8a6]"
+                  style={fillStyle(progressPct, progressValue)}
+                />
+              </div>
+              {/* The bar says WHAT it measures — an unlabeled bar reads as
+                  decoration, and its denominator (every enabled module's points)
+                  is not guessable. Falls back to the same done/total pair the
+                  percentage itself falls back to. */}
+              <p className="mt-1.5 font-mono text-[11px] tabular-nums text-muted">
+                {maxPointsAllModules > 0
+                  ? `${(netPoints ?? 0).toLocaleString("en-US")} of ${maxPointsAllModules.toLocaleString("en-US")} pts available`
+                  : challengeCount > 0
+                    ? `${patchedCount} of ${challengeCount} done`
+                    : null}
+              </p>
+            </>
+          )}
         </div>
         {/* One done/available stat per enabled module, each in its own
             vocabulary — see profile-stat-tiles.tsx for what it replaced. */}
@@ -528,6 +594,14 @@ export default async function ProfilePage({
       ) : (
         <div className="flex flex-col gap-4">
           {moduleBlocks.map((m) => {
+            if (unavailableModule(m.id)) {
+              return (
+                <div key={m.id} data-testid="module-block" className="ds-card rounded-lg border border-white/[0.06] bg-[#16162a] p-4">
+                  <p className="text-sm font-semibold text-white">{m.title}</p>
+                  <p className="mt-1 text-sm text-muted">Progress is unavailable right now. Try again shortly.</p>
+                </div>
+              );
+            }
             const summary = moduleRow(moduleProgress[m.id]!, moduleInput);
             const list = moduleItemsFor(m.id, moduleInput);
             const isSecureDev = moduleProgress[m.id]!.detail.kind === "secure-development";

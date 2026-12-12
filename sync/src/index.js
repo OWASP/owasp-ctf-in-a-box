@@ -3,7 +3,7 @@ import { fetchNewScoreComments } from "./github.js";
 import { hasScoreMarker, parseScoreComment } from "./parse.js";
 import { submitScore } from "./submit.js";
 import { loadState, markSeen, parseState, repoState, retireStateFile, seenKey } from "./state.js";
-import { makeRedis, SYNC_STATE_KEY } from "./redis.js";
+import { IncompatibleRedisError, makeRedis, SYNC_STATE_KEY } from "./redis.js";
 
 // Fail-safe wrapper: a broken deps.redis (whatever its origin) must never
 // reject the tick — a heartbeat that could not be written must not stop the
@@ -56,10 +56,12 @@ async function writeStatusSafely(redis, log, status) {
  * Held scores are released before the repos are polled, so they have their
  * own line (`release: …`) rather than a per-repo bucket:
  *
- *   - `released` is a held score the scorer has judged and that is gone from
- *     the hold: `accepted` (scored, counted in `ingested`), `refused` (the
+ *   - `released` is a held score that is gone from the hold: judged by the
+ *     scorer as `accepted` (scored, counted in `ingested`), `refused` (the
  *     scorer's final verdict on its comment time) or `rejected` (counted as
- *     dropped, like a rejected comment).
+ *     dropped, like a rejected comment), or `misfiled` (its target is not
+ *     the repo it was read from: never posted, counted as dropped, like the
+ *     comment pass's `invalid`).
  *   - `kept` stays held for a later tick: its author is unlinked, linked at
  *     or after the scoring close, behind a transient failure (`retried`), or
  *     the entry itself does not parse (`unreadable`, which no tick releases).
@@ -72,6 +74,15 @@ const freshTally = () => ({ ingested: 0, duplicate: 0, noMarker: 0, invalid: 0, 
  *  is neither is NOT a watermark: skipping on a junk epoch would silently lose
  *  every score, so it is treated as "no reset", the same direction
  *  `getResetAt` takes on a read error. */
+/** The cursor for a batch that stopped at a comment still to be read (a
+ *  failed submit, a stop): one second before it, so the next poll reads it
+ *  even if GitHub's `since` excludes the boundary. What the overlap re-reads
+ *  is already marked seen. */
+function oneSecondBefore(iso) {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms - 1000).toISOString() : iso;
+}
+
 function resetEpochMs(resetAt) {
   if (typeof resetAt !== "string" || resetAt === "") return null;
   const ms = /^\d+$/.test(resetAt) ? Number(resetAt) : Date.parse(resetAt);
@@ -104,7 +115,9 @@ export function linkAfterClose(link, endsAt) {
   return Number.isFinite(endMs) && (link.linkedAt ?? Infinity) >= endMs;
 }
 
-const freshRelease = () => ({ released: 0, accepted: 0, refused: 0, rejected: 0, kept: 0, retried: 0, unreadable: 0 });
+const KNOWN_TARGETS = Object.keys(REPO_NAMES);
+
+const freshRelease = () => ({ released: 0, accepted: 0, refused: 0, rejected: 0, misfiled: 0, kept: 0, retried: 0, unreadable: 0 });
 
 /**
  * Posts the scores held for PR authors who have since linked a kit account,
@@ -128,7 +141,43 @@ const freshRelease = () => ({ released: 0, accepted: 0, refused: 0, rejected: 0,
  * index or the window cannot be read; the caller logs that and polls anyway.
  * Logs carry counts and reasons, never a login, player id or PR.
  */
-export async function releaseHeldScores({ cfg, redis, fetchImpl = fetch, log = console.error, readWindow = () => redis.readScoringWindow(), targets = null }) {
+/** A score held for an unlinked PR author, or released once they link: what
+ *  an organizer reads when a player says "my PR scored but I have 0 points".
+ *  The container log line names only the target and the challenge count,
+ *  never the login, the PR or the comment, like every sync log line; the
+ *  login and the PR go to the admin-only activity log row, which /admin
+ *  shows next to Support's held scores. */
+async function recordHeldEvent(redis, log, kind, { login, player = null, target, pr, solved, why }) {
+  // Fail-open as a whole: the hold or release it describes has already
+  // happened, and a throw here would make the caller retry it.
+  try {
+    const n = Array.isArray(solved) ? solved.length : 0;
+    const count = `${n} challenge${n === 1 ? "" : "s"}`;
+    log(`${kind === "held" ? "hold" : "release"}: ${target}, ${count} (${why})`);
+    await redis.logActivity?.({
+      at: new Date().toISOString(),
+      type: kind === "held" ? "sd-held" : "sd-released",
+      userId: player,
+      login,
+      name: `@${login}`,
+      detail: `${target} PR #${pr}, ${count}: ${why}`,
+    });
+  } catch {
+    // Nothing to report through: the log itself may be what failed.
+  }
+}
+
+export async function releaseHeldScores({
+  cfg,
+  redis,
+  fetchImpl = fetch,
+  log = console.error,
+  readWindow = () => redis.readScoringWindow(),
+  targets = null,
+  // A SIGTERM: stop before the next author or entry. An entry already
+  // submitted finishes its release first, and the rest stay held.
+  shouldStop = () => false,
+}) {
   const counts = freshRelease();
   const enabled = targets ? new Set(targets) : null;
   const authors = await redis.heldAuthors();
@@ -136,6 +185,7 @@ export async function releaseHeldScores({ cfg, redis, fetchImpl = fetch, log = c
   const { endsAt } = await readWindow();
 
   for (const login of authors) {
+    if (shouldStop()) break;
     let entries = null;
     try {
       entries = await redis.heldFor(login);
@@ -156,6 +206,30 @@ export async function releaseHeldScores({ cfg, redis, fetchImpl = fetch, log = c
           counts.kept++;
           continue;
         }
+        // A held entry records the repo its comment was read from. One whose
+        // target is not that repo's is the misfiled score the comment pass
+        // refuses (it can have been held before that check existed): it leaves
+        // the hold as a drop and is never posted. An entry with no `repo`
+        // cannot be judged and is released as before.
+        // Its removal is handled per entry: a failure keeps this one entry
+        // for the next tick and leaves the author's other entries to go on.
+        if (typeof entry.repo === "string" && REPO_NAMES[entry.target] !== entry.repo) {
+          try {
+            await redis.releaseHeld(login, field);
+          } catch (err) {
+            counts.retried++;
+            counts.kept++;
+            log(`release: retrying next tick (${err.message})`);
+            continue;
+          }
+          counts.released++;
+          counts.misfiled++;
+          await recordHeldEvent(redis, log, "released", {
+            login, player: link.player, target: entry.target, pr: entry.pr, solved: entry.solved,
+            why: `dropped: ${entry.repo} cannot score target ${entry.target}`,
+          });
+          continue;
+        }
         if (enabled && !enabled.has(entry.target)) {
           counts.kept++;
           continue;
@@ -164,6 +238,10 @@ export async function releaseHeldScores({ cfg, redis, fetchImpl = fetch, log = c
       }
       ready.sort((a, b) => a.atMs - b.atMs || (a.field < b.field ? -1 : a.field > b.field ? 1 : 0));
       for (let i = 0; i < ready.length; i++) {
+        if (shouldStop()) {
+          counts.kept += ready.length - i;
+          break;
+        }
         const { field, entry } = ready[i];
         // Exactly the scorer's contract: `repo` is a display name for the
         // admin list and is not sent. `login` is the link just resolved: the
@@ -174,6 +252,8 @@ export async function releaseHeldScores({ cfg, redis, fetchImpl = fetch, log = c
           await redis.releaseHeld(login, field);
           counts.released++;
           counts[verdict.outcome]++;
+          const why = verdict.outcome === "accepted" ? "scored" : verdict.reason ? `${verdict.outcome}: ${verdict.reason}` : verdict.outcome;
+          await recordHeldEvent(redis, log, "released", { login, player: link.player, target, pr, solved, why });
         } catch (err) {
           counts.retried++;
           counts.kept += ready.length - i;
@@ -198,7 +278,11 @@ export async function releaseHeldScores({ cfg, redis, fetchImpl = fetch, log = c
 }
 
 export async function tick(cfg, state, deps = {}) {
-  const { fetchImpl = fetch, log = console.error, redis = null } = deps;
+  // `shouldStop` (a SIGTERM in main()) ends the tick at the next comment
+  // boundary: the comments handled so far are marked seen, and the cursor
+  // stops just before the first one not handled, as it does for a failed submit, so a
+  // stop neither drops a score nor re-reads one already handled.
+  const { fetchImpl = fetch, log = console.error, redis = null, shouldStop = () => false } = deps;
   // Every read below (freeze, targets, reset epoch, PR author links) is a
   // Redis read; main() refuses to start without a client, and a tick without
   // one must not guess.
@@ -277,10 +361,13 @@ export async function tick(cfg, state, deps = {}) {
   // the scorer first. A failure of the step itself leaves every held score in
   // place for the next tick and must not stop the poll.
   try {
-    const released = await releaseHeldScores({ cfg, redis, fetchImpl, log, readWindow, targets });
+    const released = await releaseHeldScores({ cfg, redis, fetchImpl, log, readWindow, targets, shouldStop });
     state.ingested += released.accepted;
     if (released.rejected > 0) {
       drop(`release: ${released.rejected} held score${released.rejected === 1 ? "" : "s"} rejected (4xx), dropped`, released.rejected);
+    }
+    if (released.misfiled > 0) {
+      drop(`release: ${released.misfiled} held score${released.misfiled === 1 ? "" : "s"} for a target other than its repo's, dropped`, released.misfiled);
     }
   } catch (err) {
     log(`release: skipped this tick (${err.message})`);
@@ -289,6 +376,7 @@ export async function tick(cfg, state, deps = {}) {
   let reposPolled = 0;
   let lastError = null;
   for (const target of targets) {
+    if (shouldStop()) break;
     reposPolled++;
     const repo = REPO_NAMES[target];
     const rs = repoState(state, repo);
@@ -309,6 +397,10 @@ export async function tick(cfg, state, deps = {}) {
     // the first failure, so next tick reads them again in order.
     const failedAuthors = new Set();
     for (const c of result.comments) {
+      if (shouldStop()) {
+        stopAt ??= c.updated_at;
+        break;
+      }
       // Keyed on the comment REVISION, not its id — the workflow upserts one
       // comment per target, so the id alone made a re-scored PR unreachable.
       if (!markSeen(rs, c.id, c.updated_at)) {
@@ -324,7 +416,11 @@ export async function tick(cfg, state, deps = {}) {
         tally.preReset++;
         continue;
       }
-      const payload = parseScoreComment(c.body, { targets });
+      // Parsed against every known target, not only the enabled ones, so a
+      // marker naming another target reaches the repo check below and is
+      // reported as misfiled rather than as unreadable. Whatever passes that
+      // check names this repo's target, which is enabled.
+      const payload = parseScoreComment(c.body, { targets: KNOWN_TARGETS });
       if (!payload) {
         // A marker that is PRESENT and unusable is a real loss — the workflow
         // meant to report a score and the poller cannot read it. A comment
@@ -335,6 +431,15 @@ export async function tick(cfg, state, deps = {}) {
         } else {
           tally.noMarker++;
         }
+        continue;
+      }
+      // The marker's target must be this repo's. Each repo's workflow names its
+      // own target, so a mismatch is a workflow copied into the wrong repo, and
+      // scoring it would credit another target's challenges. Final, like any
+      // other unusable marker: re-reading the comment cannot change it.
+      if (payload.target !== target) {
+        tally.invalid++;
+        drop(`submit ${repo}: comment ${c.id} scores target ${payload.target}, not ${target}, dropped`);
         continue;
       }
       // The verdict's own time: the judge's judgedAt, unless it is missing
@@ -371,7 +476,16 @@ export async function tick(cfg, state, deps = {}) {
             target: payload.target, solved: payload.solved, pr: payload.pr, sha: payload.sha, at, repo,
           });
           tally.held++;
-          log(`submit ${repo}#${payload.pr}: held (PR author not linked yet)`);
+          // A late link is a link, just one that cannot release the score, and
+          // a link with no recorded time counts as late (linkAfterClose): the
+          // admin row says which, so Support does not ask a linked player to
+          // link again, nor state a time nobody recorded.
+          const why = !link
+            ? "waiting for the author to link GitHub"
+            : link.linkedAt == null
+              ? "the author's GitHub link has no recorded time, so it counts as made after scoring closed"
+              : "the author linked GitHub at or after scoring closed";
+          await recordHeldEvent(redis, log, "held", { ...payload, login: authorKey, why });
           continue;
         }
         // An older score for the same author and target still held (its
@@ -389,7 +503,7 @@ export async function tick(cfg, state, deps = {}) {
             target: payload.target, solved: payload.solved, pr: payload.pr, sha: payload.sha, at, repo,
           });
           tally.held++;
-          log(`submit ${repo}#${payload.pr}: held (an older held score for this target goes first)`);
+          await recordHeldEvent(redis, log, "held", { ...payload, login: authorKey, why: "an older held score for this target goes first" });
           continue;
         }
         const player = link.player;
@@ -422,10 +536,13 @@ export async function tick(cfg, state, deps = {}) {
     const summary = summarize(repo, tally);
     if (summary) log(summary);
     // advance cursor to first failure or to full batch, reset etag if any failure
-    rs.since = stopAt ?? result.cursor.since;
+    rs.since = stopAt ? oneSecondBefore(stopAt) : result.cursor.since;
     rs.etag = stopAt ? null : result.cursor.etag;
   }
 
+  // A stopped tick skips the heartbeat: the cursor save that follows is what
+  // the stop grace period is budgeted for, and a stale heartbeat is harmless.
+  if (shouldStop()) return state;
   await writeStatusSafely(redis, log, {
     lastPollAt: nowIso(),
     ingested: state.ingested,
@@ -460,6 +577,12 @@ export async function main(deps = {}) {
     runTick = tick,
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
     exit = process.exit,
+    onStop = (fn) => {
+      process.once("SIGTERM", fn);
+      process.once("SIGINT", fn);
+    },
+    redisWaitMs = 2000,
+    redisWaitTries = 30,
   } = deps;
 
   let cfg;
@@ -476,11 +599,54 @@ export async function main(deps = {}) {
     return exit(1);
   }
 
-  try {
-    await redis.ensureCompatible();
-  } catch (err) {
-    logErr(`ctf-sync: Redis compatibility check failed: ${err.message}`);
-    return exit(1);
+  // One stop handler for the whole run, registered before the Redis wait and
+  // the state load: until the first tick there is nothing to save, so a stop
+  // then exits at once. After that, a stop during a tick ends it at its next
+  // comment (tick's `shouldStop`) and the loop saves the cursor; one between
+  // ticks exits at once if the cursor is saved, or retries the save first.
+  let starting = true;
+  let stopping = false;
+  let idle = false;
+  let saved = true;
+  let finalSave = null;
+  let saveAndExit = null;
+  onStop(() => {
+    if (stopping) return;
+    stopping = true;
+    if (starting || (idle && saved)) {
+      logErr("ctf-sync: stopping");
+      exit(0);
+      return;
+    }
+    if (!idle) return;
+    finalSave = saveAndExit();
+    // Awaited by the loop once its sleep returns; this only keeps the
+    // rejection from reading as unhandled before then.
+    finalSave.catch(() => {});
+  });
+
+  // A refusal (v1 data, an unknown schema) is final. Anything else is Redis
+  // not answering yet, usually srh still starting next to this container: wait
+  // it out with its own log line, so a slow start never reads like the v1-data
+  // refusal, and give up only after redisWaitTries.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await redis.ensureCompatible();
+      break;
+    } catch (err) {
+      if (err instanceof IncompatibleRedisError) {
+        logErr(`ctf-sync: Redis compatibility check failed: ${err.message}`);
+        return exit(1);
+      }
+      if (attempt >= redisWaitTries) {
+        logErr(`ctf-sync: Redis did not answer after ${attempt} tries: ${err.message}`);
+        return exit(1);
+      }
+      if (stopping) return;
+      if (attempt === 1 || attempt % 10 === 0) logErr(`ctf-sync: waiting for Redis (${err.message}), retrying`);
+      await sleep(redisWaitMs);
+      if (stopping) return;
+    }
   }
 
   // No static repo count here any more: which of the six targets get polled
@@ -496,20 +662,42 @@ export async function main(deps = {}) {
   const persist = async () => {
     try {
       await redis.writePollState(state);
+      return true;
     } catch (err) {
       // Not fatal: the in-memory state stays authoritative for this process
       // and the next tick writes again. Only a restart before a write lands
-      // rewinds the cursor to the last one that did, and the re-read that
-      // causes is idempotent (the scorer's HSETNX).
+      // rewinds the cursor to the last one that did; the re-read that causes
+      // counts no point twice, but can bring back a solve a per-contestant
+      // reset removed since (see loadDurableState).
       logErr(`ctf-sync: could not save poll state to Redis (${SYNC_STATE_KEY}): ${err.message} — retrying next tick`);
+      return false;
     }
   };
 
+  // There is no next tick to retry a failed save: try a few more times, or
+  // the next start resumes from the older cursor and re-reads from there.
+  saveAndExit = async () => {
+    // Two retries keep the whole stop inside sync's 120 s grace period
+    // (docker-compose.yml).
+    for (let i = 0; !saved && i < 2; i++) {
+      await sleep(1000);
+      saved = await persist();
+    }
+    logErr(saved ? "ctf-sync: stopping" : "ctf-sync: stopping; the last poll cursor was not saved");
+    return exit(0);
+  };
+  starting = false;
+  if (stopping) return saveAndExit();
+
   for (;;) {
-    await runTick(cfg, state, { redis });
-    await persist();
+    idle = false;
+    await runTick(cfg, state, { redis, shouldStop: () => stopping });
+    saved = await persist();
+    if (stopping) return saveAndExit();
+    idle = true;
     const jitter = cfg.pollIntervalMs * 0.2 * (2 * Math.random() - 1);
     await sleep(cfg.pollIntervalMs + jitter);
+    if (finalSave) return finalSave;
   }
 }
 

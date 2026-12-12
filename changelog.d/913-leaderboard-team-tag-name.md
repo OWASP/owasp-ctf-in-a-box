@@ -1,5 +1,5 @@
 - **Fixed: a contestant's team tag on the leaderboard shows the team's name
-  (#TBD).** The Individual view tagged each contestant with their team's
-  internal slug, so a renamed team kept its old name there and a name with
-  accented letters lost them. The tag now shows the name the Teams view
-  shows, and searching the Individual view matches it.
+  (#913).** On the Individual view, each contestant's tag shows the name the
+  Teams view shows, including after a rename and with accented letters, and
+  search matches that name. A long name is cut short with an ellipsis and
+  reads in full on hover.

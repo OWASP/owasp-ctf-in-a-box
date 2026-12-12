@@ -116,7 +116,10 @@ export function EntryRow({
             <div className="flex items-center gap-2">
               <span className="truncate font-mono font-medium text-white"><bdi>{entry.name}</bdi></span>
               {entry.team && (
-                <span className="flex-none rounded border border-white/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
+                <span
+                  className="max-w-[45%] flex-none truncate rounded border border-white/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400"
+                  title={teamName ?? entry.team}
+                >
                   <bdi>{teamName ?? entry.team}</bdi>
                 </span>
               )}

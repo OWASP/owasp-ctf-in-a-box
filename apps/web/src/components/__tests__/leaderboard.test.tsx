@@ -738,11 +738,28 @@ describe("a contestant row's team tag", () => {
     // Teams off, so the board opens on the Individual view.
     capabilities: { apps: false, teams: false, challenges: false },
   });
-  const tags = (html: string) => [...html.matchAll(/tracking-wide text-zinc-400"><bdi>([^<]+)<\/bdi>/g)].map((m) => m[1]);
+  const tagSpans = (html: string) =>
+    [...html.matchAll(/<span class="([^"]*tracking-wide text-zinc-400)" title="([^"]*)"><bdi>([^<]+)<\/bdi>/g)].map((m) => ({
+      classes: m[1].split(" "),
+      title: m[2],
+      text: m[3],
+    }));
+  const tags = (html: string) => tagSpans(html).map((t) => t.text);
 
   it("shows the team's display name, and the slug only for a team the board does not list", () => {
     const html = renderToStaticMarkup(<Leaderboard data={board()} viewerId={null} modules={MODULES} enabledApps={apps} />);
     expect(tags(html)).toEqual(["The Crimson Hackers", "Équipe Montréal", "ghost"]);
+  });
+
+  it("caps a long team name's width with an ellipsis and keeps the full name in its tooltip", () => {
+    const html = renderToStaticMarkup(<Leaderboard data={board()} viewerId={null} modules={MODULES} enabledApps={apps} />);
+    const spans = tagSpans(html);
+    expect(spans).toHaveLength(3);
+    for (const t of spans) {
+      expect(t.classes).toContain("truncate");
+      expect(t.classes).toContain("max-w-[45%]");
+      expect(t.title).toBe(t.text);
+    }
   });
 
   it("matches the search on the team's display name as well as its slug", () => {

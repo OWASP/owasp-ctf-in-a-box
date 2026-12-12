@@ -117,6 +117,11 @@ test("waitForApp: an HTTP error is not readiness", async (t) => {
   assert.equal(await waitForApp(app, { tries: 1, delayMs: 0 }), false);
 });
 
+test("waitForApp: a redirect is not readiness", async (t) => {
+  const app = await mockApp(t, (req, res) => res.writeHead(302, { Location: "/health" }).end());
+  assert.equal(await waitForApp(app, { tries: 1, delayMs: 0 }), false);
+});
+
 test("waitForApp: unreachable app exhausts its tries and reports down", async () => {
   assert.equal(await waitForApp("http://127.0.0.1:1", { tries: 1, delayMs: 0 }), false);
 });

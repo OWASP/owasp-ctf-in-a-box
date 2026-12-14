@@ -17,7 +17,7 @@ import type { AppMeta } from "@/lib/apps";
 import ScoreTimeChart from "@/components/score-time-chart";
 import { EntryRow } from "@/components/leaderboard-rows";
 import { TeamRow } from "@/components/leaderboard-team-row";
-import type { LeaderboardData } from "@/lib/leaderboard/types";
+import type { LeaderboardData, LeaderboardEntry } from "@/lib/leaderboard/types";
 
 // Re-exported from their own file (leaderboard-rows.tsx) so the tests and any
 // other caller keep importing them from here, where they have always lived.
@@ -142,6 +142,17 @@ export function NoMatch({ noun, query, onClear, boardEmpty }: { noun: string; qu
   );
 }
 
+/** Whether a contestant row matches the search box's `q` (already trimmed
+ *  and lowercased): by the player's name, their team's slug, or their team's
+ *  display name from `teamNames` (slug to name). An empty `q` matches every
+ *  row. Exported for direct testing. */
+export function entryMatches(e: Pick<LeaderboardEntry, "name" | "team">, q: string, teamNames: ReadonlyMap<string, string>): boolean {
+  if (q === "") return true;
+  if (e.name.toLowerCase().includes(q)) return true;
+  if (!e.team) return false;
+  return e.team.toLowerCase().includes(q) || (teamNames.get(e.team)?.toLowerCase().includes(q) ?? false);
+}
+
 /** The board: search, sort, view toggle, empty states and the rows
  *  themselves. Ordering and rendering only — `data` (including the
  *  `completable` denominator the contestant rows divide by) arrives already
@@ -213,10 +224,16 @@ export default function Leaderboard({
     [data.entries],
   );
 
+  // `entry.team` is the team's slug, which is fixed at creation: a rename
+  // changes only the name, and the slug drops non-ASCII letters. So the tag
+  // and the search read the name from the board's own team list, and fall
+  // back to the slug for a team the list does not carry.
+  const teamNames = useMemo(() => new Map(data.teams.map((t) => [t.slug, t.name])), [data.teams]);
+
   const visibleEntries = useMemo(() => {
     const q = query.trim().toLowerCase();
     return data.entries
-      .filter((e) => (q === "" ? true : e.name.toLowerCase().includes(q) || e.team?.toLowerCase().includes(q)))
+      .filter((e) => entryMatches(e, q, teamNames))
       .sort((a, b) => {
         // "points" IS the standing order (compareStanding: points, then items,
         // then earliest activity), so it follows the rank the fold stamped
@@ -225,7 +242,7 @@ export default function Leaderboard({
         // Same figure the column shows; ties keep the standing order.
         return completedCount(b) - completedCount(a) || a.rank - b.rank;
       });
-  }, [data.entries, query, sort]);
+  }, [data.entries, query, sort, teamNames]);
 
   const visibleTeams = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -397,6 +414,7 @@ export default function Leaderboard({
               <EntryRow
                 key={entry.playerId}
                 entry={entry}
+                teamName={entry.team ? (teamNames.get(entry.team) ?? entry.team) : null}
                 topPoints={topPoints}
                 isOwn={viewerId === entry.playerId}
                 isOpen={expanded === entry.playerId}

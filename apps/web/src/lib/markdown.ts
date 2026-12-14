@@ -60,8 +60,11 @@ function parseInline(src: string): MdInline[] {
 
   const PATTERNS: { re: RegExp; build: (m: RegExpExecArray) => MdInline | null }[] = [
     { re: /^`([^`]+)`/, build: (m) => ({ kind: "code", text: m[1] }) },
-    { re: /^\*\*([^*]+)\*\*/, build: (m) => ({ kind: "strong", children: parseInline(m[1]) }) },
-    { re: /^\*([^*]+)\*/, build: (m) => ({ kind: "em", children: parseInline(m[1]) }) },
+    // Emphasis needs non-space text right inside both markers, as CommonMark
+    // asks of an opening and closing `*`, so `p * q * r` and `2 ** 8 ** 2`
+    // keep their asterisks instead of italicising or bolding the middle term.
+    { re: /^\*\*([^*\s](?:[^*]*[^*\s])?)\*\*/, build: (m) => ({ kind: "strong", children: parseInline(m[1]) }) },
+    { re: /^\*([^*\s](?:[^*]*[^*\s])?)\*/, build: (m) => ({ kind: "em", children: parseInline(m[1]) }) },
     {
       // The destination allows one level of balanced parentheses, as
       // CommonMark does, so `Salt_(cryptography)` stays inside the URL

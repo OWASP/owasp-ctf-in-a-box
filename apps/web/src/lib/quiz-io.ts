@@ -17,20 +17,19 @@
 // form would also have accepted, or the two authoring paths disagree about
 // what is valid. If either of those changes, this must change with them.
 //
-// On top of that per-question mirror, a bundle carries two rules the
-// single-question path has no equivalent for, because a bundle must be
-// SELF-CONTAINED and is written by hand:
+// On top of that per-question mirror, a bundle has one additional rule
+// because it must be SELF-CONTAINED:
 //
 //   - No duplicate question ids within the file. A repeat would silently
 //     overwrite the earlier question AND inherit every answer already
 //     recorded against that id — never something to resolve with "last one
 //     wins".
-//   - No duplicate choice ids within one question. The admin form generates
-//     choice ids and so cannot produce this, which is exactly why the store
-//     never had to check: a hand-written file can. Two choices sharing an id
-//     make the radio group ambiguous and make `correct` unable to name one of
-//     them, so the question would be unanswerable in a way nothing downstream
-//     reports.
+//
+// Duplicate choice ids are rejected twice over: `upsertQuestion` refuses them
+// for a single question, and this validator refuses them for a bundle
+// (`importBundle` trusts its input, so the route runs `parseBundle` first).
+// Two choices sharing an id make the radio group ambiguous and make `correct`
+// unable to name one of them.
 //
 // The quiz's retry-gate settings (`quizMaxAttempts`, `quizRetryAfterMin`) are
 // deliberately NOT part of the bundle, matching classic's exclusion of

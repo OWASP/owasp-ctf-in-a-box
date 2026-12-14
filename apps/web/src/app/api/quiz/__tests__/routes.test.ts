@@ -516,6 +516,49 @@ describe("POST /api/admin/quiz", () => {
     expect(upsertQuestion).toHaveBeenCalledWith({ ...QUESTION, prompt: "2+2?" }, ["opt-right"]);
   });
 
+  it("trims surrounding whitespace from choice labels before storing", async () => {
+    upsertQuestion.mockResolvedValue(ADMIN_ROW);
+
+    const payload = {
+      ...CREATE_PAYLOAD,
+      choices: [
+        { id: "opt-wrong", label: "  Three  " },
+        { id: "opt-right", label: "  Four\t" },
+      ],
+    };
+
+    const res = await adminPOST(adminReq("POST", payload));
+
+    expect(res.status).toBe(200);
+    expect(upsertQuestion).toHaveBeenCalledWith(
+      {
+        ...QUESTION,
+        choices: [
+          { id: "opt-wrong", label: "Three" },
+          { id: "opt-right", label: "Four" },
+        ],
+      },
+      ["opt-right"],
+    );
+  });
+
+  it("returns 400 for a whitespace-only choice label", async () => {
+    upsertQuestion.mockResolvedValue(ADMIN_ROW);
+
+    const payload = {
+      ...CREATE_PAYLOAD,
+      choices: [
+        { id: "opt-wrong", label: "Three" },
+        { id: "opt-right", label: "   " },
+      ],
+    };
+
+    const res = await adminPOST(adminReq("POST", payload));
+
+    expect(res.status).toBe(400);
+    expect(upsertQuestion).not.toHaveBeenCalled();
+  });
+
   it("400 for a missing correct array", async () => {
     const { correct: _correct, ...withoutCorrect } = CREATE_PAYLOAD;
     void _correct;

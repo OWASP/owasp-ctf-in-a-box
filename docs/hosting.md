@@ -196,7 +196,8 @@ docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
 # 8. Provision the event org. Dry-run first, then for real:
 ./setup/ctf-setup.sh org --dry-run
 ./setup/ctf-setup.sh org
-#    org forks the targets, creates + protects the `ctf` branch, COMMITS
+#    org creates the Actions policy that lets ctf-score.yml run on public
+#    forks, forks the targets, creates + protects the `ctf` branch, COMMITS
 #    ctf-score.yml to each fork, disables inherited workflows, and mirrors
 #    SCORE_IMAGE into the org's GHCR. Finish the UI-ONLY steps it prints:
 #      (a) detach each fork from its fork network (Settings → Leave fork
@@ -240,6 +241,11 @@ also needs:
 
 - A GitHub org for the event — one free org per event. It becomes
   `GITHUB_ORG`: the org the forks live in and the poller reads.
+- An Actions policy on that org allowing `pull_request_target` for
+  `.github/workflows/ctf-score.yml`. GitHub blocks that event on public
+  repositories without one, and the forks go public at launch. `ctf-setup org`
+  creates it (a free org can); your `gh` login must be allowed to manage the
+  org's Actions policies.
 - `docker login ghcr.io` with a `write:packages` token. The `org` subcommand
   ends with `docker push ghcr.io/<org>/score:latest`, so it needs write access
   to your own org's packages.

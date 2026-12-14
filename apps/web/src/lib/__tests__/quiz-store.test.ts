@@ -266,6 +266,51 @@ describe("upsertQuestion", () => {
     expect(mocks.upstashPipeline).not.toHaveBeenCalled();
   });
 
+  it("rejects duplicate choice ids before touching Upstash", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: "OK" }, { result: "OK" }]);
+    await expect(
+      upsertQuestion(
+        {
+          id: "q1",
+          prompt: "?",
+          type: "single",
+          choices: [
+            { id: "a", label: "First" },
+            { id: "a", label: "Second" },
+          ],
+          points: 5,
+          order: 1,
+        },
+        ["a"],
+      ),
+    ).rejects.toMatchObject({
+      name: "QuizValidationError",
+      field: "choices",
+    });
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+  });
+
+  it("rejects a whitespace-only choice label before touching Upstash", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: "OK" }, { result: "OK" }]);
+    await expect(
+      upsertQuestion(
+        {
+          id: "q1",
+          prompt: "?",
+          type: "single",
+          choices: [{ id: "a", label: "   \t " }],
+          points: 5,
+          order: 1,
+        },
+        ["a"],
+      ),
+    ).rejects.toMatchObject({
+      name: "QuizValidationError",
+      field: "choices",
+    });
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+  });
+
   it("rejects a correct id that isn't among the question's choices", async () => {
     await expect(
       upsertQuestion(
@@ -771,6 +816,28 @@ describe("importBundle", () => {
     const [questionCmd, keyCmd] = mocks.upstashPipeline.mock.calls[1][0];
     expect(JSON.parse(questionCmd[3]).prompt).toBe("Which header?");
     expect(JSON.parse(keyCmd[3])).toEqual(["a", "b"]); // deduped and sorted
+  });
+
+  it("trims choice labels before storing them", async () => {
+    queueImport([]);
+
+    const paddedQuestion = {
+      ...bundleQuestion,
+      choices: [
+        { id: "b", label: "  B  " },
+        { id: "a", label: "  A  " },
+      ],
+    };
+
+    await importBundle({ version: 1, questions: [paddedQuestion] });
+
+    const [questionCmd] = mocks.upstashPipeline.mock.calls[1][0];
+    const storedQuestion = JSON.parse(questionCmd[3]);
+
+    expect(storedQuestion.choices).toEqual([
+      { id: "b", label: "B" },
+      { id: "a", label: "A" },
+    ]);
   });
 
   // The reason import is safe to run against a live quiz mid-event.

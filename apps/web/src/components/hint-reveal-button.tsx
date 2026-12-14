@@ -160,7 +160,7 @@ export default function HintRevealButton({
         {shown}
         {chargedCost !== null && (
           <span className="mt-1 block text-xs text-[#d4a017]/70">
-            −{chargedCost} pts spent{balance !== null && <> · {balance} pts left</>}
+            {hintPriceTag(chargedCost)} spent{balance !== null && <> · {balance} pts left</>}
           </span>
         )}
       </p>

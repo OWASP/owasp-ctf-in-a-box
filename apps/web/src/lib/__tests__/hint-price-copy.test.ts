@@ -55,4 +55,9 @@ describe("the challenge grid's hint price", () => {
     expect(src).not.toMatch(/Number\(data\.cost\)\s*\|\|/);
     expect(src).toMatch(/typeof data\.cost === "number"/);
   });
+
+  it("words the points spent on hints through hintPriceTag, so one point reads −1 pt", () => {
+    expect(src).toMatch(/\{hintPriceTag\(spent\)\} spent on hints/);
+    expect(src).not.toMatch(/−\{spent\} pts/);
+  });
 });

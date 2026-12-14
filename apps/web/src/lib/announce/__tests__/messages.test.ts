@@ -7,8 +7,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildFirstBloodMessage,
   buildLifecycleMessage,
+  buildReleaseMessage,
   buildTestMessage,
   escapeForDiscord,
+  RELEASE_ITEMS_MAX,
+  siteLink,
   type DiscordMessage,
 } from "@/lib/announce/messages";
 
@@ -18,6 +21,8 @@ const all = (): DiscordMessage[] => [
   buildLifecycleMessage({ kind: "launch", eventName: "E" }),
   buildLifecycleMessage({ kind: "pause", eventName: "E" }),
   buildLifecycleMessage({ kind: "resume", eventName: "E" }),
+  buildLifecycleMessage({ kind: "close", eventName: "E", url: "https://x/leaderboard" }),
+  buildReleaseMessage({ items: [{ title: "T", category: "Web", points: 100 }], lockedSteps: 1, boardUrl: "https://x/flags" }),
   buildLifecycleMessage({ kind: "milestone", eventName: "E", timeLeft: "1h 0m" }),
 ];
 
@@ -99,5 +104,54 @@ describe("escapeForDiscord", () => {
 
   it("leaves ordinary text (a normal team name) readable — no gratuitous escapes", () => {
     expect(escapeForDiscord("Team One")).toBe("Team One");
+  });
+});
+
+describe("release and close messages (#906)", () => {
+  it("names each open challenge and only counts locked story steps", () => {
+    const m = buildReleaseMessage({
+      items: [
+        { title: "Login bypass", category: "Web", points: 200 },
+        { title: "Weak RSA", category: "Crypto", points: 300 },
+      ],
+      lockedSteps: 2,
+      boardUrl: "https://ctf.example.org/flags",
+    });
+    const embed = m.embeds[0];
+    expect(embed.title).toBe("New challenges released");
+    expect(embed.url).toBe("https://ctf.example.org/flags");
+    expect(embed.description).toBe(
+      ["**Login bypass** · Web · 200 pts", "**Weak RSA** · Crypto · 300 pts", "+2 new story steps"].join("\n"),
+    );
+  });
+
+  it("a wave of one locked step is a single count and nothing else", () => {
+    const embed = buildReleaseMessage({ items: [], lockedSteps: 1 }).embeds[0];
+    expect(embed.title).toBe("New challenge released");
+    expect(embed.description).toBe("+1 new story step");
+    expect(embed.url).toBeUndefined();
+  });
+
+  it("caps a large wave and escapes organizer text", () => {
+    const items = Array.from({ length: RELEASE_ITEMS_MAX + 3 }, (_, i) => ({ title: `[x](https://evil) ${i}`, category: "@everyone", points: i }));
+    const description = buildReleaseMessage({ items, lockedSteps: 0 }).embeds[0].description ?? "";
+    expect(description.split("\n")).toHaveLength(RELEASE_ITEMS_MAX + 1);
+    expect(description).toContain("+3 more challenges");
+    expect(description).not.toContain("](https://");
+    expect(description).not.toContain("@everyone");
+  });
+
+  it("says scoring is closed and links the leaderboard", () => {
+    const embed = buildLifecycleMessage({ kind: "close", eventName: "Event", url: "https://x/leaderboard" }).embeds[0];
+    expect(embed.title).toBe("Scoring is closed");
+    expect(embed.description).toContain("leaderboard");
+    expect(embed.url).toBe("https://x/leaderboard");
+  });
+
+  it("builds site links only from an http(s) origin", () => {
+    expect(siteLink("https://ctf.example.org/some/path", "/leaderboard")).toBe("https://ctf.example.org/leaderboard");
+    expect(siteLink(undefined, "/flags")).toBeUndefined();
+    expect(siteLink("javascript:alert(1)", "/flags")).toBeUndefined();
+    expect(siteLink("not a url", "/flags")).toBeUndefined();
   });
 });

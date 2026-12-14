@@ -305,7 +305,7 @@ describe("preview POST", () => {
 
   it("refuses an unknown kind, and any kind outside the announcement set", async () => {
     expect((await PREVIEW(req("POST", { kind: "nope" }, "/api/admin/announcements/preview"))).status).toBe(400);
-    expect((await PREVIEW(req("POST", { kind: "release" }, "/api/admin/announcements/preview"))).status).toBe(400);
+    expect((await PREVIEW(req("POST", { kind: "leader" }, "/api/admin/announcements/preview"))).status).toBe(400);
     expect((await PREVIEW(req("POST", { kind: "daily" }, "/api/admin/announcements/preview"))).status).toBe(400);
   });
 

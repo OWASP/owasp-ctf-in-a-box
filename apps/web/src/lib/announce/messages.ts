@@ -38,6 +38,8 @@ const COLOR = {
   pause: 0xd4a017,
   resume: 0x22c55e,
   milestone: 0x2563eb,
+  release: 0x0ea5e9,
+  close: 0x64748b,
   test: 0x7c3aed,
 } as const;
 
@@ -106,9 +108,57 @@ export function buildFirstBloodMessage(input: FirstBloodInput): DiscordMessage {
   return msg(embed);
 }
 
-export type LifecycleKind = "launch" | "pause" | "resume" | "milestone";
+/** An absolute link to a page of the box, from BETTER_AUTH_URL's origin, or
+ *  undefined when that is missing or not http(s): an announcement carries no
+ *  link rather than a broken one. */
+export function siteLink(authUrl: string | null | undefined, path: string): string | undefined {
+  if (!authUrl) return undefined;
+  try {
+    const parsed = new URL(authUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+    return `${parsed.origin}${path}`;
+  } catch {
+    return undefined;
+  }
+}
 
-export type LifecycleInput = { kind: LifecycleKind; eventName: string; timeLeft?: string };
+/** One released challenge the whole channel may see: title, category and
+ *  points only. */
+export type ReleaseItem = { title: string; category: string; points: number };
+
+/** A wave of scheduled releases. `lockedSteps` is a COUNT, not a list: a
+ *  story step still locked for some team is released into the post as a
+ *  number only, so its title and points have no field to travel in. */
+export type ReleaseInput = { items: readonly ReleaseItem[]; lockedSteps: number; boardUrl?: string };
+
+/** The most challenges one release post names; the rest are counted. */
+export const RELEASE_ITEMS_MAX = 20;
+
+/** Challenges released: one post per wave, naming each open challenge and
+ *  counting the locked story steps. */
+export function buildReleaseMessage(input: ReleaseInput): DiscordMessage {
+  const shown = input.items.slice(0, RELEASE_ITEMS_MAX);
+  const lines = shown.map(
+    (item) => `**${escapeForDiscord(item.title, 80)}** · ${escapeForDiscord(item.category, 40)} · ${item.points} pts`,
+  );
+  const more = input.items.length - shown.length;
+  if (more > 0) lines.push(`+${more} more ${more === 1 ? "challenge" : "challenges"}`);
+  if (input.lockedSteps > 0) {
+    lines.push(`+${input.lockedSteps} new story ${input.lockedSteps === 1 ? "step" : "steps"}`);
+  }
+  const count = input.items.length + input.lockedSteps;
+  const embed: DiscordEmbed = {
+    title: count === 1 ? "New challenge released" : "New challenges released",
+    color: COLOR.release,
+    description: lines.join("\n"),
+  };
+  if (input.boardUrl) embed.url = input.boardUrl;
+  return msg(embed);
+}
+
+export type LifecycleKind = "launch" | "pause" | "resume" | "milestone" | "close";
+
+export type LifecycleInput = { kind: LifecycleKind; eventName: string; timeLeft?: string; url?: string };
 
 const LIFECYCLE_COPY: Record<LifecycleKind, { title: string; color: number; description: (e: string) => string }> = {
   launch: { title: "The event is live!", color: COLOR.launch, description: (e) => `${e} has started. Good luck and have fun!` },
@@ -116,6 +166,7 @@ const LIFECYCLE_COPY: Record<LifecycleKind, { title: string; color: number; desc
   resume: { title: "Scoring resumed", color: COLOR.resume, description: (e) => `Scoring for ${e} is back on. Go get 'em.` },
   milestone: { title: "Time check", color: COLOR.milestone, description: (e) => `Time remaining in ${e}:`,
   },
+  close: { title: "Scoring is closed", color: COLOR.close, description: (e) => `Scoring for ${e} is closed. The final standings are on the leaderboard.` },
 };
 
 /** Launch, pause/resume and the remaining-time check — one builder, the kind
@@ -123,9 +174,11 @@ const LIFECYCLE_COPY: Record<LifecycleKind, { title: string; color: number; desc
 export function buildLifecycleMessage(input: LifecycleInput): DiscordMessage {
   const copy = LIFECYCLE_COPY[input.kind];
   const event = escapeForDiscord(input.eventName, 80);
-  return msg({
+  const embed: DiscordEmbed = {
     title: copy.title,
     color: copy.color,
     description: input.timeLeft ? `${copy.description(event)} **${escapeForDiscord(input.timeLeft, 40)}**` : copy.description(event),
-  });
+  };
+  if (input.url) embed.url = input.url;
+  return msg(embed);
 }

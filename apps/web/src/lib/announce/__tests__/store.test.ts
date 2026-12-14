@@ -47,6 +47,7 @@ import {
   readReleaseClaims,
   readReleaseGate,
   readStatus,
+  RELEASE_NEXT_SCRIPT,
   RELEASE_SEED_SCRIPT,
   seedReleaseClaims,
   retryDue,
@@ -1153,23 +1154,41 @@ describe("release store (#906)", () => {
     expect(mocks.upstashPipeline).not.toHaveBeenCalled();
   });
 
-  it("seeds with the captured generation and release epoch, so a stale tick cannot seed", async () => {
+  it("seeds with the mode, the captured generation and release epoch, so a stale tick cannot seed", async () => {
     mocks.upstashEval.mockResolvedValueOnce(1);
-    await expect(seedReleaseClaims(["a:1", "b:2"], { webhookGeneration: 3, kindEpoch: 5 })).resolves.toBe(true);
+    await expect(seedReleaseClaims("init", ["a:1", "b:2"], { webhookGeneration: 3, kindEpoch: 5 })).resolves.toBe(true);
     const [script, keys, args] = mocks.upstashEval.mock.calls.at(-1)!;
     expect(script).toBe(RELEASE_SEED_SCRIPT);
     expect(keys).toEqual([ANNOUNCE_RELEASE_KEY, ANNOUNCE_RELEASE_SEEDED_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY, DISCORD_CONFIG_KEY]);
     expect(args[0]).toBe("3");
-    expect(args.slice(2)).toEqual(["epoch:release", "5", "a:1", "b:2"]);
+    expect(args.slice(2)).toEqual(["epoch:release", "5", "init", "a:1", "b:2"]);
     mocks.upstashEval.mockResolvedValueOnce(0);
-    await expect(seedReleaseClaims([], { webhookGeneration: 0, kindEpoch: 0 })).resolves.toBe(false);
+    await expect(seedReleaseClaims("silent", [], { webhookGeneration: 0, kindEpoch: 0 })).resolves.toBe(false);
+    expect(mocks.upstashEval.mock.calls.at(-1)?.[2][4]).toBe("silent");
   });
 
-  it("writes the next pack, and a failed write is only logged", async () => {
-    await writeReleaseNext("1:none");
-    expect(mocks.upstashPipeline.mock.calls.at(-1)?.[0]).toEqual([["SET", ANNOUNCE_RELEASE_NEXT_KEY, "1:none"]]);
-    mocks.upstashPipeline.mockRejectedValueOnce(new Error("down"));
-    await expect(writeReleaseNext("1:none")).resolves.toBeUndefined();
+  it("an init seed is refused once the marker exists; a silent one is not", () => {
+    expect(RELEASE_SEED_SCRIPT).toContain("if ARGV[5] == 'init' and redis.call('EXISTS', KEYS[2]) == 1 then return 0 end");
+  });
+
+  it("writes the next pack only through the generation- and epoch-fenced script; a failure is only logged", async () => {
+    await writeReleaseNext("1:none", { webhookGeneration: 4, kindEpoch: 2 });
+    const [script, keys, args] = mocks.upstashEval.mock.calls.at(-1)!;
+    expect(script).toBe(RELEASE_NEXT_SCRIPT);
+    expect(keys).toEqual([ANNOUNCE_RELEASE_NEXT_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY, DISCORD_CONFIG_KEY]);
+    expect(args).toEqual(["4", "epoch:release", "2", "1:none"]);
+    expect(mocks.upstashPipeline.mock.calls.flatMap(([cmds]) => cmds).some((c) => c[0] === "SET")).toBe(false);
+    mocks.upstashEval.mockRejectedValueOnce(new Error("down"));
+    await expect(writeReleaseNext("1:none", { webhookGeneration: 4, kindEpoch: 2 })).resolves.toBeUndefined();
+  });
+
+  it("claims a release wave all-or-nothing, and leaves the marks' claim as it was", async () => {
+    mocks.upstashEval.mockResolvedValue(1);
+    await claimLedgerFieldsAndEnqueue(ANNOUNCE_RELEASE_KEY, ["a:1", "b:1"], 0, "release", 0, "w", { embeds: [] }, undefined, true);
+    expect(mocks.upstashEval.mock.calls.at(-1)?.[2].at(-1)).toBe("all");
+    await claimLedgerFieldsAndEnqueue("ctf:announce:milestone", ["m:1"], 0, "milestone", 0, "m", { embeds: [] }, 5);
+    expect(mocks.upstashEval.mock.calls.at(-1)?.[2].at(-1)).toBe("0");
+    expect(CLAIM_LEDGER_AND_ENQUEUE_SCRIPT).toContain("if ARGV[9 + n] == 'all' then");
   });
 
   it("turning release off bumps its epoch and cancels its retained entries", async () => {

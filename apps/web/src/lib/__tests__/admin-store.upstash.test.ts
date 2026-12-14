@@ -280,7 +280,8 @@ describe.skipIf(!liveConfigured)("admin-store against a live SRH proxy", () => {
 
   it("RESET_SCRIPT clears the release claims, seed marker and next instant in the same step (#906)", async () => {
     const { RESET_SCRIPT } = await import("@/lib/admin-store");
-    const { upstashEval } = await import("@/lib/upstash");
+    const { assertPipelineOk, upstashEval } = await import("@/lib/upstash");
+    const ok = async (commands: (string | number)[][]) => assertPipelineOk(await upstashPipeline(commands), "fixture");
     const settingsKey = liveKey("admin", freshId("settings"));
     const auditKey = liveKey("admin", freshId("audit"));
     const pausesKey = liveKey("admin", freshId("pauses"));
@@ -290,7 +291,7 @@ describe.skipIf(!liveConfigured)("admin-store against a live SRH proxy", () => {
     const releaseKey = liveKey("announce", freshId("release"));
     const seededKey = liveKey("announce", freshId("release-seeded"));
     const nextKey = liveKey("announce", freshId("release-next"));
-    await upstashPipeline([
+    await ok([
       ["SET", generationKey, "4"],
       ["HSET", releaseKey, "web-1:1", "claimed"],
       ["SET", seededKey, "2026-12-20T10:00:00.000Z"],
@@ -301,7 +302,7 @@ describe.skipIf(!liveConfigured)("admin-store against a live SRH proxy", () => {
       [settingsKey, auditKey, pausesKey, generationKey, milestoneKey, firstKey, releaseKey, seededKey, nextKey],
       ["alice", "2026-10-01T00:00:00.000Z", "e1", "{}", 9],
     );
-    const [generation, release, seeded, next] = await upstashPipeline([
+    const [generation, release, seeded, next] = await ok([
       ["GET", generationKey],
       ["EXISTS", releaseKey],
       ["EXISTS", seededKey],
@@ -309,7 +310,7 @@ describe.skipIf(!liveConfigured)("admin-store against a live SRH proxy", () => {
     ]);
     expect(generation.result).toBe("5");
     expect([release.result, seeded.result, next.result].map(Number)).toEqual([0, 0, 0]);
-    await upstashPipeline([["DEL", settingsKey, auditKey, generationKey]]);
+    await ok([["DEL", settingsKey, auditKey, generationKey]]);
   });
 
   it("resetEvent wipes held SD scores and keeps the GitHub link records", async () => {

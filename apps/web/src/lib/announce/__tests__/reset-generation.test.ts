@@ -225,7 +225,7 @@ describe("reset and the webhook generation", () => {
     );
     expect(posted).toBe(false);
     expect(state.outbox.has("stale-wave")).toBe(false);
-    const seeded = await seedReleaseClaims(["web-1:1"], {
+    const seeded = await seedReleaseClaims("init", ["web-1:1"], {
       webhookGeneration: before.webhookGeneration,
       kindEpoch: before.kindEpochs.release,
     });

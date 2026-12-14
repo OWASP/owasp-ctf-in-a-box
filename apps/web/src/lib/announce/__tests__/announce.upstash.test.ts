@@ -18,7 +18,7 @@ import { RUN, liveConfigured, liveKey } from "@/lib/__tests__/live-redis";
 
 vi.mock("server-only", () => ({}));
 
-import { upstashEval, upstashPipeline } from "@/lib/upstash";
+import { assertPipelineOk, upstashEval, upstashPipeline } from "@/lib/upstash";
 import {
   CLAIM_LEDGER_AND_ENQUEUE_SCRIPT,
   OUTBOX_CLAIM_SCRIPT,
@@ -29,10 +29,15 @@ import {
   STATE_CAS_RECONCILE_SCRIPT,
   STATE_CAS_SCRIPT,
   CONFIG_PATCH_SCRIPT,
+  RELEASE_NEXT_SCRIPT,
   RELEASE_SEED_SCRIPT,
   WEBHOOK_CLEAR_SCRIPT,
   WEBHOOK_TARGET_SCRIPT,
 } from "@/lib/announce/store";
+
+/** A fixture pipeline that throws on any per-command error, so a setup
+ *  write that failed cannot leave an assertion passing on nothing. */
+const ok = async (commands: (string | number)[][]) => assertPipelineOk(await upstashPipeline(commands), "fixture");
 
 const STATE_KEY = liveKey("announce-cas", "state");
 const SEQ_KEY = liveKey("announce-cas", "seq");
@@ -574,7 +579,7 @@ describe.skipIf(!liveConfigured)("announce CAS + claims (live Redis)", () => {
     const lifecycleKey = liveKey("announce-release-wipe", "lifecycle");
     const configKey = liveKey("announce-release-wipe", "config");
     const seededKey = liveKey("announce-release-wipe", "seeded");
-    await upstashPipeline([
+    await ok([
       ["DEL", configKey, lifecycleKey, seededKey],
       ["SET", lifecycleKey, "v2|L1P0C0A0"],
       ["SET", seededKey, "2026-12-20T10:00:00.000Z"],
@@ -582,31 +587,32 @@ describe.skipIf(!liveConfigured)("announce CAS + claims (live Redis)", () => {
 
     // close off->on with launch and pause off: the frozen lifecycle baseline goes.
     expect(await upstashEval(CONFIG_PATCH_SCRIPT, [configKey, lifecycleKey, seededKey], ["1", "close", "1"])).toBe(1);
-    const [lifecycle, seededAfterClose] = await upstashPipeline([["GET", lifecycleKey], ["GET", seededKey]]);
+    const [lifecycle, seededAfterClose] = await ok([["GET", lifecycleKey], ["GET", seededKey]]);
     expect(lifecycle.result).toBeNull();
     expect(seededAfterClose.result).toBe("2026-12-20T10:00:00.000Z");
 
     // release off->on: the seed marker goes, so the next tick seeds silently.
     await upstashEval(CONFIG_PATCH_SCRIPT, [configKey, lifecycleKey, seededKey], ["1", "release", "1"]);
-    const [seededAfterOn] = await upstashPipeline([["GET", seededKey]]);
+    const [seededAfterOn] = await ok([["GET", seededKey]]);
     expect(seededAfterOn.result).toBeNull();
 
     // A save that finds release already on leaves a fresh seed alone.
-    await upstashPipeline([["SET", seededKey, "seeded"]]);
+    await ok([["SET", seededKey, "seeded"]]);
     await upstashEval(CONFIG_PATCH_SCRIPT, [configKey, lifecycleKey, seededKey], ["1", "release", "1"]);
-    const [seededAgain] = await upstashPipeline([["GET", seededKey]]);
+    const [seededAgain] = await ok([["GET", seededKey]]);
     expect(seededAgain.result).toBe("seeded");
 
-    await upstashPipeline([["DEL", configKey, lifecycleKey, seededKey]]);
+    await ok([["DEL", configKey, lifecycleKey, seededKey]]);
   });
 
-  it("RELEASE_SEED_SCRIPT claims silently and marks seeded only for the current generation and epoch (#906)", async () => {
+  it("RELEASE_SEED_SCRIPT seeds only for the current generation and epoch, and an init seed only once (#906)", async () => {
     const claimsKey = liveKey("announce-release-seed", "claims");
     const seededKey = liveKey("announce-release-seed", "seeded");
     const genKey = liveKey("announce-release-seed", "generation");
     const configKey = liveKey("announce-release-seed", "config");
-    await upstashPipeline([
-      ["DEL", claimsKey, seededKey, genKey, configKey],
+    const keys = [claimsKey, seededKey, genKey, configKey];
+    await ok([
+      ["DEL", ...keys],
       ["SET", genKey, "2"],
       ["HSET", configKey, "epoch:release", "1"],
       ["HSET", claimsKey, "a:1", "announced-earlier"],
@@ -614,20 +620,70 @@ describe.skipIf(!liveConfigured)("announce CAS + claims (live Redis)", () => {
     const at = "2026-12-20T10:00:00.000Z";
 
     // A tick that read the pre-reset generation, or a pre-disable epoch, writes nothing.
-    expect(await upstashEval(RELEASE_SEED_SCRIPT, [claimsKey, seededKey, genKey, configKey], ["1", at, "epoch:release", "1", "b:1"])).toBe(0);
-    expect(await upstashEval(RELEASE_SEED_SCRIPT, [claimsKey, seededKey, genKey, configKey], ["2", at, "epoch:release", "0", "b:1"])).toBe(0);
-    const [stale, staleSeed] = await upstashPipeline([["HEXISTS", claimsKey, "b:1"], ["GET", seededKey]]);
+    expect(await upstashEval(RELEASE_SEED_SCRIPT, keys, ["1", at, "epoch:release", "1", "init", "b:1"])).toBe(0);
+    expect(await upstashEval(RELEASE_SEED_SCRIPT, keys, ["2", at, "epoch:release", "0", "init", "b:1"])).toBe(0);
+    const [stale, staleSeed] = await ok([["HEXISTS", claimsKey, "b:1"], ["GET", seededKey]]);
     expect(Number(stale.result)).toBe(0);
     expect(staleSeed.result).toBeNull();
 
     // The current one claims without overwriting an existing claim, and marks seeded.
-    expect(await upstashEval(RELEASE_SEED_SCRIPT, [claimsKey, seededKey, genKey, configKey], ["2", at, "epoch:release", "1", "a:1", "b:1"])).toBe(1);
-    const [a, b, seeded] = await upstashPipeline([["HGET", claimsKey, "a:1"], ["HGET", claimsKey, "b:1"], ["GET", seededKey]]);
+    expect(await upstashEval(RELEASE_SEED_SCRIPT, keys, ["2", at, "epoch:release", "1", "init", "a:1", "b:1"])).toBe(1);
+    const [a, b, seeded] = await ok([["HGET", claimsKey, "a:1"], ["HGET", claimsKey, "b:1"], ["GET", seededKey]]);
     expect(a.result).toBe("announced-earlier");
     expect(b.result).toBe(at);
     expect(seeded.result).toBe(at);
 
-    await upstashPipeline([["DEL", claimsKey, seededKey, genKey, configKey]]);
+    // A second replica's init seed, taken after a release the first baseline
+    // did not see, is refused and claims nothing; a silent claim still lands.
+    expect(await upstashEval(RELEASE_SEED_SCRIPT, keys, ["2", at, "epoch:release", "1", "init", "c:1"])).toBe(0);
+    expect(await upstashEval(RELEASE_SEED_SCRIPT, keys, ["2", at, "epoch:release", "1", "silent", "d:1"])).toBe(1);
+    const [c, d] = await ok([["HEXISTS", claimsKey, "c:1"], ["HEXISTS", claimsKey, "d:1"]]);
+    expect([Number(c.result), Number(d.result)]).toEqual([0, 1]);
+
+    await ok([["DEL", ...keys]]);
+  });
+
+  it("RELEASE_NEXT_SCRIPT writes the next pack only for the current generation and epoch (#906)", async () => {
+    const nextKey = liveKey("announce-release-next", "next");
+    const genKey = liveKey("announce-release-next", "generation");
+    const configKey = liveKey("announce-release-next", "config");
+    const keys = [nextKey, genKey, configKey];
+    await ok([
+      ["DEL", ...keys],
+      ["SET", genKey, "2"],
+      ["HSET", configKey, "epoch:release", "1"],
+    ]);
+    expect(await upstashEval(RELEASE_NEXT_SCRIPT, keys, ["1", "epoch:release", "1", "0:none"])).toBe(0);
+    expect(await upstashEval(RELEASE_NEXT_SCRIPT, keys, ["2", "epoch:release", "0", "0:none"])).toBe(0);
+    const [stale] = await ok([["GET", nextKey]]);
+    expect(stale.result).toBeNull();
+    expect(await upstashEval(RELEASE_NEXT_SCRIPT, keys, ["2", "epoch:release", "1", "3:123"])).toBe(1);
+    const [fresh] = await ok([["GET", nextKey]]);
+    expect(fresh.result).toBe("3:123");
+    await ok([["DEL", ...keys]]);
+  });
+
+  it("CLAIM_LEDGER_AND_ENQUEUE_SCRIPT in 'all' mode claims nothing when any field is taken (#906)", async () => {
+    const ledgerKey = liveKey("announce-release-all", "ledger");
+    const outboxKey = liveKey("announce-release-all", "outbox");
+    const configKey = liveKey("announce-release-all", "config");
+    const genKey = liveKey("announce-release-all", "generation");
+    const keys = [ledgerKey, outboxKey, configKey, genKey];
+    await ok([
+      ["DEL", ...keys],
+      ["HSET", configKey, "release", "1"],
+      ["HSET", ledgerKey, "a:1", "claimed-by-another-replica"],
+    ]);
+    const claim = (id: string, fields: string[], mode: string[]) =>
+      upstashEval(CLAIM_LEDGER_AND_ENQUEUE_SCRIPT, keys, [
+        String(fields.length), "0", "2026-12-20T10:00:00.000Z", ...fields, id, "{}", "release", "epoch:release", "0", ...mode,
+      ]);
+    expect(await claim("overlap", ["a:1", "b:1"], ["all"])).toBe(0);
+    const [b, entry] = await ok([["HEXISTS", ledgerKey, "b:1"], ["HEXISTS", outboxKey, "overlap"]]);
+    expect([Number(b.result), Number(entry.result)]).toEqual([0, 0]);
+    // Without the mode (the marks), the new field is claimed as before.
+    expect(await claim("marks", ["a:1", "b:1"], [])).toBe(1);
+    await ok([["DEL", ...keys]]);
   });
 
   it("CONFIG_PATCH_SCRIPT never wipes on a save that does not touch lifecycle (interleaved saves)", async () => {

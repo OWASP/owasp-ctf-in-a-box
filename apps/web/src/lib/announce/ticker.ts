@@ -426,7 +426,9 @@ async function tickMilestones(config: DiscordFullConfig, settings: AdminSettings
  *  goes on (or after a reset) claims every release that already passed and
  *  posts none, and so does a release that passes while the event is not live
  *  (not launched, closed, or the Jeopardy board switched off), so none of
- *  them is announced later as if it were new.
+ *  them is announced later as if it were new. A release timed before the
+ *  scoring start is part of the board the launch opens, not a wave: it is
+ *  claimed silently even when the first tick to see it comes after launch.
  *
  *  Secret where the board is secret (ADR 60): a released story step that is
  *  locked for a team with no solves (any step after the first in the visible
@@ -450,16 +452,24 @@ async function tickReleases(config: DiscordFullConfig, settings: AdminSettings, 
     const live = snap.launched && !snap.closed && settings.enabledModuleIds?.includes("classic") === true;
     if (!gate.seeded || !live) {
       if (!gate.seeded || due.length > 0) {
-        if (!(await seedReleaseClaims(due.map((d) => d.field), captured))) return;
+        const mode = gate.seeded ? "silent" : "init";
+        if (!(await seedReleaseClaims(mode, due.map((d) => d.field), captured))) return;
       }
-      await writeReleaseNext(nextPack);
+      await writeReleaseNext(nextPack, captured);
       return;
     }
 
     const claimed = await readReleaseClaims(due.map((d) => d.field));
-    const fresh = due.filter((d) => !claimed.has(d.field));
+    const unclaimed = due.filter((d) => !claimed.has(d.field));
+    // Live now, so scoringStartsAt parses (isLaunched needs it to).
+    const startMs = Date.parse(settings.scoringStartsAt ?? "");
+    const preLaunch = unclaimed.filter((d) => d.atMs < startMs);
+    const fresh = unclaimed.filter((d) => !(d.atMs < startMs));
+    if (preLaunch.length > 0) {
+      if (!(await seedReleaseClaims("silent", preLaunch.map((d) => d.field), captured))) return;
+    }
     if (fresh.length === 0) {
-      await writeReleaseNext(nextPack);
+      await writeReleaseNext(nextPack, captured);
       return;
     }
 
@@ -479,12 +489,15 @@ async function tickReleases(config: DiscordFullConfig, settings: AdminSettings, 
       buildReleaseMessage({ items, lockedSteps, boardUrl: siteLink(process.env.BETTER_AUTH_URL, "/flags") }),
       ANNOUNCE_RELEASE_KEY,
       fresh.map((d) => d.field),
-      captured,
+      // All or nothing: the message names every challenge in it, so a wave
+      // overlapping one another replica already claimed must not post.
+      { ...captured, allOrNothing: true },
     );
-    // Not written: another replica won the wave, or the switch, its epoch or
-    // the generation moved since the config read. Either way the next tick
-    // looks again rather than skipping to the next instant.
-    if (written) await writeReleaseNext(nextPack);
+    // Not written: another replica claimed part or all of the wave, or the
+    // switch, its epoch or the generation moved since the config read.
+    // Either way the next tick reads the claims again rather than skipping
+    // to the next instant.
+    if (written) await writeReleaseNext(nextPack, captured);
   } catch (err) {
     console.error("[announce] release tick failed:", errorLabel(err));
   }

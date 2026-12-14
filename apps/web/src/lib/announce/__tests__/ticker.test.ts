@@ -685,7 +685,9 @@ describe("release tick", () => {
       rev: releaseState.rev,
     }));
     mocks.readReleaseClaims.mockImplementation(async (fields: string[]) => new Set(fields.filter((f) => releaseState.claims.has(f))));
-    mocks.seedReleaseClaims.mockImplementation(async (fields: string[]) => {
+    // RELEASE_SEED_SCRIPT: an init seed is refused once the marker exists.
+    mocks.seedReleaseClaims.mockImplementation(async (mode: string, fields: string[]) => {
+      if (mode === "init" && releaseState.seeded) return false;
       for (const f of fields) releaseState.claims.add(f);
       releaseState.seeded = true;
       return true;
@@ -693,12 +695,16 @@ describe("release tick", () => {
     mocks.writeReleaseNext.mockImplementation(async (pack: string) => {
       releaseState.nextPack = pack;
     });
-    // The claim script: wins if ANY field is new, like CLAIM_LEDGER_AND_ENQUEUE_SCRIPT.
-    mocks.enqueueLedgerAnnouncement.mockImplementation(async (_kind: string, _msg: unknown, _key: string, fields: string[]) => {
-      const won = fields.filter((f) => !releaseState.claims.has(f));
-      for (const f of won) releaseState.claims.add(f);
-      return won.length > 0;
-    });
+    // CLAIM_LEDGER_AND_ENQUEUE_SCRIPT: all-or-nothing when asked, else wins
+    // if ANY field is new.
+    mocks.enqueueLedgerAnnouncement.mockImplementation(
+      async (_kind: string, _msg: unknown, _key: string, fields: string[], captured: { allOrNothing?: boolean }) => {
+        if (captured.allOrNothing && fields.some((f) => releaseState.claims.has(f))) return false;
+        const won = fields.filter((f) => !releaseState.claims.has(f));
+        for (const f of won) releaseState.claims.add(f);
+        return won.length > 0;
+      },
+    );
     mocks.listStories.mockResolvedValue([]);
   });
 
@@ -735,6 +741,7 @@ describe("release tick", () => {
     mocks.readChallengeRecords.mockResolvedValue([released("wave-1a", 3_600_000), released("wave-1b", 3_600_000)]);
     await runAnnounceTick(T0);
     expect(mocks.seedReleaseClaims).toHaveBeenCalledWith(
+      "init",
       [field("wave-1a", 3_600_000), field("wave-1b", 3_600_000)],
       { webhookGeneration: 0, kindEpoch: 0 },
     );
@@ -749,7 +756,7 @@ describe("release tick", () => {
     releaseState.seeded = false;
     mocks.readChallengeRecords.mockResolvedValue([challenge("later", { enabled: false, releaseAt: new Date(T0 + 60_000).toISOString() })]);
     await runAnnounceTick(T0);
-    expect(mocks.seedReleaseClaims).toHaveBeenCalledWith([], expect.anything());
+    expect(mocks.seedReleaseClaims).toHaveBeenCalledWith("init", [], expect.anything());
     expect(releaseState.nextPack).toBe(encodeReleaseNext(0, T0 + 60_000));
     await runAnnounceTick(T0 + 60_000);
     expect(releaseCall()?.[3]).toEqual([releaseField("later", T0 + 60_000)]);
@@ -800,7 +807,7 @@ describe("release tick", () => {
     mocks.getAdminSettings.mockResolvedValue(liveSettings({ scoringStartsAt: null }));
     await runAnnounceTick(T0);
     expect(releaseCall()).toBeUndefined();
-    expect(mocks.seedReleaseClaims).toHaveBeenLastCalledWith([field("pre")], expect.anything());
+    expect(mocks.seedReleaseClaims).toHaveBeenLastCalledWith("silent", [field("pre")], expect.anything());
 
     releaseState.claims.clear();
     releaseState.nextPack = null;
@@ -824,6 +831,62 @@ describe("release tick", () => {
     await runAnnounceTick(T0);
     expect(mocks.readChallengeRecords).toHaveBeenCalledTimes(1);
     expect(releaseState.nextPack).toBe(encodeReleaseNext(1, null));
+  });
+
+  it("a second replica's late init seed is refused, so a release after the first baseline still posts", async () => {
+    // Replica A seeded at T0 before "late" released; replica B read "not
+    // seeded" earlier but runs its seed after the release.
+    releaseState.seeded = true;
+    mocks.readReleaseGate.mockResolvedValueOnce({ seeded: false, nextPack: null, rev: 0 });
+    mocks.readChallengeRecords.mockResolvedValue([released("late")]);
+    await runAnnounceTick(T0);
+    expect(mocks.seedReleaseClaims).toHaveBeenCalledWith("init", [field("late")], expect.anything());
+    expect(releaseState.claims.has(field("late"))).toBe(false);
+    expect(mocks.writeReleaseNext).not.toHaveBeenCalled();
+    // The next tick finds the pass seeded and posts the release.
+    await runAnnounceTick(T0 + 30_000);
+    expect(releaseCall()?.[3]).toEqual([field("late")]);
+  });
+
+  it("a release timed before the scoring start is claimed silently even when first seen after launch", async () => {
+    // Scoring starts at 11:00 (settings()); one release at 10:59:55, one at 11:00:30.
+    const start = Date.parse("2026-10-14T11:00:00Z");
+    mocks.readChallengeRecords.mockResolvedValue([released("before", T0 - (start - 5_000)), released("after", T0 - (start + 30_000))]);
+    await runAnnounceTick(T0);
+    expect(mocks.seedReleaseClaims).toHaveBeenCalledWith("silent", [releaseField("before", start - 5_000)], expect.anything());
+    expect(releaseCall()?.[3]).toEqual([releaseField("after", start + 30_000)]);
+    expect(releaseText()).not.toContain("Title of before");
+  });
+
+  it("asks for an all-or-nothing claim, and posts no overlap another replica already claimed", async () => {
+    mocks.readChallengeRecords.mockResolvedValue([released("a"), released("b")]);
+    // Another replica claims "a" between this tick's claim read and its claim.
+    mocks.readReleaseClaims.mockResolvedValueOnce(new Set());
+    releaseState.claims.add(field("a"));
+    await runAnnounceTick(T0);
+    expect(releaseCall()?.[4]).toMatchObject({ allOrNothing: true });
+    expect(releaseState.claims.has(field("b"))).toBe(false);
+    expect(mocks.writeReleaseNext).not.toHaveBeenCalled();
+    // The next tick reads the claims again and posts only "b".
+    await runAnnounceTick(T0 + 30_000);
+    const calls = mocks.enqueueLedgerAnnouncement.mock.calls.filter((c) => c[0] === "release");
+    expect(calls.at(-1)?.[3]).toEqual([field("b")]);
+    expect(JSON.stringify(calls.at(-1)?.[1])).not.toContain("Title of a");
+  });
+
+  it("writes the next pack with the generation and epoch it read", async () => {
+    mocks.getAnnounceConfig.mockResolvedValue(
+      config({ release: true, webhookGeneration: 3, kindEpochs: { "first-blood": 0, launch: 0, pause: 0, resume: 0, milestone: 0, release: 2, close: 0 } }),
+    );
+    mocks.readChallengeRecords.mockResolvedValue([]);
+    await runAnnounceTick(T0);
+    expect(mocks.writeReleaseNext).toHaveBeenCalledWith(encodeReleaseNext(0, null), { webhookGeneration: 3, kindEpoch: 2 });
+    // The seed path writes through the same fence.
+    mocks.writeReleaseNext.mockClear();
+    releaseState.seeded = false;
+    releaseState.nextPack = null;
+    await runAnnounceTick(T0);
+    expect(mocks.writeReleaseNext).toHaveBeenCalledWith(encodeReleaseNext(0, null), { webhookGeneration: 3, kindEpoch: 2 });
   });
 
   it("with the release switch off, reads no release state and no challenge", async () => {

@@ -193,19 +193,19 @@ export function releaseField(challengeId: string, releaseAtMs: number): string {
 
 /** Which scheduled records have released by `nowMs` (the same
  *  `nowMs >= releaseAt` rule as classic-release.ts, so the instant itself is
- *  released), each with its claim field, and the earliest release instant
+ *  released), each with its claim field and instant, and the earliest release instant
  *  still in the future (null when none is scheduled). */
 export function releaseSchedule<T extends ReleaseRecord>(
   records: readonly T[],
   nowMs: number,
-): { due: { record: T; field: string }[]; nextAtMs: number | null } {
-  const due: { record: T; field: string }[] = [];
+): { due: { record: T; field: string; atMs: number }[]; nextAtMs: number | null } {
+  const due: { record: T; field: string; atMs: number }[] = [];
   let nextAtMs: number | null = null;
   for (const record of records) {
     if (record.enabled !== false || typeof record.releaseAt !== "string") continue;
     const ms = Date.parse(record.releaseAt);
     if (!Number.isFinite(ms)) continue;
-    if (ms <= nowMs) due.push({ record, field: releaseField(record.id, ms) });
+    if (ms <= nowMs) due.push({ record, field: releaseField(record.id, ms), atMs: ms });
     else if (nextAtMs === null || ms < nextAtMs) nextAtMs = ms;
   }
   return { due, nextAtMs };

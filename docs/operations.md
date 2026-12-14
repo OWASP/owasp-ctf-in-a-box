@@ -1180,8 +1180,9 @@ and schedule state the box already uses, once every 30 seconds while armed
 (and much less often while idle). Launch posts at the scoring start. Freezing
 a live event posts the pause, and **reopening while still frozen** — extending
 or moving the scoring window without un-freezing — is not a new edge. Closing
-at **Scoring closes** is deliberately not announced (there is nothing to
-resume) and it silences the remaining-time checks. One freeze that spans the
+at **Scoring closes** is never announced as a pause (there is nothing to
+resume); with **Scoring closed** switched on it posts "Scoring is closed"
+instead, and either way it silences the remaining-time checks. One freeze that spans the
 close and a later extension is still one announced pause.
 
 **Enabling announcements shortly before launch is the intended way to start.**
@@ -1191,10 +1192,11 @@ the first observation. Enabling after launch is likewise silent until the
 next real edge.
 
 **The master reset clears `ctf:announce:*`.** That is the announcer's run
-state — the first-blood and time-mark claims, the observed lifecycle pack, the
-outbox, leases and the delivery status — so a reset event starts silent: no
-old launch is replayed, a fresh first blood is claimable again, and retained
-posts are cancelled. The webhook and the per-kind switches/marks live outside
+state — the first-blood, time-mark and release claims, the release seed
+marker, the observed lifecycle pack, the outbox, leases and the delivery
+status — so a reset event starts silent: no old launch or release wave is
+replayed, a fresh first blood is claimable again, and retained posts are
+cancelled. The webhook and the per-kind switches/marks live outside
 that prefix and **survive the reset**, like the event's other organizer-set
 things. The reset also advances the webhook generation, so a pre-reset entry that
 no sender had already claimed cannot be delivered afterwards.

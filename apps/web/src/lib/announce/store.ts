@@ -465,7 +465,14 @@ export async function readLedgerField(ledgerKey: string, field: string): Promise
  *  before any field is claimed, so a disabled/stale producer writes neither
  *  a claim nor an entry; if another replica already owns every field, no
  *  entry is written either. This is what makes "exactly one announcement
- *  per claimable event" survive a crash between claim and enqueue. */
+ *  per claimable event" survive a crash between claim and enqueue.
+ *
+ *  ARGV[9 + n] = 'all' makes the claim all-or-nothing: if ANY field is
+ *  already claimed, nothing is claimed and no entry is written. A release
+ *  wave lists every challenge it claims, so a wave that overlaps one another
+ *  replica already posted must not post the overlap again; its caller reads
+ *  the claims afresh on the next tick. Without it (the marks) every crossed
+ *  mark is claimed and one post goes out if any was new. */
 export const CLAIM_LEDGER_AND_ENQUEUE_SCRIPT = `
 local n = tonumber(ARGV[1])
 local captured = ARGV[2]
@@ -477,6 +484,11 @@ if captured ~= '' then
   if current ~= captured then return 0 end
 end
 local at = ARGV[3]
+if ARGV[9 + n] == 'all' then
+  for i = 1, n do
+    if redis.call('HEXISTS', KEYS[1], ARGV[3 + i]) == 1 then return 0 end
+  end
+end
 local won = 0
 for i = 1, n do
   if redis.call('HSETNX', KEYS[1], ARGV[3 + i], at) == 1 then won = won + 1 end
@@ -495,6 +507,7 @@ export async function claimLedgerFieldsAndEnqueue(
   id: string,
   payload: unknown,
   expiresAt?: number,
+  allOrNothing = false,
 ): Promise<boolean> {
   if (fields.length === 0) return false;
   const entry: OutboxEntry = {
@@ -521,6 +534,7 @@ export async function claimLedgerFieldsAndEnqueue(
         KIND_SWITCH_FIELDS[kind],
         KIND_EPOCH_FIELDS[kind],
         String(kindEpoch),
+        ...(allOrNothing ? ["all"] : []),
       ],
     );
     return res === 1;
@@ -567,21 +581,27 @@ export async function readReleaseClaims(fields: readonly string[]): Promise<Set<
 }
 
 /** Claims release fields WITHOUT an announcement and marks the pass seeded,
- *  in one atomic step. Used for the first observation after the switch goes
- *  on (or after a reset), and for releases that pass while the event is not
- *  live: they are recorded so no later tick posts them. The same generation
- *  and switch-epoch checks as CLAIM_LEDGER_AND_ENQUEUE_SCRIPT, so a tick that
- *  read its state before a reset or a switch off/on cannot seed the new
- *  baseline from it.
+ *  in one atomic step. Two modes:
+ *  - `init`, the first observation after the switch goes on (or after a
+ *    reset): refused when the marker already exists, so of two replicas that
+ *    both read "not seeded" only the first baseline counts. A later one,
+ *    taken after a release the first did not see, would otherwise claim that
+ *    release silently although the baseline predates it.
+ *  - `silent`, releases that pass while the event is not live (or before
+ *    launch): recorded on a seeded pass so no later tick posts them.
+ *  The same generation and switch-epoch checks as
+ *  CLAIM_LEDGER_AND_ENQUEUE_SCRIPT, so a tick that read its state before a
+ *  reset or a switch off/on cannot write the new baseline from it.
  *  KEYS: [1]=release claims [2]=seeded marker [3]=webhook generation [4]=config
  *  ARGV: [1]=captured generation [2]=at [3]=epoch field [4]=captured epoch
- *        [5..]=fields */
+ *        [5]=mode ('init' | 'silent') [6..]=fields */
 export const RELEASE_SEED_SCRIPT = `
 local current = redis.call('GET', KEYS[3]) or '0'
 if current ~= ARGV[1] then return 0 end
 local epoch = tonumber(redis.call('HGET', KEYS[4], ARGV[3])) or 0
 if epoch ~= tonumber(ARGV[4]) then return 0 end
-for i = 5, #ARGV do
+if ARGV[5] == 'init' and redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+for i = 6, #ARGV do
   redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[2])
 end
 redis.call('SET', KEYS[2], ARGV[2])
@@ -592,23 +612,54 @@ return 1
  *  the ticker, which then leaves the next instant unwritten so the following
  *  tick tries again. */
 export async function seedReleaseClaims(
+  mode: "init" | "silent",
   fields: readonly string[],
   captured: { webhookGeneration: number; kindEpoch: number },
 ): Promise<boolean> {
   const res = await upstashEval(
     RELEASE_SEED_SCRIPT,
     [ANNOUNCE_RELEASE_KEY, ANNOUNCE_RELEASE_SEEDED_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY, DISCORD_CONFIG_KEY],
-    [String(captured.webhookGeneration), new Date().toISOString(), KIND_EPOCH_FIELDS.release, String(captured.kindEpoch), ...fields],
+    [
+      String(captured.webhookGeneration),
+      new Date().toISOString(),
+      KIND_EPOCH_FIELDS.release,
+      String(captured.kindEpoch),
+      mode,
+      ...fields,
+    ],
   );
   return res === 1;
 }
 
-/** Stores the next-release pack (detect.ts encodeReleaseNext). Best effort:
- *  a failed write only means the next tick reads the challenges again. */
-export async function writeReleaseNext(pack: string): Promise<void> {
+/** Writes the next-release pack only if the generation and the release
+ *  epoch are still the ones the tick read. A tick that read the previous
+ *  event (or a switch state since turned off and on) and wrote its pack after
+ *  the reset or the re-enable would otherwise park the new event's release
+ *  pass on a stale "nothing until …".
+ *  KEYS: [1]=next pack [2]=webhook generation [3]=config
+ *  ARGV: [1]=captured generation [2]=epoch field [3]=captured epoch [4]=pack */
+export const RELEASE_NEXT_SCRIPT = `
+local current = redis.call('GET', KEYS[2]) or '0'
+if current ~= ARGV[1] then return 0 end
+local epoch = tonumber(redis.call('HGET', KEYS[3], ARGV[2])) or 0
+if epoch ~= tonumber(ARGV[3]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[4])
+return 1
+`;
+
+/** Stores the next-release pack (detect.ts encodeReleaseNext) through
+ *  RELEASE_NEXT_SCRIPT. Best effort: a failed or refused write only means the
+ *  next tick reads the challenges again. */
+export async function writeReleaseNext(
+  pack: string,
+  captured: { webhookGeneration: number; kindEpoch: number },
+): Promise<void> {
   try {
-    const [res] = await upstashPipeline([["SET", ANNOUNCE_RELEASE_NEXT_KEY, pack]]);
-    if (res.error) throw new Error(res.error);
+    await upstashEval(
+      RELEASE_NEXT_SCRIPT,
+      [ANNOUNCE_RELEASE_NEXT_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY, DISCORD_CONFIG_KEY],
+      [String(captured.webhookGeneration), KIND_EPOCH_FIELDS.release, String(captured.kindEpoch), pack],
+    );
   } catch (err) {
     console.error("[announce] release next write failed:", adminErrorLabel(err));
   }

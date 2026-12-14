@@ -865,37 +865,43 @@ export default function AdminSupportTab({
             </button>
             {result?.id === "delete" && result.tone === "err" && <SupportResultLine result={result} id="delete" />}
 
-            {detail.team && !detail.team.isCaptain && (
-              <button
-                type="button"
-                disabled={pending}
-                className={DANGER}
-                onClick={() => {
-                  const c = removeFromTeamConfirm(detail);
-                  setConfirm({
-                    title: c.title,
-                    danger: true,
-                    confirmLabel: "Remove from team",
-                    body: <>{c.idLine} Their progress is kept — only the membership goes.</>,
-                    onConfirm: () =>
-                      run(
-                        "remove-member",
-                        () =>
-                          fetch("/api/admin/ops/team", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: playerActionBody(detail, { slug: detail.team?.slug, action: "remove-member" }),
-                          }),
-                        () => `Removed ${detail.name} from ${detail.team?.slug}.`,
-                        refresh,
-                      ),
-                  });
-                }}
-              >
-                Remove from team
-              </button>
+            {/* Own row: refresh drops the button once the player has no team,
+                and the result has to stay without sliding next to Delete. */}
+            {((detail.team && !detail.team.isCaptain) || result?.id === "remove-member") && (
+              <div className="flex w-full flex-wrap items-center gap-2">
+                {detail.team && !detail.team.isCaptain && (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    className={DANGER}
+                    onClick={() => {
+                      const c = removeFromTeamConfirm(detail);
+                      setConfirm({
+                        title: c.title,
+                        danger: true,
+                        confirmLabel: "Remove from team",
+                        body: <>{c.idLine} Their progress is kept — only the membership goes.</>,
+                        onConfirm: () =>
+                          run(
+                            "remove-member",
+                            () =>
+                              fetch("/api/admin/ops/team", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: playerActionBody(detail, { slug: detail.team?.slug, action: "remove-member" }),
+                              }),
+                            () => `Removed ${detail.name} from ${detail.team?.slug}.`,
+                            refresh,
+                          ),
+                      });
+                    }}
+                  >
+                    Remove from team
+                  </button>
+                )}
+                <SupportResultLine result={result} id="remove-member" />
+              </div>
             )}
-            <SupportResultLine result={result} id="remove-member" />
           </div>
 
           {/* The way back for a player who left after registration

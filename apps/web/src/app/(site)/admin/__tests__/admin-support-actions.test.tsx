@@ -282,11 +282,36 @@ describe("action results that outlive their control", () => {
       return json(detail);
     });
     vi.stubGlobal("fetch", fetchMock);
-    const confirms = await pickOcto();
-    fireEvent.click(screen.getByRole("button", { name: "Delete contestant" }));
-    await act(async () => {
-      await confirms.at(-1)!.onConfirm();
-    });
+    render(<WithConfirm />);
+    fireEvent.change(screen.getByLabelText("Name or GitHub login"), { target: { value: "octo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByRole("button", { name: /octocat/ }));
+    await screen.findByRole("button", { name: "Delete contestant" });
+
+    const deletes = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "DELETE").length;
+
+    /** The dialog's own Delete, enabled only once `name` is typed. A click
+     *  before that must not be what the assertion relies on: fireEvent fires
+     *  onClick on a disabled button. */
+    async function confirmDelete(name: string) {
+      const before = deletes();
+      fireEvent.click(screen.getByRole("button", { name: "Delete contestant" }));
+      const dialog = await screen.findByRole("dialog");
+      const confirm = () => within(dialog).getByRole("button", { name: "Delete contestant" }) as HTMLButtonElement;
+      expect(confirm().disabled).toBe(true);
+      expect(deletes()).toBe(before);
+      fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "not-octocat" } });
+      expect(confirm().disabled).toBe(true);
+      expect(deletes()).toBe(before);
+      fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: name } });
+      expect(confirm().disabled).toBe(false);
+      await act(async () => {
+        fireEvent.click(confirm());
+      });
+      expect(deletes()).toBe(before + 1);
+    }
+
+    await confirmDelete("octocat");
     const failure = await screen.findByText("They captain a team");
     const deleter = screen.getByRole("button", { name: "Delete contestant" });
     expect(deleter.parentElement?.contains(failure)).toBe(true);
@@ -299,13 +324,42 @@ describe("action results that outlive their control", () => {
       if (String(url).startsWith("/api/admin/adjustments")) return json({ adjustments: [] });
       return json(detail);
     });
-    fireEvent.click(screen.getByRole("button", { name: "Delete contestant" }));
-    await act(async () => {
-      await confirms.at(-1)!.onConfirm();
-    });
+    await confirmDelete("octocat");
     const success = await screen.findByText("Deleted octocat.");
     expect(screen.queryByRole("button", { name: "Delete contestant" })).toBeNull();
     expect(screen.getByLabelText("Name or GitHub login").parentElement?.contains(success)).toBe(true);
+  });
+
+  it("keeps a team removal's result on its own row after the player leaves the team", async () => {
+    const member: UserDetail = {
+      ...detail,
+      team: { slug: "red-team", name: "Red Team", captain: "someone", isCaptain: false, joinedAt: null },
+    };
+    let removed = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST" && String(url).includes("/api/admin/ops/team")) {
+          removed = true;
+          return json({});
+        }
+        if (String(url).startsWith("/api/admin/players")) return json({ players: [{ id: OCTO, name: "octocat", image: null }] });
+        if (String(url).startsWith("/api/admin/sd/held")) return json({ entries: [] });
+        if (String(url).startsWith("/api/admin/adjustments")) return json({ adjustments: [] });
+        if (String(url).startsWith("/api/admin/ops/user")) return json(removed ? { ...member, team: null } : member);
+        return json(member);
+      }),
+    );
+    const confirms = await pickOcto();
+    fireEvent.click(screen.getByRole("button", { name: "Remove from team" }));
+    await act(async () => {
+      await confirms.at(-1)!.onConfirm();
+    });
+    const line = await screen.findByText("Removed octocat from red-team.");
+    const deleter = screen.getByRole("button", { name: "Delete contestant" });
+    expect(screen.queryByRole("button", { name: "Remove from team" })).toBeNull();
+    expect(line.parentElement).not.toBe(deleter.parentElement);
+    expect(line.parentElement?.contains(deleter)).toBe(false);
   });
 
   it("drops an adjustment result that lands after a later action", async () => {

@@ -15,10 +15,12 @@ overrides:
   # exact, per the repo's pinned-dependencies rule, and scoped to major 10 so
   # eslint's own 3.x copy (outside the vulnerable range) is untouched. The fix
   # is a new major, so no dependant's range reaches it and Dependabot cannot
-  # bump it. GHSA-g3hv-75wg-m249. Drop once every dependant that resolves
+  # bump it: raising this pin is a manual change. GHSA-g3hv-75wg-m249,
+  # GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4; 11.0.10 is the floor that clears
+  # every advisory known for 11.x. Drop once every dependant that resolves
   # minimatch@10 (today typescript-estree, ^10.2.2) has a range starting at or
-  # above 11.0.1.
-  "minimatch@10": "11.0.1"
+  # above that floor.
+  "minimatch@10": "11.0.13"
   # Security pin for vite's launch-editor (vitest → vite; only tests load it,
   # though the runtime image copies the whole node_modules): exact on both
   # sides, per the repo's pinned-dependencies rule, and keyed to the one

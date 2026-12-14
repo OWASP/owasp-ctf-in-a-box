@@ -10,6 +10,7 @@
 // and throw at init.
 import type { ModuleDef } from "@/lib/modules";
 import { DOCS_URL, SCORING_BRANCH, SECURE_AGENT_PLAYBOOK_URL } from "@/lib/module-urls";
+import { hintPricePhrase } from "@/lib/hint-defaults";
 
 export const SECURE_DEVELOPMENT_DEF: ModuleDef = {
   id: "secure-development",
@@ -343,7 +344,10 @@ git push -u origin fix/<short-description>`,
       },
       {
         q: "Are there hints?",
-        a: `Some challenges offer one on your profile. Revealing a hint costs ${ctx.hintCost} points off your total, applied as soon as you reveal it, so save them for a challenge you're genuinely stuck on.`,
+        a:
+          ctx.hintCost === 0
+            ? "Some challenges offer one on your profile. Hints are free at this event, so revealing one costs you nothing."
+            : `Some challenges offer one on your profile. Revealing a hint costs ${hintPricePhrase(ctx.hintCost)} off your total, applied as soon as you reveal it, so save them for a challenge you're genuinely stuck on.`,
       },
       {
         q: "My PR passed but I didn't get points. What happened?",

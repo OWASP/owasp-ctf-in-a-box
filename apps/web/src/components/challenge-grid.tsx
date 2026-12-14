@@ -28,6 +28,7 @@ import type { AppId, AppMeta } from "@/lib/apps";
 import { repoName } from "@/lib/apps";
 import type { CatalogChallenge, ChallengeCatalog } from "@/lib/challenges";
 import { authClient } from "@/lib/auth-client";
+import { HINT_COST, hintPriceTag } from "@/lib/hint-defaults";
 
 type PurchasedHints = Partial<Record<AppId, Record<string, string>>>;
 
@@ -125,7 +126,7 @@ export default function ChallengeGrid({
   }, []);
   const signedIn = hintsActive && mounted && !isPending && !!session;
   const [purchased, setPurchased] = useState<PurchasedHints>({});
-  const [hintCost, setHintCost] = useState(10);
+  const [hintCost, setHintCost] = useState(HINT_COST);
   const [spent, setSpent] = useState(0);
 
   useEffect(() => {
@@ -136,7 +137,8 @@ export default function ChallengeGrid({
       .then((data) => {
         if (cancelled || !data?.enabled) return;
         setPurchased(data.purchased ?? {});
-        setHintCost(Number(data.cost) || 10);
+        // 0 is a real price (free hints), so only a missing cost falls back.
+        setHintCost(typeof data.cost === "number" && Number.isFinite(data.cost) ? data.cost : HINT_COST);
         setSpent(Number(data.spent) || 0);
       })
       .catch(() => {});
@@ -329,7 +331,7 @@ export default function ChallengeGrid({
 
       {spent > 0 && (
         <p className="-mt-2 font-mono text-xs tabular-nums text-[#d4a017]/80">
-          💡 −{spent} pts spent on hints
+          💡 {hintPriceTag(spent)} spent on hints
         </p>
       )}
 

@@ -31,3 +31,32 @@ export const HINT_MIN_SOLVES = 1;
 /** Minutes after `scoringStartsAt` before ANY hint may be bought. 0 = no time
  *  phase. */
 export const HINT_UNLOCK_AFTER_MIN = 0;
+
+/* The hint price in contestant-facing copy. A price of 0 is a valid setting
+ * that makes hints free, so no label may quote "−0 pts" or "spend 0 points";
+ * and a price of 1 is singular. Every hint label reads its wording here. */
+
+/** Compact, for a button or chip: "free", "−1 pt", "−10 pts". */
+export function hintPriceTag(cost: number): string {
+  if (cost === 0) return "free";
+  return `−${cost} ${cost === 1 ? "pt" : "pts"}`;
+}
+
+/** In a sentence: "free", "1 point", "10 points". */
+export function hintPricePhrase(cost: number): string {
+  if (cost === 0) return "free";
+  return `${cost} ${cost === 1 ? "point" : "points"}`;
+}
+
+/** The confirm step's announcement. */
+export function hintConfirmCopy(cost: number): string {
+  return cost === 0 ? "Confirm: reveal this free hint." : `Confirm: spend ${hintPricePhrase(cost)} on this hint.`;
+}
+
+/** The reason a purchase was refused because the price changed under it:
+ *  nothing was charged, and the contestant confirms again at `cost`. */
+export function hintRepricedCopy(cost: number): string {
+  return cost === 0
+    ? "This hint is now free. Confirm again to reveal it."
+    : `This hint now costs ${hintPricePhrase(cost)}. Confirm again to buy it at the new price.`;
+}

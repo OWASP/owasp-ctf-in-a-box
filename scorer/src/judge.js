@@ -135,11 +135,14 @@ export async function judge(env = process.env, { fetchImpl = fetch } = {}) {
   // a flag cannot authenticate a caller that controls the judge process.
   const boundedInteger = (key, fallback, max) => {
     const raw = env[key] ?? String(fallback);
-    const value = Number(raw);
     const text = String(raw).trim();
-    // Reject malformed and non-canonical zero values instead of allowing them
-    // to reach a zero-try path with a different fail direction.
-    if (text === "" || !Number.isInteger(value) || value < 0 || value > max || (value === 0 && text !== "0")) {
+    // Validate the decimal representation before Number() can round it into
+    // range; malformed and non-canonical values fail closed.
+    if (!/^(?:0|[1-9]\d*)$/.test(text)) {
+      throw new Error(`judge: ${key} must be an integer between 0 and ${max}`);
+    }
+    const value = Number(text);
+    if (!Number.isSafeInteger(value) || value > max) {
       throw new Error(`judge: ${key} must be an integer between 0 and ${max}`);
     }
     return value;

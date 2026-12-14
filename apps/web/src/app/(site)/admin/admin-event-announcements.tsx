@@ -33,6 +33,8 @@ const SWITCHES: { key: keyof DiscordPublicConfig; id: string; label: string; hel
   { key: "launch", id: "ann-launch", label: "Event launch", help: "Post when the event goes live.", kind: "launch" },
   { key: "pause", id: "ann-pause", label: "Scoring paused / resumed", help: "Post both edges of a scoring freeze.", kind: "pause" },
   { key: "milestones", id: "ann-milestones", label: "Remaining-time checks", help: "Post at each configured mark before scoring closes.", kind: "milestone" },
+  { key: "release", id: "ann-release", label: "Scheduled Jeopardy releases", help: "Post each wave of challenges released by their release time. A locked story step is counted, never named.", kind: "release" },
+  { key: "close", id: "ann-close", label: "Scoring closed", help: "Post when the scheduled scoring end passes. A manual freeze is not a close.", kind: "close" },
 ];
 
 /** The server"s refusal text, or a fixed status-coded fallback when the

@@ -29,6 +29,8 @@ const config = (over: Partial<DiscordPublicConfig> = {}): DiscordPublicConfig =>
   launch: false,
   pause: false,
   milestones: false,
+  release: false,
+  close: false,
   marks: "",
   ...over,
 });
@@ -66,14 +68,16 @@ describe("AdminEventAnnouncements", () => {
     expect(html).toContain("Event launch");
     expect(html).toContain("Scoring paused / resumed");
     expect(html).toContain("Remaining-time checks");
+    expect(html).toContain("Scheduled Jeopardy releases");
+    expect(html).toContain("Scoring closed");
 
-    // All four switches are rendered in the off position
+    // All six switches are rendered in the off position
     const switches = html.match(/role="switch"[^>]*aria-checked="false"/g);
-    expect(switches).toHaveLength(4);
+    expect(switches).toHaveLength(6);
 
     // Each row renders a Preview button that is available (not disabled)
     const previewButtons = html.match(/<button[^>]*>Preview<\/button>/g);
-    expect(previewButtons).toHaveLength(4);
+    expect(previewButtons).toHaveLength(6);
     for (const btn of previewButtons ?? []) {
       expect(btn).not.toMatch(/\sdisabled([=\s>]|$)/);
     }
@@ -90,13 +94,13 @@ describe("AdminEventAnnouncements", () => {
         }}
       />,
     );
-    // 2 enabled, 2 disabled switches
+    // 2 enabled, 4 disabled switches
     expect(html.match(/role="switch"[^>]*aria-checked="true"/g)).toHaveLength(2);
-    expect(html.match(/role="switch"[^>]*aria-checked="false"/g)).toHaveLength(2);
+    expect(html.match(/role="switch"[^>]*aria-checked="false"/g)).toHaveLength(4);
 
-    // All 4 Preview buttons remain available regardless of individual switch state
+    // All 6 Preview buttons remain available regardless of individual switch state
     const previewButtons = html.match(/<button[^>]*>Preview<\/button>/g);
-    expect(previewButtons).toHaveLength(4);
+    expect(previewButtons).toHaveLength(6);
     for (const btn of previewButtons ?? []) {
       expect(btn).not.toMatch(/\sdisabled([=\s>]|$)/);
     }

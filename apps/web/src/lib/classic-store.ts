@@ -24,7 +24,7 @@ import { isChallengeVisible, isReleaseInstant } from "@/lib/classic-release";
 import { foldTeamItems } from "@/lib/leaderboard/team-fold";
 import { MARKDOWN_MAX } from "@/lib/markdown";
 import { upstashEval, upstashPipeline } from "@/lib/upstash";
-import { ANNOUNCE_FIRST_KEY } from "@/lib/announce/keys";
+import { ANNOUNCE_FIRST_KEY, ANNOUNCE_RELEASE_REV_KEY } from "@/lib/announce/keys";
 import { ATTEMPT_ROW_LUA, parseCounterHash, parseHashEntries, parseJsonValue } from "@/lib/redis-decode";
 import {
   CLASSIC_CHALLENGES_KEY as CHALLENGES_KEY,
@@ -601,6 +601,9 @@ export async function upsertChallenge(c: Challenge, flag: string, hint?: string 
     ["HSET", FLAG_KEY, c.id, authored],
     ["HSET", FLAGNORM_KEY, c.id, flagComparisonForm(flag, c.caseSensitive)],
     authoredHint ? ["HSET", HINTS_KEY, c.id, authoredHint] : ["HDEL", HINTS_KEY, c.id],
+    // Moves the Discord release pass off its stored next instant (announce/
+    // keys.ts ANNOUNCE_RELEASE_REV_KEY): this write may bring a release earlier.
+    ["INCR", ANNOUNCE_RELEASE_REV_KEY],
   ]);
   const failed = results.find((r) => r.error);
   if (failed) throw new Error(`Upstash HSET failed: ${failed.error}`);
@@ -813,6 +816,7 @@ export async function importBundle(bundle: ClassicBundle): Promise<ImportSummary
   }
   commands.push(["SET", CATEGORIES_KEY, JSON.stringify(unioned)]);
   if (mergedStories) commands.push(["SET", CLASSIC_STORIES_KEY, JSON.stringify(mergedStories)]);
+  commands.push(["INCR", ANNOUNCE_RELEASE_REV_KEY]);
 
   // Work out each challenge's attachment additions BEFORE any write,
   // so a bundle that would push a challenge past the per-challenge cap
@@ -901,6 +905,7 @@ export async function deleteChallenge(id: string): Promise<void> {
     ["HDEL", FLAG_KEY, id],
     ["HDEL", FLAGNORM_KEY, id],
     ["HDEL", HINTS_KEY, id],
+    ["INCR", ANNOUNCE_RELEASE_REV_KEY],
   ]);
   const failed = results.find((r) => r.error);
   if (failed) throw new Error(`Upstash HDEL failed: ${failed.error}`);
@@ -932,6 +937,7 @@ export async function clearChallenges(): Promise<void> {
     ["DEL", CATEGORIES_KEY],
     ["DEL", CLASSIC_STORIES_KEY],
     ["DEL", HINTS_KEY],
+    ["INCR", ANNOUNCE_RELEASE_REV_KEY],
   ]);
   // This runs on the destructive replace-all path (event-store's
   // importEventBundle) — a silently-swallowed per-command error here would

@@ -29,6 +29,7 @@ import {
   STATE_CAS_RECONCILE_SCRIPT,
   STATE_CAS_SCRIPT,
   CONFIG_PATCH_SCRIPT,
+  RELEASE_SEED_SCRIPT,
   WEBHOOK_CLEAR_SCRIPT,
   WEBHOOK_TARGET_SCRIPT,
 } from "@/lib/announce/store";
@@ -567,6 +568,66 @@ describe.skipIf(!liveConfigured)("announce CAS + claims (live Redis)", () => {
     expect(packAfterThird.result).toBeNull();
 
     await upstashPipeline([["DEL", configKey, lifecycleKey]]);
+  });
+
+  it("CONFIG_PATCH_SCRIPT wipes the release seed only on release off->on, and treats close as lifecycle (#906)", async () => {
+    const lifecycleKey = liveKey("announce-release-wipe", "lifecycle");
+    const configKey = liveKey("announce-release-wipe", "config");
+    const seededKey = liveKey("announce-release-wipe", "seeded");
+    await upstashPipeline([
+      ["DEL", configKey, lifecycleKey, seededKey],
+      ["SET", lifecycleKey, "v2|L1P0C0A0"],
+      ["SET", seededKey, "2026-12-20T10:00:00.000Z"],
+    ]);
+
+    // close off->on with launch and pause off: the frozen lifecycle baseline goes.
+    expect(await upstashEval(CONFIG_PATCH_SCRIPT, [configKey, lifecycleKey, seededKey], ["1", "close", "1"])).toBe(1);
+    const [lifecycle, seededAfterClose] = await upstashPipeline([["GET", lifecycleKey], ["GET", seededKey]]);
+    expect(lifecycle.result).toBeNull();
+    expect(seededAfterClose.result).toBe("2026-12-20T10:00:00.000Z");
+
+    // release off->on: the seed marker goes, so the next tick seeds silently.
+    await upstashEval(CONFIG_PATCH_SCRIPT, [configKey, lifecycleKey, seededKey], ["1", "release", "1"]);
+    const [seededAfterOn] = await upstashPipeline([["GET", seededKey]]);
+    expect(seededAfterOn.result).toBeNull();
+
+    // A save that finds release already on leaves a fresh seed alone.
+    await upstashPipeline([["SET", seededKey, "seeded"]]);
+    await upstashEval(CONFIG_PATCH_SCRIPT, [configKey, lifecycleKey, seededKey], ["1", "release", "1"]);
+    const [seededAgain] = await upstashPipeline([["GET", seededKey]]);
+    expect(seededAgain.result).toBe("seeded");
+
+    await upstashPipeline([["DEL", configKey, lifecycleKey, seededKey]]);
+  });
+
+  it("RELEASE_SEED_SCRIPT claims silently and marks seeded only for the current generation and epoch (#906)", async () => {
+    const claimsKey = liveKey("announce-release-seed", "claims");
+    const seededKey = liveKey("announce-release-seed", "seeded");
+    const genKey = liveKey("announce-release-seed", "generation");
+    const configKey = liveKey("announce-release-seed", "config");
+    await upstashPipeline([
+      ["DEL", claimsKey, seededKey, genKey, configKey],
+      ["SET", genKey, "2"],
+      ["HSET", configKey, "epoch:release", "1"],
+      ["HSET", claimsKey, "a:1", "announced-earlier"],
+    ]);
+    const at = "2026-12-20T10:00:00.000Z";
+
+    // A tick that read the pre-reset generation, or a pre-disable epoch, writes nothing.
+    expect(await upstashEval(RELEASE_SEED_SCRIPT, [claimsKey, seededKey, genKey, configKey], ["1", at, "epoch:release", "1", "b:1"])).toBe(0);
+    expect(await upstashEval(RELEASE_SEED_SCRIPT, [claimsKey, seededKey, genKey, configKey], ["2", at, "epoch:release", "0", "b:1"])).toBe(0);
+    const [stale, staleSeed] = await upstashPipeline([["HEXISTS", claimsKey, "b:1"], ["GET", seededKey]]);
+    expect(Number(stale.result)).toBe(0);
+    expect(staleSeed.result).toBeNull();
+
+    // The current one claims without overwriting an existing claim, and marks seeded.
+    expect(await upstashEval(RELEASE_SEED_SCRIPT, [claimsKey, seededKey, genKey, configKey], ["2", at, "epoch:release", "1", "a:1", "b:1"])).toBe(1);
+    const [a, b, seeded] = await upstashPipeline([["HGET", claimsKey, "a:1"], ["HGET", claimsKey, "b:1"], ["GET", seededKey]]);
+    expect(a.result).toBe("announced-earlier");
+    expect(b.result).toBe(at);
+    expect(seeded.result).toBe(at);
+
+    await upstashPipeline([["DEL", claimsKey, seededKey, genKey, configKey]]);
   });
 
   it("CONFIG_PATCH_SCRIPT never wipes on a save that does not touch lifecycle (interleaved saves)", async () => {

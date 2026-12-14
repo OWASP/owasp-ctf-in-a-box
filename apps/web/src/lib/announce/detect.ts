@@ -70,18 +70,22 @@ export function announcedLifecyclePause(prev: LifecycleSnapshot | null, next: Li
 
 /** The lifecycle transitions to announce, as edge pairs (prev → next). Order
  *  matters only in that `launch` is announced before `pause` when an event
- *  launches already-paused. */
+ *  launches already-paused, and before `close` when one tick sees both. */
 export type LifecycleEdge =
   | { kind: "launch"; prev: LifecycleSnapshot; next: LifecycleSnapshot }
   | { kind: "pause"; prev: LifecycleSnapshot; next: LifecycleSnapshot }
-  | { kind: "resume"; prev: LifecycleSnapshot; next: LifecycleSnapshot };
+  | { kind: "resume"; prev: LifecycleSnapshot; next: LifecycleSnapshot }
+  | { kind: "close"; prev: LifecycleSnapshot; next: LifecycleSnapshot };
 
 /** The transitions between two lifecycle snapshots, in announcement order.
  *  A missing previous snapshot is read as all-off, so nothing fires on the
- *  very first observation. Entering (or leaving) the `closed` state is
- *  deliberately NOT an edge: the channel must never be told scoring "is
+ *  very first observation. Entering the `closed` state is its own `close`
+ *  edge, never a pause or resume: the channel must never be told scoring "is
  *  paused — submits are on hold until it resumes" at the window's end, and a
  *  window the admin later extends must not announce a phantom "resumed".
+ *  Leaving `closed` (an extension) is no edge at all; closing again after it
+ *  is a second `close`. Only a launched event closes: a close time that
+ *  passes before any scoring start is not a close anyone saw open.
  *  A pause while `closed` is not an edge either (next.closed suppresses it);
  *  because the real paused bit is carried across the close, a later
  *  extension reopens the same hold without re-announcing the freeze.
@@ -105,6 +109,9 @@ export function lifecycleEdges(prev: LifecycleSnapshot | null, next: LifecycleSn
   if (before.announced && !next.paused && !next.closed && next.launched) {
     edges.push({ kind: "resume", prev: before, next });
   }
+  // `closed` is derived from the scheduled end alone, so a manual freeze can
+  // never produce this edge.
+  if (!before.closed && next.closed && next.launched) edges.push({ kind: "close", prev: before, next });
   return edges;
 }
 
@@ -167,6 +174,59 @@ export function formatTimeLeft(nowMs: number, endsAtMs: number | null): string |
   if (days > 0) return `${days}d ${hours}h`;
   if (hours > 0) return `${hours}h ${min}m`;
   return `${min}m`;
+}
+
+// --- scheduled Jeopardy releases ---------------------------------------------
+
+/** The release fields of a stored Jeopardy record, as the release pass reads
+ *  them. Only a DISABLED record with a release instant is scheduled: an
+ *  enabled one is live from the start, and a disabled one without an instant
+ *  is hidden and never announced. */
+export type ReleaseRecord = { id: string; enabled?: boolean; releaseAt?: string | null };
+
+/** The claim field for one challenge at one release instant. Keyed by the
+ *  instant as well as the id, so moving `releaseAt` re-arms the challenge
+ *  and an announced instant stays announced across a restart. */
+export function releaseField(challengeId: string, releaseAtMs: number): string {
+  return `${challengeId}:${releaseAtMs}`;
+}
+
+/** Which scheduled records have released by `nowMs` (the same
+ *  `nowMs >= releaseAt` rule as classic-release.ts, so the instant itself is
+ *  released), each with its claim field, and the earliest release instant
+ *  still in the future (null when none is scheduled). */
+export function releaseSchedule<T extends ReleaseRecord>(
+  records: readonly T[],
+  nowMs: number,
+): { due: { record: T; field: string }[]; nextAtMs: number | null } {
+  const due: { record: T; field: string }[] = [];
+  let nextAtMs: number | null = null;
+  for (const record of records) {
+    if (record.enabled !== false || typeof record.releaseAt !== "string") continue;
+    const ms = Date.parse(record.releaseAt);
+    if (!Number.isFinite(ms)) continue;
+    if (ms <= nowMs) due.push({ record, field: releaseField(record.id, ms) });
+    else if (nextAtMs === null || ms < nextAtMs) nextAtMs = ms;
+  }
+  return { due, nextAtMs };
+}
+
+/** The stored next-release pack: `<rev>:<ms>`, or `<rev>:none` when nothing
+ *  is scheduled. `rev` is the challenge revision the read was taken at, so a
+ *  pack written from a read that a challenge write has since overtaken no
+ *  longer matches and the next tick reads the challenges again. */
+export function encodeReleaseNext(rev: number, nextAtMs: number | null): string {
+  return `${rev}:${nextAtMs === null ? "none" : nextAtMs}`;
+}
+
+/** Whether the release pass can stop without reading the challenges: the
+ *  stored pack was written at the current challenge revision and its next
+ *  release has not come yet. Anything unreadable reads as "go and look". */
+export function releaseIdle(pack: string | null | undefined, rev: number, nowMs: number): boolean {
+  if (typeof pack !== "string") return false;
+  const m = /^(\d+):(none|\d+)$/.exec(pack);
+  if (!m || Number(m[1]) !== rev) return false;
+  return m[2] === "none" || nowMs < Number(m[2]);
 }
 
 // --- first-blood ledger fields ----------------------------------------------

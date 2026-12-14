@@ -31,6 +31,7 @@ import { adminErrorLabel, getAdminSettings, writeAdminAudit } from "@/lib/admin-
 import type { AuditActor } from "@/lib/admin-audit-keys";
 import {
   ANNOUNCEMENT_KINDS,
+  DISCORD_BOOL_KEYS,
   DISCORD_DEFAULTS,
   checkDiscordWebhookUrl,
   parseMarks,
@@ -47,6 +48,10 @@ import {
   ANNOUNCE_LIFECYCLE_KEY,
   ANNOUNCE_MAX_ATTEMPTS,
   ANNOUNCE_OUTBOX_KEY,
+  ANNOUNCE_RELEASE_KEY,
+  ANNOUNCE_RELEASE_NEXT_KEY,
+  ANNOUNCE_RELEASE_REV_KEY,
+  ANNOUNCE_RELEASE_SEEDED_KEY,
   ANNOUNCE_RETRY_DELAYS_MS,
   ANNOUNCE_LIFECYCLE_REV_KEY,
   ANNOUNCE_SEQ_KEY,
@@ -79,6 +84,8 @@ const KIND_EPOCH_FIELDS: Record<AnnouncementKind, string> = {
   pause: "epoch:pause",
   resume: "epoch:resume",
   milestone: "epoch:milestone",
+  release: "epoch:release",
+  close: "epoch:close",
 };
 
 /** The config field holding each kind's on/off switch. Pause and resume are
@@ -89,6 +96,8 @@ const KIND_SWITCH_FIELDS: Record<AnnouncementKind, string> = {
   pause: "pause",
   resume: "pause",
   milestone: "milestones",
+  release: "release",
+  close: "close",
 };
 
 /** Parses an internal counter. A missing value is 0; a malformed value
@@ -161,6 +170,8 @@ export async function getAnnounceConfig(timeoutMs?: number): Promise<DiscordFull
     launch: raw.launch === "1",
     pause: raw.pause === "1",
     milestones: raw.milestones === "1",
+    release: raw.release === "1",
+    close: raw.close === "1",
     marks: typeof raw.marks === "string" ? raw.marks : DISCORD_DEFAULTS.marks,
     webhookUrl,
   };
@@ -178,6 +189,8 @@ export function publicConfig(config: DiscordFullConfig): DiscordPublicConfig {
     launch: config.launch,
     pause: config.pause,
     milestones: config.milestones,
+    release: config.release,
+    close: config.close,
     marks: config.marks,
   };
 }
@@ -196,24 +209,37 @@ export function publicConfig(config: DiscordFullConfig): DiscordPublicConfig {
  *  not both wipe — the second would delete the baseline the first save's
  *  nudge tick just seeded, and a launch landing in that gap would then be
  *  consumed silently by the next tick's seed. Returns 1 when this write
- *  wiped the baseline, 0 otherwise. */
+ *  wiped the baseline, 0 otherwise. `close` is a lifecycle switch here: the
+ *  baseline freezes while launch, pause and close are all off, so turning
+ *  close on must not compare a close that already happened against it.
+ *
+ *  The release switch has its own baseline, the seeded marker (KEYS[3]):
+ *  turning release from off to on deletes it, so the next tick claims every
+ *  release that has already passed without posting any of them. */
 export const CONFIG_PATCH_SCRIPT = `
 local n = tonumber(ARGV[1])
 local wasLaunch = redis.call('HGET', KEYS[1], 'launch') == '1'
 local wasPause = redis.call('HGET', KEYS[1], 'pause') == '1'
-local willLaunch, willPause = wasLaunch, wasPause
+local wasClose = redis.call('HGET', KEYS[1], 'close') == '1'
+local wasRelease = redis.call('HGET', KEYS[1], 'release') == '1'
+local willLaunch, willPause, willClose, willRelease = wasLaunch, wasPause, wasClose, wasRelease
 local i = 2
 for _ = 1, n do
   local f, v = ARGV[i], ARGV[i + 1]
   if f == 'launch' then willLaunch = v == '1'
   elseif f == 'pause' then willPause = v == '1'
+  elseif f == 'close' then willClose = v == '1'
+  elseif f == 'release' then willRelease = v == '1'
   end
   i = i + 2
 end
 local wiped = 0
-if not (wasLaunch or wasPause) and (willLaunch or willPause) then
+if not (wasLaunch or wasPause or wasClose) and (willLaunch or willPause or willClose) then
   redis.call('DEL', KEYS[2])
   wiped = 1
+end
+if KEYS[3] and not wasRelease and willRelease then
+  redis.call('DEL', KEYS[3])
 end
 i = 2
 for _ = 1, n do
@@ -235,7 +261,7 @@ return wiped
  *  value or key, so a secret-like marker in a request cannot be echoed back
  *  through an admin-visible error. */
 export async function updateAnnounceConfig(actor: AuditActor, patch: DiscordConfigPatch): Promise<DiscordPublicConfig> {
-  const boolKeys = ["firstBlood", "launch", "pause", "milestones"] as const;
+  const boolKeys = DISCORD_BOOL_KEYS;
   const known = new Set<string>([...boolKeys, "marks"]);
   for (const key of Object.keys(patch)) {
     if (!known.has(key)) throw new AnnounceValidationError("unknown announcement setting");
@@ -254,7 +280,8 @@ export async function updateAnnounceConfig(actor: AuditActor, patch: DiscordConf
         if (key === "firstBlood") disabledKinds.push("first-blood");
         else if (key === "launch") disabledKinds.push("launch");
         else if (key === "pause") disabledKinds.push("pause", "resume");
-        else disabledKinds.push("milestone");
+        else if (key === "milestones") disabledKinds.push("milestone");
+        else disabledKinds.push(key);
       }
     }
   }
@@ -274,7 +301,7 @@ export async function updateAnnounceConfig(actor: AuditActor, patch: DiscordConf
   if (disabledKinds.length > 0) await cancelOutboxEntriesFor(disabledKinds);
   if (writes.length > 0) {
     const epochFields = disabledKinds.map((kind) => KIND_EPOCH_FIELDS[kind]);
-    await upstashEval(CONFIG_PATCH_SCRIPT, [DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY], [
+    await upstashEval(CONFIG_PATCH_SCRIPT, [DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY, ANNOUNCE_RELEASE_SEEDED_KEY], [
       String(writes.length),
       ...writes.flat(),
       ...epochFields,
@@ -500,6 +527,90 @@ export async function claimLedgerFieldsAndEnqueue(
   } catch (err) {
     console.error("[announce] ledger claim/enqueue failed:", adminErrorLabel(err));
     return false;
+  }
+}
+
+// --- scheduled releases ------------------------------------------------------
+
+/** What the release pass reads before it decides whether to look at the
+ *  challenges at all: the seeded marker, the stored next-release pack and
+ *  the current challenge revision, in ONE pipeline. */
+export type ReleaseGate = { seeded: boolean; nextPack: string | null; rev: number };
+
+/** Reads the release gate. THROWS on any failed command: the ticker then
+ *  posts no release this tick rather than reading a failure as "not seeded"
+ *  (which would only seed) or as "nothing scheduled" (which would skip). */
+export async function readReleaseGate(): Promise<ReleaseGate> {
+  const [seededRes, nextRes, revRes] = await upstashPipeline([
+    ["GET", ANNOUNCE_RELEASE_SEEDED_KEY],
+    ["GET", ANNOUNCE_RELEASE_NEXT_KEY],
+    ["GET", ANNOUNCE_RELEASE_REV_KEY],
+  ]);
+  if (seededRes.error || nextRes.error || revRes.error) {
+    throw new Error(`release gate read failed: ${seededRes.error ?? nextRes.error ?? revRes.error}`);
+  }
+  return {
+    seeded: typeof seededRes.result === "string" && seededRes.result !== "",
+    nextPack: typeof nextRes.result === "string" ? nextRes.result : null,
+    rev: parseCounter(revRes.result, "release revision"),
+  };
+}
+
+/** The subset of `fields` already claimed in the release ledger. THROWS on a
+ *  failed read: a claim that cannot be read is never assumed absent. */
+export async function readReleaseClaims(fields: readonly string[]): Promise<Set<string>> {
+  if (fields.length === 0) return new Set();
+  const [res] = await upstashPipeline([["HMGET", ANNOUNCE_RELEASE_KEY, ...fields]]);
+  if (res.error) throw new Error(`release claim read failed: ${res.error}`);
+  const values = Array.isArray(res.result) ? (res.result as unknown[]) : [];
+  return new Set(fields.filter((_, i) => typeof values[i] === "string" && values[i] !== ""));
+}
+
+/** Claims release fields WITHOUT an announcement and marks the pass seeded,
+ *  in one atomic step. Used for the first observation after the switch goes
+ *  on (or after a reset), and for releases that pass while the event is not
+ *  live: they are recorded so no later tick posts them. The same generation
+ *  and switch-epoch checks as CLAIM_LEDGER_AND_ENQUEUE_SCRIPT, so a tick that
+ *  read its state before a reset or a switch off/on cannot seed the new
+ *  baseline from it.
+ *  KEYS: [1]=release claims [2]=seeded marker [3]=webhook generation [4]=config
+ *  ARGV: [1]=captured generation [2]=at [3]=epoch field [4]=captured epoch
+ *        [5..]=fields */
+export const RELEASE_SEED_SCRIPT = `
+local current = redis.call('GET', KEYS[3]) or '0'
+if current ~= ARGV[1] then return 0 end
+local epoch = tonumber(redis.call('HGET', KEYS[4], ARGV[3])) or 0
+if epoch ~= tonumber(ARGV[4]) then return 0 end
+for i = 5, #ARGV do
+  redis.call('HSETNX', KEYS[1], ARGV[i], ARGV[2])
+end
+redis.call('SET', KEYS[2], ARGV[2])
+return 1
+`;
+
+/** Runs RELEASE_SEED_SCRIPT. Returns whether it wrote; a failure throws to
+ *  the ticker, which then leaves the next instant unwritten so the following
+ *  tick tries again. */
+export async function seedReleaseClaims(
+  fields: readonly string[],
+  captured: { webhookGeneration: number; kindEpoch: number },
+): Promise<boolean> {
+  const res = await upstashEval(
+    RELEASE_SEED_SCRIPT,
+    [ANNOUNCE_RELEASE_KEY, ANNOUNCE_RELEASE_SEEDED_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY, DISCORD_CONFIG_KEY],
+    [String(captured.webhookGeneration), new Date().toISOString(), KIND_EPOCH_FIELDS.release, String(captured.kindEpoch), ...fields],
+  );
+  return res === 1;
+}
+
+/** Stores the next-release pack (detect.ts encodeReleaseNext). Best effort:
+ *  a failed write only means the next tick reads the challenges again. */
+export async function writeReleaseNext(pack: string): Promise<void> {
+  try {
+    const [res] = await upstashPipeline([["SET", ANNOUNCE_RELEASE_NEXT_KEY, pack]]);
+    if (res.error) throw new Error(res.error);
+  } catch (err) {
+    console.error("[announce] release next write failed:", adminErrorLabel(err));
   }
 }
 

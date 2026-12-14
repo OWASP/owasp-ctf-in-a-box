@@ -41,6 +41,8 @@ import {
   claimLedgerFieldsAndEnqueue,
   getAnnounceConfig,
   OUTBOX_SKIP_SCRIPT,
+  RELEASE_SEED_SCRIPT,
+  seedReleaseClaims,
   WEBHOOK_TARGET_SCRIPT,
   type OutboxEntry,
 } from "@/lib/announce/store";
@@ -50,6 +52,7 @@ const fetchMock = vi.fn();
 
 const state = {
   generation: 0,
+  config: ["launch", "1"] as string[],
   outbox: new Map<string, OutboxEntry>(),
   skipped: [] as string[],
 };
@@ -65,7 +68,7 @@ function pipelineFor(runtime: typeof state) {
       }
       if (verb === "GET" && key === ANNOUNCE_WEBHOOK_GENERATION_KEY) return { result: String(runtime.generation) };
       if (verb === "GET" && key === DISCORD_WEBHOOK_KEY) return { result: URL };
-      if (verb === "HGETALL" && key === DISCORD_CONFIG_KEY) return { result: ["launch", "1"] };
+      if (verb === "HGETALL" && key === DISCORD_CONFIG_KEY) return { result: runtime.config };
       if (verb === "HGETALL" && key === ANNOUNCE_OUTBOX_KEY) {
         return { result: [...runtime.outbox].flatMap(([id, entry]) => [id, JSON.stringify(entry)]) };
       }
@@ -90,6 +93,7 @@ function pipelineFor(runtime: typeof state) {
 
 beforeEach(() => {
   state.generation = 0;
+  state.config = ["launch", "1"];
   state.outbox.clear();
   state.skipped = [];
   mocks.upstashEval.mockReset();
@@ -101,9 +105,13 @@ beforeEach(() => {
       state.generation += 1;
       return [1, 1, "", 0];
     }
+    if (script === RELEASE_SEED_SCRIPT) {
+      expect(keys[2]).toBe(ANNOUNCE_WEBHOOK_GENERATION_KEY);
+      return Number(args[0]) === state.generation ? 1 : 0;
+    }
     if (script === WEBHOOK_TARGET_SCRIPT) return [URL, String(state.generation)];
     if (script === CLAIM_LEDGER_AND_ENQUEUE_SCRIPT) {
-      expect(keys).toEqual(["ctf:announce:milestone", ANNOUNCE_OUTBOX_KEY, DISCORD_CONFIG_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY]);
+      expect(keys.slice(1)).toEqual([ANNOUNCE_OUTBOX_KEY, DISCORD_CONFIG_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY]);
       if (Number(args[1]) !== state.generation) return 0;
       state.outbox.set(String(args[4]), JSON.parse(String(args[5])) as OutboxEntry);
       return 1;
@@ -173,5 +181,54 @@ describe("reset and the webhook generation", () => {
 
     await flushRetries();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("wipes the release claims with the second generation bump, and keeps a pre-reset release entry skipped (#906)", async () => {
+    // The release switch is on, so only the generation can stop this entry.
+    state.config = ["release", "1"];
+    const before = await getAnnounceConfig();
+    expect(before.release).toBe(true);
+    // A release wave a producer enqueued from the previous event's state: it
+    // carries the generation it read, which the reset leaves behind.
+    state.outbox.set("old-wave", {
+      kind: "release",
+      payload: { embeds: [{ title: "New challenges released" }] },
+      at: new Date().toISOString(),
+      n: 0,
+      status: "pending",
+      webhookGeneration: before.webhookGeneration,
+      kindEpoch: before.kindEpochs.release,
+    });
+
+    await resetEvent({ id: "admin-id", name: "admin" });
+    expect(state.generation).toBe(2);
+    const resetKeys = mocks.upstashEval.mock.calls.find(([script]) => script === RESET_SCRIPT)?.[1] ?? [];
+    expect(resetKeys).toEqual(
+      expect.arrayContaining(["ctf:announce:release", "ctf:announce:release-seeded", "ctf:announce:release-next"]),
+    );
+
+    await flushRetries();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(state.skipped).toContain("old-wave");
+    expect(state.outbox.get("old-wave")?.status).toBe("skipped");
+
+    // A release tick that read the previous event's generation can neither
+    // post a wave nor write the new event's seeded baseline.
+    const posted = await claimLedgerFieldsAndEnqueue(
+      "ctf:announce:release",
+      ["web-1:1"],
+      before.webhookGeneration,
+      "release",
+      before.kindEpochs.release,
+      "stale-wave",
+      { embeds: [] },
+    );
+    expect(posted).toBe(false);
+    expect(state.outbox.has("stale-wave")).toBe(false);
+    const seeded = await seedReleaseClaims(["web-1:1"], {
+      webhookGeneration: before.webhookGeneration,
+      kindEpoch: before.kindEpochs.release,
+    });
+    expect(seeded).toBe(false);
   });
 });

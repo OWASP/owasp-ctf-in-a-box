@@ -1098,7 +1098,7 @@ webhook turns nothing on by itself.
 
 ![The Event tab's Discord announcements card, below the projector QR setting: a write-only Webhook URL field with Save, Clear and Send test buttons; switches for First blood, Event launch, Scoring paused / resumed and Remaining-time checks; a Marks before close field; and a live-format preview of the paused message](assets/admin-event-discord.jpg)
 
-The four switches cover five announcement kinds:
+The six switches cover seven announcement kinds:
 
 - **First blood** — posts when a team or solo player is the first to solve a
   challenge. The post is claimed from the true first-solver record the award
@@ -1125,6 +1125,23 @@ The four switches cover five announcement kinds:
   A check still waiting to post when scoring closes (Discord was failing and
   it was retrying) is dropped rather than posting a countdown to a window
   that has shut.
+- **Scheduled Jeopardy releases** — posts "New challenges released" when
+  Jeopardy challenges with a **Release time** go live: one post per wave,
+  listing each challenge's title, category and points with a link to the
+  board, so a wave of three challenges is one message. A story step that is
+  still locked behind an earlier step is counted ("+1 new story step") and
+  never named or priced. Releases that passed before the switch was turned
+  on, or while the event was not live (before launch, after scoring closes,
+  or with the Jeopardy board switched off), are recorded and never posted. A
+  hidden challenge (disabled with no release time) never posts. Moving a
+  challenge's release time arms it again for the new time; a restart never
+  posts a wave twice. With this switch off, the announcer does no extra
+  Redis work at all.
+- **Scoring closed** — posts "Scoring is closed" with a link to the
+  leaderboard once the scheduled **Scoring closes** time passes on a launched
+  event. Extending the window and letting it close again posts once more. A
+  manual freeze is a pause, never a close. Turning the switch on after the
+  close is silent.
 
 Each switch also offers **Preview**, which renders the live message format
 with sample data without reading the webhook or sending anything.

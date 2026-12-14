@@ -19,15 +19,15 @@
 //      seeds the PRE-launch baseline and the launch edge is announced
 //      instead of being swallowed by a first-observation seed.
 //   2. read admin settings — only when a pass below can use them (the
-//      lifecycle or marks switches are on). Plain pipeline reads, SAFE from
-//      a timer: the ticker deliberately does NOT use getEnabledModuleIds /
-//      getFoldedLeaderboard, whose React cache() awaits Next's connection()
-//      and would throw outside a request scope.
-//   3. lifecycle CAS (only while launch or pause is switched on): derive the
-//      snapshot, atomically advance the observed state, announce the edges
-//      this replica won. The state freezes while both are off — no CAS at
-//      all — and a box with no stored observation yet (fresh boot,
-//      post-reset) seeds silently, so nothing that predates the first
+//      lifecycle, marks or release switches are on). Plain pipeline reads,
+//      SAFE from a timer: the ticker deliberately does NOT use
+//      getEnabledModuleIds / getFoldedLeaderboard, whose React cache()
+//      awaits Next's connection() and would throw outside a request scope.
+//   3. lifecycle CAS (only while launch, pause or close is switched on):
+//      derive the snapshot, atomically advance the observed state, announce
+//      the edges this replica won. The state freezes while all three are off
+//      — no CAS at all — and a box with no stored observation yet (fresh
+//      boot, post-reset) seeds silently, so nothing that predates the first
 //      observation is ever announced.
 //   4. remaining-time marks (only while the switch is on, and only while
 //      the event is LAUNCHED and NOT paused/closed — the same
@@ -36,7 +36,12 @@
 //      remaining"): claim every crossed mark in one Lua script, post at most
 //      one time check — a restart, a duplicate tick or a mid-event enable
 //      never bursts.
-//   5. outbox prune + retry sweep
+//   5. scheduled Jeopardy releases (only while the switch is on): one gate
+//      pipeline, and the challenges are read only once the stored next
+//      release instant has come or a challenge write has moved the
+//      revision; the releases that passed since are claimed and posted as
+//      one wave (tickReleases).
+//   6. outbox prune + retry sweep
 //
 // Nothing here ever logs a webhook URL or a message payload; failures go
 // through errorLabel.
@@ -46,32 +51,42 @@ import { errorLabel } from "@/lib/error-label";
 import { getAdminSettings, type AdminSettings } from "@/lib/admin-store";
 import { DEFAULT_EVENT_IDENTITY } from "@/lib/event-identity";
 import { ANNOUNCEMENT_KINDS, kindEnabled, parseMarks, type DiscordFullConfig } from "@/lib/discord-config";
+import { listStories, readChallengeRecords } from "@/lib/classic-store";
+import { isChallengeVisible } from "@/lib/classic-release";
+import { isLocked, storyPositions } from "@/lib/story-lock";
 import {
   announcedLifecyclePause,
   decodeLifecycleState,
   encodeLifecycleState,
+  encodeReleaseNext,
   formatTimeLeft,
   lifecycleEdges,
   lifecycleSnapshotFrom,
   markCrossed,
   markKey,
+  releaseIdle,
+  releaseSchedule,
 } from "./detect";
-import { buildLifecycleMessage } from "./messages";
+import { buildLifecycleMessage, buildReleaseMessage, siteLink, type ReleaseItem } from "./messages";
 import { enqueueLedgerAnnouncement, flushRetries } from "./sender";
-import { ANNOUNCE_LIFECYCLE_KEY, ANNOUNCE_MILESTONE_KEY } from "./keys";
+import { ANNOUNCE_LIFECYCLE_KEY, ANNOUNCE_MILESTONE_KEY, ANNOUNCE_RELEASE_KEY } from "./keys";
 import {
   getAnnounceConfig,
   newOutboxId,
   outboxPrune,
+  readReleaseClaims,
+  readReleaseGate,
   readStatePackWithRev,
+  seedReleaseClaims,
   stateCompareSet,
+  writeReleaseNext,
   type StateCasEntry,
 } from "./store";
 
-/** Whether the ticker's lifecycle observation pass is enabled: both switches
- *  off means no observation and no posts. */
-export function isLifecyclePassEnabled(config: { launch?: boolean; pause?: boolean }): boolean {
-  return Boolean(config.launch || config.pause);
+/** Whether the ticker's lifecycle observation pass is enabled: launch, pause
+ *  and close all off means no observation and no posts. */
+export function isLifecyclePassEnabled(config: { launch?: boolean; pause?: boolean; close?: boolean }): boolean {
+  return Boolean(config.launch || config.pause || config.close);
 }
 
 /** The interval while the announcer is configured and armed. 30s: lifecycle
@@ -160,13 +175,14 @@ export async function runAnnounceTick(nowMs?: number): Promise<TickCadence> {
     let expectedLifecycle = "";
     let expectedLifecycleRev: number | null = null;
     let settings: AdminSettings | null = null;
-    if (config.launch || config.pause || config.milestones) {
+    const lifecycleOn = isLifecyclePassEnabled(config);
+    if (lifecycleOn || config.milestones || config.release) {
       // The lifecycle pack is captured BEFORE the settings read. `next` is
       // derived from those settings, so reading the pack after them could
       // capture a state a concurrent observer already advanced from newer
       // settings — our stale CAS would then match and overwrite it. With the
       // pack from before the read, any concurrent update makes the CAS lose.
-      if (config.launch || config.pause) {
+      if (lifecycleOn) {
         const observed = await readStatePackWithRev(ANNOUNCE_LIFECYCLE_KEY);
         expectedLifecycle = observed?.pack ?? "";
         expectedLifecycleRev = observed?.rev ?? null;
@@ -184,10 +200,13 @@ export async function runAnnounceTick(nowMs?: number): Promise<TickCadence> {
     }
     observedNowMs ??= Date.now();
     if (settings) {
-      if (config.launch || config.pause) {
+      if (lifecycleOn) {
         await tickLifecycle(config, settings, observedNowMs, expectedLifecycle, expectedLifecycleRev);
       }
       if (config.milestones) await tickMilestones(config, settings, observedNowMs);
+      // Only while the switch is on: a box with it off reads no release key
+      // and no challenge (the cost contract in release-cost.test.ts).
+      if (config.release) await tickReleases(config, settings, observedNowMs);
     }
 
     await outboxPrune(undefined, observedNowMs).catch(() => {});
@@ -323,7 +342,11 @@ async function tickLifecycle(
         : lifecycleEdges(prevSnap, snap).map((edge) => ({
             id: newOutboxId(edge.kind),
             kind: edge.kind,
-            payload: buildLifecycleMessage({ kind: edge.kind, eventName: name }),
+            payload: buildLifecycleMessage({
+              kind: edge.kind,
+              eventName: name,
+              ...(edge.kind === "close" ? { url: siteLink(process.env.BETTER_AUTH_URL, "/leaderboard") } : {}),
+            }),
             webhookGeneration: config.webhookGeneration,
             kindEpoch: config.kindEpochs[edge.kind],
             enabled: kindEnabled(config, edge.kind),
@@ -389,5 +412,80 @@ async function tickMilestones(config: DiscordFullConfig, settings: AdminSettings
     );
   } catch (err) {
     console.error("[announce] milestone tick failed:", errorLabel(err));
+  }
+}
+
+/** Scheduled Jeopardy releases: one post per wave, claim-first.
+ *
+ *  Cheap by construction. The gate (seeded marker, stored next instant,
+ *  challenge revision) is one pipeline; while the pass is seeded and the
+ *  stored next release is still ahead at the same revision, the tick stops
+ *  there and never reads the challenges.
+ *
+ *  Silent where nobody was told: the first observation after the switch
+ *  goes on (or after a reset) claims every release that already passed and
+ *  posts none, and so does a release that passes while the event is not live
+ *  (not launched, closed, or the Jeopardy board switched off), so none of
+ *  them is announced later as if it were new.
+ *
+ *  Secret where the board is secret (ADR 60): a released story step that is
+ *  locked for a team with no solves (any step after the first in the visible
+ *  chain) goes into the post as a count, never its title or points. */
+async function tickReleases(config: DiscordFullConfig, settings: AdminSettings, nowMs: number): Promise<void> {
+  try {
+    const gate = await readReleaseGate();
+    if (gate.seeded && releaseIdle(gate.nextPack, gate.rev, nowMs)) return;
+    // The revision was read BEFORE the challenges, so a write landing between
+    // the two leaves the stored pack one revision behind and the next tick
+    // reads again, never the other way round.
+    const [records, stories] = await Promise.all([readChallengeRecords(), listStories()]);
+    const { due, nextAtMs } = releaseSchedule(records, nowMs);
+    const nextPack = encodeReleaseNext(gate.rev, nextAtMs);
+    const captured = { webhookGeneration: config.webhookGeneration, kindEpoch: config.kindEpochs.release };
+
+    const snap = lifecycleSnapshotFrom(
+      { scoringStartsAt: settings.scoringStartsAt, scoringEndsAt: settings.scoringEndsAt, paused: settings.paused },
+      nowMs,
+    );
+    const live = snap.launched && !snap.closed && settings.enabledModuleIds?.includes("classic") === true;
+    if (!gate.seeded || !live) {
+      if (!gate.seeded || due.length > 0) {
+        if (!(await seedReleaseClaims(due.map((d) => d.field), captured))) return;
+      }
+      await writeReleaseNext(nextPack);
+      return;
+    }
+
+    const claimed = await readReleaseClaims(due.map((d) => d.field));
+    const fresh = due.filter((d) => !claimed.has(d.field));
+    if (fresh.length === 0) {
+      await writeReleaseNext(nextPack);
+      return;
+    }
+
+    const visible = new Set(records.filter((c) => isChallengeVisible(c, nowMs)).map((c) => c.id));
+    const positions = storyPositions(stories, visible);
+    const items: ReleaseItem[] = [];
+    let lockedSteps = 0;
+    for (const { record } of fresh) {
+      const pos = positions.get(record.id);
+      if (pos && isLocked(pos, new Set())) lockedSteps += 1;
+      else items.push({ title: record.title, category: record.category, points: record.points });
+    }
+    items.sort((a, b) => a.category.localeCompare(b.category) || a.points - b.points || a.title.localeCompare(b.title));
+
+    const written = await enqueueLedgerAnnouncement(
+      "release",
+      buildReleaseMessage({ items, lockedSteps, boardUrl: siteLink(process.env.BETTER_AUTH_URL, "/flags") }),
+      ANNOUNCE_RELEASE_KEY,
+      fresh.map((d) => d.field),
+      captured,
+    );
+    // Not written: another replica won the wave, or the switch, its epoch or
+    // the generation moved since the config read. Either way the next tick
+    // looks again rather than skipping to the next instant.
+    if (written) await writeReleaseNext(nextPack);
+  } catch (err) {
+    console.error("[announce] release tick failed:", errorLabel(err));
   }
 }

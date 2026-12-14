@@ -190,6 +190,9 @@ describe("resetEvent", () => {
     expect(mocks.upstashEval.mock.calls.map((c) => c[0])).toEqual([RESET_BEGIN_SCRIPT, RESET_SCRIPT]);
     const [script, keys, args] = finalEval();
     expect(script).toContain("'paused', '1'");
+    // The release claims, seed marker and next instant go in the same atomic
+    // step as the trailing generation bump (#906; the live suite runs it).
+    for (const n of [7, 8, 9]) expect(script).toContain(`if KEYS[${n}] then redis.call('DEL', KEYS[${n}]) end`);
     expect(keys).toEqual([
       "ctf:admin:settings",
       "ctf:admin:audit",
@@ -197,6 +200,9 @@ describe("resetEvent", () => {
       "ctf:admin:discord:webhook-generation",
       "ctf:announce:milestone",
       "ctf:announce:first-announced",
+      "ctf:announce:release",
+      "ctf:announce:release-seeded",
+      "ctf:announce:release-next",
     ]);
     expect(args[0]).toBe("alice"); // updatedBy: the actor's name
     const auditLine = JSON.parse(String(args[3]));

@@ -278,6 +278,40 @@ describe.skipIf(!liveConfigured)("admin-store against a live SRH proxy", () => {
     await upstashPipeline([["DEL", settingsKey, auditKey, generationKey, milestoneKey]]);
   });
 
+  it("RESET_SCRIPT clears the release claims, seed marker and next instant in the same step (#906)", async () => {
+    const { RESET_SCRIPT } = await import("@/lib/admin-store");
+    const { upstashEval } = await import("@/lib/upstash");
+    const settingsKey = liveKey("admin", freshId("settings"));
+    const auditKey = liveKey("admin", freshId("audit"));
+    const pausesKey = liveKey("admin", freshId("pauses"));
+    const generationKey = liveKey("announce", freshId("generation"));
+    const milestoneKey = liveKey("announce", freshId("milestone"));
+    const firstKey = liveKey("announce", freshId("first-announced"));
+    const releaseKey = liveKey("announce", freshId("release"));
+    const seededKey = liveKey("announce", freshId("release-seeded"));
+    const nextKey = liveKey("announce", freshId("release-next"));
+    await upstashPipeline([
+      ["SET", generationKey, "4"],
+      ["HSET", releaseKey, "web-1:1", "claimed"],
+      ["SET", seededKey, "2026-12-20T10:00:00.000Z"],
+      ["SET", nextKey, "3:none"],
+    ]);
+    await upstashEval(
+      RESET_SCRIPT,
+      [settingsKey, auditKey, pausesKey, generationKey, milestoneKey, firstKey, releaseKey, seededKey, nextKey],
+      ["alice", "2026-10-01T00:00:00.000Z", "e1", "{}", 9],
+    );
+    const [generation, release, seeded, next] = await upstashPipeline([
+      ["GET", generationKey],
+      ["EXISTS", releaseKey],
+      ["EXISTS", seededKey],
+      ["EXISTS", nextKey],
+    ]);
+    expect(generation.result).toBe("5");
+    expect([release.result, seeded.result, next.result].map(Number)).toEqual([0, 0, 0]);
+    await upstashPipeline([["DEL", settingsKey, auditKey, generationKey]]);
+  });
+
   it("resetEvent wipes held SD scores and keeps the GitHub link records", async () => {
     const { resetEvent } = await import("@/lib/admin-store");
     const login = `held${crypto.randomUUID().replace(/-/g, "")}`.slice(0, 30);

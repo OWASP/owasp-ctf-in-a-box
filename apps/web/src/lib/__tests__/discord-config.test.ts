@@ -20,6 +20,8 @@ const config = (over: Partial<DiscordPublicConfig> = {}): DiscordPublicConfig =>
   launch: false,
   pause: false,
   milestones: false,
+  release: false,
+  close: false,
   marks: DISCORD_DEFAULTS.marks,
   ...over,
 });
@@ -115,17 +117,18 @@ describe("parseMarks", () => {
 
 describe("kindEnabled / isAnnouncementKind", () => {
   it("maps every kind to its own switch, with pause covering resume", () => {
-    const on = config({ firstBlood: true, launch: true, pause: true, milestones: true });
+    const on = config({ firstBlood: true, launch: true, pause: true, milestones: true, release: true, close: true });
     for (const kind of ANNOUNCEMENT_KINDS) expect(kindEnabled(on, kind)).toBe(true);
     const off = config();
     for (const kind of ANNOUNCEMENT_KINDS) expect(kindEnabled(off, kind)).toBe(false);
     expect(kindEnabled(config({ pause: true }), "resume")).toBe(true);
     expect(kindEnabled(config({ milestones: true }), "launch")).toBe(false);
+    expect(kindEnabled(config({ release: true }), "close")).toBe(false);
+    expect(kindEnabled(config({ close: true }), "release")).toBe(false);
   });
 
   it("recognises exactly the known kinds", () => {
     for (const kind of ANNOUNCEMENT_KINDS) expect(isAnnouncementKind(kind)).toBe(true);
-    expect(isAnnouncementKind("release")).toBe(false);
     expect(isAnnouncementKind("leader")).toBe(false);
     expect(isAnnouncementKind("daily")).toBe(false);
     expect(isAnnouncementKind("registration-closed")).toBe(false);

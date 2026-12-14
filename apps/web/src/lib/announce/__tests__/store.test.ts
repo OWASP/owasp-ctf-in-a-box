@@ -44,7 +44,11 @@ import {
   outboxSkip,
   publicConfig,
   readLedgerField,
+  readReleaseClaims,
+  readReleaseGate,
   readStatus,
+  RELEASE_SEED_SCRIPT,
+  seedReleaseClaims,
   retryDue,
   SET_ANNOUNCE_COOLDOWN_SCRIPT,
   setAnnounceCooldown,
@@ -55,6 +59,7 @@ import {
   stateCompareSet,
   CONFIG_PATCH_SCRIPT,
   updateAnnounceConfig,
+  writeReleaseNext,
   WEBHOOK_CLEAR_SCRIPT,
   WEBHOOK_TARGET_SCRIPT,
   type OutboxEntry,
@@ -64,6 +69,10 @@ import {
   ANNOUNCE_MAX_ATTEMPTS,
   ANNOUNCE_RETRY_DELAYS_MS,
   ANNOUNCE_LIFECYCLE_KEY,
+  ANNOUNCE_RELEASE_SEEDED_KEY,
+  ANNOUNCE_RELEASE_KEY,
+  ANNOUNCE_RELEASE_NEXT_KEY,
+  ANNOUNCE_RELEASE_REV_KEY,
   ANNOUNCE_LIFECYCLE_REV_KEY,
   ANNOUNCE_OUTBOX_KEY,
   ANNOUNCE_WEBHOOK_GENERATION_KEY,
@@ -199,7 +208,7 @@ describe("updateAnnounceConfig", () => {
     expect(config.marks).toBe("15m, 5m");
     const write = mocks.upstashEval.mock.calls.find((call) => call[0] === CONFIG_PATCH_SCRIPT);
     expect(write).toBeDefined();
-    expect(write![1]).toEqual([DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY]);
+    expect(write![1]).toEqual([DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY, ANNOUNCE_RELEASE_SEEDED_KEY]);
     expect(write![2]).toEqual(["2", "firstBlood", "1", "marks", "15m, 5m"]);
     expect(mocks.writeAdminAudit).toHaveBeenCalledWith(ADMIN, "announce-config", { firstBlood: true, marks: "15m, 5m" });
   });
@@ -239,7 +248,7 @@ describe("updateAnnounceConfig", () => {
       mocks.upstashEval.mock.invocationCallOrder[0],
     );
     const [, keys, args] = write!;
-    expect(keys).toEqual([DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY]);
+    expect(keys).toEqual([DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY, ANNOUNCE_RELEASE_SEEDED_KEY]);
     expect(args).toEqual([
       "2",
       "pause",
@@ -1110,5 +1119,78 @@ describe("an unposted pause owes no resume", () => {
     const scripts = mocks.upstashEval.mock.calls.map(([script]) => script);
     expect(scripts.indexOf(WEBHOOK_CLEAR_SCRIPT)).toBeGreaterThanOrEqual(0);
     expect(scripts.indexOf(WEBHOOK_CLEAR_SCRIPT)).toBeLessThan(scripts.indexOf(STATE_CAS_SCRIPT));
+  });
+});
+
+describe("release store (#906)", () => {
+  it("reads the gate in one pipeline: seeded marker, next pack, revision", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: "2026-12-20T10:00:00.000Z" }, { result: "4:123" }, { result: "4" }]);
+    await expect(readReleaseGate()).resolves.toEqual({ seeded: true, nextPack: "4:123", rev: 4 });
+    expect(mocks.upstashPipeline.mock.calls.at(-1)?.[0]).toEqual([
+      ["GET", ANNOUNCE_RELEASE_SEEDED_KEY],
+      ["GET", ANNOUNCE_RELEASE_NEXT_KEY],
+      ["GET", ANNOUNCE_RELEASE_REV_KEY],
+    ]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }, { result: null }, { result: null }]);
+    await expect(readReleaseGate()).resolves.toEqual({ seeded: false, nextPack: null, rev: 0 });
+  });
+
+  it("throws on a failed gate or claim read instead of reading it as unseeded or unclaimed", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH" }, { result: null }, { result: null }]);
+    await expect(readReleaseGate()).rejects.toThrow("release gate read failed");
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }, { result: null }, { result: "garbage" }]);
+    await expect(readReleaseGate()).rejects.toThrow("invalid release revision");
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "WRONGTYPE" }]);
+    await expect(readReleaseClaims(["a:1"])).rejects.toThrow("release claim read failed");
+  });
+
+  it("returns the claimed subset of the asked fields", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: ["2026-12-20T10:00:00.000Z", null] }]);
+    await expect(readReleaseClaims(["a:1", "b:1"])).resolves.toEqual(new Set(["a:1"]));
+    expect(mocks.upstashPipeline.mock.calls.at(-1)?.[0]).toEqual([["HMGET", ANNOUNCE_RELEASE_KEY, "a:1", "b:1"]]);
+    mocks.upstashPipeline.mockClear();
+    await expect(readReleaseClaims([])).resolves.toEqual(new Set());
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+  });
+
+  it("seeds with the captured generation and release epoch, so a stale tick cannot seed", async () => {
+    mocks.upstashEval.mockResolvedValueOnce(1);
+    await expect(seedReleaseClaims(["a:1", "b:2"], { webhookGeneration: 3, kindEpoch: 5 })).resolves.toBe(true);
+    const [script, keys, args] = mocks.upstashEval.mock.calls.at(-1)!;
+    expect(script).toBe(RELEASE_SEED_SCRIPT);
+    expect(keys).toEqual([ANNOUNCE_RELEASE_KEY, ANNOUNCE_RELEASE_SEEDED_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY, DISCORD_CONFIG_KEY]);
+    expect(args[0]).toBe("3");
+    expect(args.slice(2)).toEqual(["epoch:release", "5", "a:1", "b:2"]);
+    mocks.upstashEval.mockResolvedValueOnce(0);
+    await expect(seedReleaseClaims([], { webhookGeneration: 0, kindEpoch: 0 })).resolves.toBe(false);
+  });
+
+  it("writes the next pack, and a failed write is only logged", async () => {
+    await writeReleaseNext("1:none");
+    expect(mocks.upstashPipeline.mock.calls.at(-1)?.[0]).toEqual([["SET", ANNOUNCE_RELEASE_NEXT_KEY, "1:none"]]);
+    mocks.upstashPipeline.mockRejectedValueOnce(new Error("down"));
+    await expect(writeReleaseNext("1:none")).resolves.toBeUndefined();
+  });
+
+  it("turning release off bumps its epoch and cancels its retained entries", async () => {
+    await updateAnnounceConfig(ADMIN, { release: false, close: false });
+    const write = mocks.upstashEval.mock.calls.find((call) => call[0] === CONFIG_PATCH_SCRIPT);
+    expect(write?.[2]).toEqual(["2", "release", "0", "close", "0", "epoch:release", "epoch:close"]);
+  });
+
+  it("the patch script wipes the release baseline only on off→on, and treats close as a lifecycle switch", () => {
+    expect(CONFIG_PATCH_SCRIPT).toContain("if KEYS[3] and not wasRelease and willRelease then");
+    expect(CONFIG_PATCH_SCRIPT).toContain("if not (wasLaunch or wasPause or wasClose) and (willLaunch or willPause or willClose) then");
+  });
+
+  it("reads and exposes both new switches", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([
+      { result: ["release", "1", "close", "1"] },
+      { result: "0" },
+      { result: VALID_URL },
+    ]);
+    const config = await getAnnounceConfig();
+    expect([config.release, config.close]).toEqual([true, true]);
+    expect(publicConfig(config)).toMatchObject({ release: true, close: true });
   });
 });

@@ -5,7 +5,7 @@ import { adminErrorLabel } from "@/lib/admin-store";
 import { getAdminSettings } from "@/lib/admin-store";
 import { DEFAULT_EVENT_IDENTITY } from "@/lib/event-identity";
 import { isAnnouncementKind, type AnnouncementKind } from "@/lib/discord-config";
-import { buildFirstBloodMessage, buildLifecycleMessage, type DiscordMessage } from "@/lib/announce/messages";
+import { buildFirstBloodMessage, buildLifecycleMessage, buildReleaseMessage, type DiscordMessage } from "@/lib/announce/messages";
 
 /**
  * Build (but never send) a sample of one announcement kind (#590), so the
@@ -27,6 +27,17 @@ function sample(kind: AnnouncementKind, eventName: string): DiscordMessage {
     case "resume":
     case "milestone":
       return buildLifecycleMessage({ kind, eventName, timeLeft: kind === "milestone" ? "1h 0m" : undefined });
+    case "close":
+      return buildLifecycleMessage({ kind, eventName, url: "https://example.invalid/leaderboard" });
+    case "release":
+      return buildReleaseMessage({
+        items: [
+          { title: "Sample challenge", category: "Web", points: 100 },
+          { title: "Another sample", category: "Crypto", points: 200 },
+        ],
+        lockedSteps: 1,
+        boardUrl: "https://example.invalid/flags",
+      });
   }
 }
 

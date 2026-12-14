@@ -112,6 +112,7 @@ export async function judge(env = process.env, { fetchImpl = fetch } = {}) {
   if (!rubric.targets.has(TARGET)) {
     throw new Error(`judge: target "${TARGET}" is not in the rubric (have: ${[...rubric.targets.keys()].join(", ")})`);
   }
+  // Validate the whole catalogue before touching the network or the event file.
   // Rubrics are baked into the scorer image and validated as one catalogue.
   // Keep malformed content from silently shipping alongside a working target.
   // Exec challenges carry a test file instead of probes — there is no probe

@@ -4,8 +4,9 @@
 // The transport is the Redis outbox, not a fire-and-forget fetch:
 //
 //   enqueue  → outbox entry (`pending`) + a coalescing flush timer
-//   flush    → lease each entry (SET NX PX), pack up to 10 embeds into ONE
-//              POST, mark the leased entries sent/failed together
+//   flush    → lease each entry (SET NX PX), pack them into POSTs within
+//              Discord's message limits (pack.ts), mark each POST's leased
+//              entries sent/failed together
 //   ticker   → the retry sweep re-delivers `failed` entries (attempts
 //              remaining), same lease discipline
 //
@@ -29,6 +30,7 @@ import { errorLabel } from "@/lib/error-label";
 import type { AnnouncementKind } from "@/lib/discord-config";
 import type { DiscordMessage } from "./messages";
 import { compareOutboxOrder, entryExpired } from "./order";
+import { PACK_EMBEDS, packBatches } from "./pack";
 import {
   announceCooldownMs,
   bumpStatus,
@@ -46,10 +48,6 @@ import {
   setAnnounceCooldown,
   type OutboxEntry,
 } from "./store";
-
-/** At most this many embeds in one POST — Discord's documented batch limit
- *  is 10; exceeding it fails the whole request. */
-const PACK_EMBEDS = 10;
 
 /** One POST's timeout. A hung Discord endpoint must not pin a flush open. */
 const SEND_TIMEOUT_MS = 5_000;
@@ -70,19 +68,17 @@ export async function enqueueLedgerAnnouncement(
   message: DiscordMessage,
   ledgerKey: string,
   fields: readonly string[],
-  captured: { webhookGeneration: number; kindEpoch: number; expiresAt?: number },
+  captured: { webhookGeneration: number; kindEpoch: number; expiresAt?: number; allOrNothing?: boolean },
 ): Promise<boolean> {
   const id = newOutboxId(kind);
-  const written = await claimLedgerFieldsAndEnqueue(
-    ledgerKey,
-    fields,
-    captured.webhookGeneration,
-    kind,
-    captured.kindEpoch,
-    id,
-    message,
-    ...(captured.expiresAt === undefined ? [] : [captured.expiresAt]),
-  );
+  const args = [ledgerKey, fields, captured.webhookGeneration, kind, captured.kindEpoch, id, message] as const;
+  // Only what the caller set: the marks pass no all-or-nothing flag, and
+  // their claim call stays exactly what it was.
+  const written = captured.allOrNothing
+    ? await claimLedgerFieldsAndEnqueue(...args, captured.expiresAt, true)
+    : captured.expiresAt === undefined
+      ? await claimLedgerFieldsAndEnqueue(...args)
+      : await claimLedgerFieldsAndEnqueue(...args, captured.expiresAt);
   if (!written) return false;
   scheduleFlush();
   return true;
@@ -103,6 +99,12 @@ async function withoutExpired<T extends { item: { id: string; entry: OutboxEntry
     for (const claimed of expired) await outboxSkip(claimed.item.id);
     kept = kept.filter((claimed) => !expired.includes(claimed));
   }
+}
+
+/** The embeds an outbox entry carries; none for a malformed payload. */
+function outboxEmbeds(item: { entry: OutboxEntry }): DiscordMessage["embeds"] {
+  const payload = item.entry.payload as DiscordMessage | null;
+  return Array.isArray(payload?.embeds) ? payload.embeds : [];
 }
 
 /** Arms the coalescing flush (one per replica; unref'd so it cannot hold a
@@ -192,8 +194,7 @@ export async function flush(): Promise<void> {
       candidates.push(item);
     }
 
-    for (let i = 0; i < candidates.length; i += PACK_EMBEDS) {
-      const candidateBatch = candidates.slice(i, i + PACK_EMBEDS);
+    for (const candidateBatch of packBatches(candidates, outboxEmbeds)) {
       let batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
       for (const item of candidateBatch) {
         const token = await outboxClaim(item.id, item.entry);
@@ -201,10 +202,7 @@ export async function flush(): Promise<void> {
       }
       batch = await withoutExpired(batch);
       if (batch.length === 0) continue;
-      const embeds = batch.flatMap(({ item }) => {
-        const payload = item.entry.payload as DiscordMessage | null;
-        return Array.isArray(payload?.embeds) ? payload.embeds : [];
-      });
+      const embeds = batch.flatMap(({ item }) => outboxEmbeds(item));
       if (embeds.length === 0) {
         for (const { item, token } of batch) await outboxComplete(item.id, "failed", token);
         continue;
@@ -276,8 +274,7 @@ export async function flushRetries(): Promise<void> {
       // dropping a fresh entry that an enable raced into this pass.
       candidates.push(item);
     }
-    for (let i = 0; i < candidates.length; i += PACK_EMBEDS) {
-      const candidateBatch = candidates.slice(i, i + PACK_EMBEDS);
+    for (const candidateBatch of packBatches(candidates, outboxEmbeds)) {
       let batch: { item: { id: string; entry: OutboxEntry }; token: string }[] = [];
       for (const item of candidateBatch) {
         const token = await outboxClaim(item.id, item.entry);
@@ -285,10 +282,7 @@ export async function flushRetries(): Promise<void> {
       }
       batch = await withoutExpired(batch);
       if (batch.length === 0) continue;
-      const embeds = batch.flatMap(({ item }) => {
-        const payload = item.entry.payload as DiscordMessage | null;
-        return Array.isArray(payload?.embeds) ? payload.embeds : [];
-      });
+      const embeds = batch.flatMap(({ item }) => outboxEmbeds(item));
       if (embeds.length === 0) {
         for (const { item, token } of batch) await outboxComplete(item.id, "failed", token);
         continue;

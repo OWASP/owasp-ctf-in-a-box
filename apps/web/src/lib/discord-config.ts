@@ -10,13 +10,16 @@
 
 /** Every announcement type defaults to OFF, and configuring a webhook never
  *  turns one on — an organizer opts each stream in deliberately. The whole
- *  scope is first blood, launch/pause/resume and the time-left marks; the
- *  store refuses any other field (unknown keys are an error, not a no-op). */
+ *  scope is first blood, launch/pause/resume, the time-left marks, scheduled
+ *  Jeopardy releases and the scoring close; the store refuses any other
+ *  field (unknown keys are an error, not a no-op). */
 export const DISCORD_DEFAULTS = {
   firstBlood: false,
   launch: false,
   pause: false,
   milestones: false,
+  release: false,
+  close: false,
   marks: "1h, 15m",
 };
 
@@ -29,6 +32,8 @@ export type DiscordPublicConfig = {
   launch: boolean;
   pause: boolean;
   milestones: boolean;
+  release: boolean;
+  close: boolean;
   marks: string;
 };
 
@@ -46,15 +51,23 @@ export type DiscordFullConfig = DiscordPublicConfig & {
 /** The all-zero switch epochs, for a full-config fallback that must not
  *  borrow a live epoch it did not read. */
 export function zeroKindEpochs(): Record<AnnouncementKind, number> {
-  return { "first-blood": 0, launch: 0, pause: 0, resume: 0, milestone: 0 };
+  return { "first-blood": 0, launch: 0, pause: 0, resume: 0, milestone: 0, release: 0, close: 0 };
 }
 
 /** Announcement kinds, keyed by the config switch that gates them. Used by
  *  the sender's flush-time filter ("stop disabled announcements immediately")
  *  and by the preview route. */
-export type AnnouncementKind = "first-blood" | "launch" | "pause" | "resume" | "milestone";
+export type AnnouncementKind = "first-blood" | "launch" | "pause" | "resume" | "milestone" | "release" | "close";
 
-export const ANNOUNCEMENT_KINDS: readonly AnnouncementKind[] = ["first-blood", "launch", "pause", "resume", "milestone"];
+export const ANNOUNCEMENT_KINDS: readonly AnnouncementKind[] = [
+  "first-blood",
+  "launch",
+  "pause",
+  "resume",
+  "milestone",
+  "release",
+  "close",
+];
 
 /** Whether `value` names one of the announcement kinds. */
 export function isAnnouncementKind(value: unknown): value is AnnouncementKind {
@@ -75,6 +88,10 @@ export function kindEnabled(config: DiscordPublicConfig, kind: AnnouncementKind)
       return config.pause;
     case "milestone":
       return config.milestones;
+    case "release":
+      return config.release;
+    case "close":
+      return config.close;
   }
 }
 
@@ -164,7 +181,9 @@ export type DiscordConfigPatch = Partial<{
   launch: boolean;
   pause: boolean;
   milestones: boolean;
+  release: boolean;
+  close: boolean;
   marks: string;
 }>;
 
-export const DISCORD_BOOL_KEYS = ["firstBlood", "launch", "pause", "milestones"] as const;
+export const DISCORD_BOOL_KEYS = ["firstBlood", "launch", "pause", "milestones", "release", "close"] as const;

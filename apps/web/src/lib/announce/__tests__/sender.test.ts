@@ -385,6 +385,38 @@ describe("flush", () => {
 });
 
 describe("flushRetries", () => {
+  it("posts two release waves that both link the board in separate messages (#906)", async () => {
+    const wave = (title: string) => ({
+      ...entry("release"),
+      payload: { embeds: [{ title, url: "https://ctf/flags" }], allowed_mentions: { parse: [] } },
+    });
+    mocks.getAnnounceConfig.mockResolvedValue(configured({ release: true, kindEpochs: { ...configured().kindEpochs, release: 0 } }));
+    mocks.outboxRetryable.mockResolvedValue([
+      { id: "w1", entry: { ...wave("wave 1"), status: "failed", n: 1 } },
+      { id: "w2", entry: { ...wave("wave 2"), status: "failed", n: 1 } },
+    ]);
+    await flushRetries();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const titles = fetchMock.mock.calls.map(([, init]) => (JSON.parse((init as RequestInit).body as string) as { embeds: { title: string }[] }).embeds.map((e) => e.title));
+    expect(titles).toEqual([["wave 1"], ["wave 2"]]);
+  });
+
+  it("splits a flush whose embeds together pass Discord's 6000-character limit (#906)", async () => {
+    const big = (title: string) => ({
+      ...entry("release"),
+      payload: { embeds: [{ title, description: "x".repeat(2_700) }], allowed_mentions: { parse: [] } },
+    });
+    mocks.getAnnounceConfig.mockResolvedValue(configured({ release: true, kindEpochs: { ...configured().kindEpochs, release: 0 } }));
+    mocks.outboxPending.mockResolvedValue([
+      { id: "a", entry: big("a") },
+      { id: "b", entry: big("b") },
+      { id: "c", entry: big("c") },
+    ]);
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const id of ["a", "b", "c"]) expect(mocks.outboxComplete).toHaveBeenCalledWith(id, "sent", "lease-token");
+  });
+
   it("re-delivers failed entries with attempts remaining, same lease discipline", async () => {
     mocks.outboxRetryable.mockResolvedValue([{ id: "9", entry: entry("launch", "failed", 1) }]);
     await flushRetries();

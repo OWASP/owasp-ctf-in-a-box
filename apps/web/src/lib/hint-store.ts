@@ -810,12 +810,20 @@ type ViewerHints = {
   count: number;
 };
 
-const NO_HINTS: ViewerHints = { purchased: {}, classic: {}, classicLevels: {}, spent: 0, count: 0 };
+function emptyViewerHints(): ViewerHints {
+  return {
+    purchased: Object.create(null) as ViewerHints["purchased"],
+    classic: Object.create(null) as ViewerHints["classic"],
+    classicLevels: Object.create(null) as ViewerHints["classicLevels"],
+    spent: 0,
+    count: 0,
+  };
+}
 
 export async function getViewerHints(login: string): Promise<ViewerHints> {
   // Cheap capability check first — no credentials means no settings read.
-  if (!HINTS_AVAILABLE) return NO_HINTS;
-  if (!(await resolveHintConfig()).enabled) return NO_HINTS;
+  if (!HINTS_AVAILABLE) return emptyViewerHints();
+  if (!(await resolveHintConfig()).enabled) return emptyViewerHints();
 
   const [members, spentRes] = await upstashPipeline([
     ["SMEMBERS", userHintsKey(login)],
@@ -833,9 +841,9 @@ export async function getViewerHints(login: string): Promise<ViewerHints> {
   });
   const spent = Number(spentRes.result) || 0;
 
-  const purchased: ViewerHints["purchased"] = {};
-  const classic: ViewerHints["classic"] = {};
-  const classicLevels: ViewerHints["classicLevels"] = {};
+  const purchased = Object.create(null) as ViewerHints["purchased"];
+  const classic = Object.create(null) as ViewerHints["classic"];
+  const classicLevels = Object.create(null) as ViewerHints["classicLevels"];
   if (owned.length > 0) {
     const replies = await upstashPipeline(
       owned.map(({ target, id, level }) => [
@@ -852,10 +860,21 @@ export async function getViewerHints(login: string): Promise<ViewerHints> {
       // A hint deleted after purchase just drops out of the reveal list.
       if (!text) return;
       if (target === "classic") {
-        (classicLevels[id] ??= {})[level] = text;
+        let levels = Object.hasOwn(classicLevels, id) ? classicLevels[id] : undefined;
+        if (!levels) {
+          levels = Object.create(null) as Record<number, string>;
+          classicLevels[id] = levels;
+        }
+        levels[level] = text;
         if (level === 1) classic[id] = text;
+      } else {
+        let byId = Object.hasOwn(purchased, target) ? purchased[target] : undefined;
+        if (!byId) {
+          byId = Object.create(null) as Record<string, string>;
+          purchased[target] = byId;
+        }
+        byId[id] = text;
       }
-      else (purchased[target] ??= {})[id] = text;
     });
   }
 

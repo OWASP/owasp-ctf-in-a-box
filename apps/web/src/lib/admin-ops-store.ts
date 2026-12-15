@@ -512,7 +512,7 @@ async function resetProgressOf(player: string, actor: AuditActor): Promise<Reset
     classicAttempts: classicReset.attemptsRemoved,
     classicAggregates: classicReset.aggregatesRemoved,
     classicSolveCountsDecremented: classicReset.solveCountsDecremented,
-    hints: n(4) + n(5) + n(6),
+    hints: n(4) + n(5) + n(6) + n(7),
     secureDevSolves: secureDev,
   };
 

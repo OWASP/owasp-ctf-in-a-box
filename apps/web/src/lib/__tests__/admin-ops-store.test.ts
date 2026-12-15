@@ -562,6 +562,24 @@ describe("resetUserProgress", () => {
     ]);
   });
 
+  it("includes the HINTS_SPENT_KEY reply in cleared.hints for both legacy and cost-hashed players", async () => {
+    mockNoSecureDevKeys();
+    mockModuleResets([0, 0, 0, 0, 0]);
+    // Legacy player: user hints + times + spent (no cost hash).
+    mocks.upstashPipeline.mockResolvedValueOnce(replies(1, 1, 0, 0, 1, 1, 0, 1, 0, 0));
+    mocks.upstashPipeline.mockResolvedValueOnce(replies(1, 1));
+    const legacy = await resetUserProgress("0c7aca70-0000-4000-8000-00000000000a", ADMIN);
+    expect(legacy.cleared.hints).toBe(3);
+
+    mockNoSecureDevKeys();
+    mockModuleResets([0, 0, 0, 0, 0]);
+    // Current player: user hints + times + cost hash + spent.
+    mocks.upstashPipeline.mockResolvedValueOnce(replies(1, 1, 0, 0, 1, 1, 1, 1, 0, 0));
+    mocks.upstashPipeline.mockResolvedValueOnce(replies(1, 1));
+    const current = await resetUserProgress("0c7aca70-0000-4000-8000-00000000000a", ADMIN);
+    expect(current.cleared.hints).toBe(4);
+  });
+
   it("leaves the account and team membership alone", async () => {
     mockNoSecureDevKeys();
     mockModuleResets([0, 0, 0, 0, 0]);

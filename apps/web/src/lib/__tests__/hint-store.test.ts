@@ -1275,6 +1275,23 @@ describe("getViewerHints", () => {
     });
   });
 
+  it("keeps __proto__ purchases prototype-free so unowned viewers never inherit owned text", async () => {
+    const store = await loadStore();
+    mocks.upstashPipeline
+      .mockResolvedValueOnce([{ result: ["classic/__proto__", "classic/__proto__#2"] }, { result: "20" }])
+      .mockResolvedValueOnce([{ result: "secret rung 1" }, { result: "secret rung 2" }]);
+    const buyer = await store.getViewerHints("buyer");
+    expect(Object.getPrototypeOf(buyer.classicLevels)).toBeNull();
+    expect(Object.getPrototypeOf(buyer.classicLevels["__proto__"])).toBeNull();
+    expect(Object.hasOwn(Object.prototype, "1")).toBe(false);
+    expect(Object.hasOwn(Object.prototype, "2")).toBe(false);
+
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [] }, { result: null }]);
+    const otherViewer = await store.getViewerHints("other");
+    expect(Object.hasOwn(otherViewer.classicLevels, "__proto__")).toBe(false);
+    expect(otherViewer.classicLevels["__proto__"]).toBeUndefined();
+  });
+
   it("still counts a purchase whose hint text was later deleted", async () => {
     const store = await loadStore();
     mocks.upstashPipeline

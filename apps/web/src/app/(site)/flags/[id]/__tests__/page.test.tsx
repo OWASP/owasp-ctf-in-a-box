@@ -349,6 +349,25 @@ describe("challenge page hint", () => {
     expect(html).not.toContain(rungText[2]);
   });
 
+  it("renders reveal controls for every rung in admin previews", async () => {
+    getClassicHintLadder.mockResolvedValue([
+      { level: 1, price: 25 },
+      { level: 2, price: 30 },
+    ]);
+    launchLock.redirectIfNotLaunched.mockResolvedValueOnce({ allowed: true, preview: true });
+    const preLaunchHtml = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(preLaunchHtml).toMatch(/Reveal hint \(−25 pts\)/);
+    expect(preLaunchHtml).toMatch(/Reveal hint \(−30 pts\)/);
+    expect(preLaunchHtml).not.toContain("buy hint 1 first");
+
+    isAdminPlayer.mockResolvedValue(true);
+    listChallenges.mockResolvedValue([{ ...record, enabled: false }]);
+    const hiddenHtml = renderToStaticMarkup(await ClassicChallengePage(params("c1")));
+    expect(hiddenHtml).toMatch(/Reveal hint \(−25 pts\)/);
+    expect(hiddenHtml).toMatch(/Reveal hint \(−30 pts\)/);
+    expect(hiddenHtml).not.toContain("buy hint 1 first");
+  });
+
   it("ignores inherited properties on classicLevels when challenge id is __proto__", async () => {
     listChallenges.mockResolvedValue([{ ...record, id: "__proto__" }]);
     getClassicHintIds.mockResolvedValue(["__proto__"]);

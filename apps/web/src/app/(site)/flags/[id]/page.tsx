@@ -199,6 +199,9 @@ export default async function ClassicChallengePage({ params }: { params: Promise
       : {};
   const nextHintLevel =
     hintLadder.find((rung) => !Object.hasOwn(ownedHintLevels, rung.level))?.level ?? null;
+  // Admin previews (pre-launch or hidden challenges) record no ownership, so
+  // every rung needs a reveal control to stay reachable.
+  const isAdminPreview = launch.preview || Boolean(visibility.hidden);
 
   // Field by field, never a spread — a spread of the store record is how a
   // flag would leak into props.
@@ -262,7 +265,7 @@ export default async function ClassicChallengePage({ params }: { params: Promise
           </p>
           {hintLadder.map((rung) => {
             const text = Object.hasOwn(ownedHintLevels, rung.level) ? ownedHintLevels[rung.level] : undefined;
-            if (text || (playerId && rung.level === nextHintLevel)) {
+            if (text || (playerId && (rung.level === nextHintLevel || isAdminPreview))) {
               return (
                 <div key={rung.level} className="flex flex-col gap-1">
                   <span className="text-xs uppercase tracking-wide text-[#d4a017]/70">Hint {rung.level}</span>

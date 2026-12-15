@@ -465,34 +465,45 @@ export async function listChallengesForAdmin(): Promise<AdminChallenge[]> {
   return rows;
 }
 
-/** How many hint purchases exist per classic challenge, from the purchase
+export type ClassicHintPurchaseSummary = { count: number; maxLevel: number };
+
+/** Count and highest purchased level per classic challenge, from the purchase
  *  timestamps every reveal writes (the `userHintTimesKey` hashes, field
  *  `<target>/<id>[#<n>]`). The admin editor uses it only to warn before a
- *  ladder is reordered or shortened: purchases are position-based, so a
- *  changed shape makes an owned rung point at a different text. Returns null
- *  when the read fails, so the editor can say the history is unknown rather
- *  than claim there are none. */
-export async function countClassicHintPurchases(): Promise<Record<string, number> | null> {
+ *  ladder is reordered, shortened, or appended past an already-purchased
+ *  rung: purchases are position-based, so a changed shape or reused level
+ *  makes an owned rung point at a different text. Returns null when the read
+ *  fails, so the editor can say the history is unknown rather than claim
+ *  there are none. */
+export async function countClassicHintPurchases(): Promise<Record<string, ClassicHintPurchaseSummary> | null> {
   const prefix = HINT_TIMES_PREFIX;
   try {
-    const keys: string[] = [];
+    const keys = new Set<string>();
     let cursor = "0";
     do {
       const [scan] = await upstashPipeline([["SCAN", cursor, "MATCH", `${prefix}*`, "COUNT", 1000]]);
       const [next, found] = parseScanPage(scan, "classic hint purchases");
-      keys.push(...found.filter((key) => key.startsWith(prefix)));
+      for (const key of found) {
+        if (key.startsWith(prefix)) keys.add(key);
+      }
       cursor = next;
     } while (cursor !== "0");
 
-    const counts: Record<string, number> = {};
-    for (let i = 0; i < keys.length; i += 100) {
-      const replies = await upstashPipeline(keys.slice(i, i + 100).map((key) => ["HGETALL", key]));
+    const keyList = [...keys];
+    const counts = Object.create(null) as Record<string, ClassicHintPurchaseSummary>;
+    for (let i = 0; i < keyList.length; i += 100) {
+      const replies = await upstashPipeline(keyList.slice(i, i + 100).map((key) => ["HGETALL", key]));
       const failed = replies.find((reply) => reply?.error);
       if (failed) throw new Error(failed.error);
       for (const reply of replies) {
         for (const [slot] of flatHashMap(reply.result)) {
           const parsed = parseHintPurchaseKey(slot);
-          if (parsed?.target === "classic") counts[parsed.id] = (counts[parsed.id] ?? 0) + 1;
+          if (parsed?.target !== "classic") continue;
+          const current = Object.hasOwn(counts, parsed.id) ? counts[parsed.id] : undefined;
+          counts[parsed.id] = {
+            count: (current?.count ?? 0) + 1,
+            maxLevel: Math.max(current?.maxLevel ?? 0, parsed.level),
+          };
         }
       }
     }
@@ -994,7 +1005,7 @@ export async function exportBundle(): Promise<ClassicBundle> {
   return {
     version: bundleVersionFor(
       false,
-      challenges.some(carriesVisibility) || rows.some(({ hints }) => hints.length > 0 && !carriesLadder(hints)),
+      challenges.some(carriesVisibility),
       ladderBundle,
     ),
     categories,

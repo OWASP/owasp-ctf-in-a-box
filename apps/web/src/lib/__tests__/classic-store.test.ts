@@ -386,7 +386,7 @@ describe("countClassicHintPurchases", () => {
     expect(src).not.toMatch(/ctf:hints:at:/);
   });
 
-  it("counts classic purchases per challenge and ignores other targets", async () => {
+  it("counts classic purchases and max level per challenge and ignores other targets", async () => {
     mocks.upstashPipeline.mockResolvedValueOnce([
       { result: ["0", ["ctf:hints:at:alice", "ctf:hints:at:bob"]] },
     ]);
@@ -394,7 +394,34 @@ describe("countClassicHintPurchases", () => {
       { result: ["classic/c1", "2026-10-20T10:00:00Z", "classic/c1#2", "2026-10-20T10:05:00Z", "ai/p1", "2026-10-20T10:10:00Z"] },
       { result: ["classic/c1", "2026-10-20T10:20:00Z", "classic/c2", "2026-10-20T10:25:00Z"] },
     ]);
-    await expect(countClassicHintPurchases()).resolves.toEqual({ c1: 3, c2: 1 });
+    await expect(countClassicHintPurchases()).resolves.toEqual({
+      c1: { count: 3, maxLevel: 2 },
+      c2: { count: 1, maxLevel: 1 },
+    });
+  });
+
+  it("deduplicates timestamp keys returned across SCAN pages and handles prototype-named ids", async () => {
+    mocks.upstashPipeline
+      .mockResolvedValueOnce([{ result: ["1", ["ctf:hints:at:alice"]] }])
+      .mockResolvedValueOnce([{ result: ["0", ["ctf:hints:at:alice"]] }])
+      .mockResolvedValueOnce([
+        {
+          result: [
+            "classic/c1",
+            "2026-10-20T10:00:00Z",
+            "classic/constructor",
+            "2026-10-20T10:01:00Z",
+            "classic/__proto__#2",
+            "2026-10-20T10:02:00Z",
+          ],
+        },
+      ]);
+    const summary = await countClassicHintPurchases();
+    expect(summary?.c1).toEqual({ count: 1, maxLevel: 1 });
+    expect(summary?.constructor).toEqual({ count: 1, maxLevel: 1 });
+    expect(summary?.["__proto__"]).toEqual({ count: 1, maxLevel: 2 });
+    expect(Object.keys(summary ?? {}).sort()).toEqual(["__proto__", "c1", "constructor"]);
+    expect(Object.getPrototypeOf(summary)).toBeNull();
   });
 
   it("returns null when a purchase read fails, so the editor says the history is unknown", async () => {
@@ -1054,7 +1081,7 @@ describe("exportBundle", () => {
     mocks.upstashPipeline.mockResolvedValueOnce([{ result: JSON.stringify(["Web"]) }]);
     mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }]);
     const bundle = await exportBundle();
-    expect(bundle.version).toBe(4);
+    expect(bundle.version).toBe(2);
     expect(bundle.challenges[0].hint).toBe("Look closer.");
     expect(bundle.challenges[0].hints).toBeUndefined();
     const parsed = parseBundle(serializeBundle(bundle));

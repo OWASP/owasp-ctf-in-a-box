@@ -17,6 +17,7 @@ import {
   upsertChallenge,
   type AdminChallenge,
   type Challenge,
+  type ClassicHintPurchaseSummary,
 } from "@/lib/classic-store";
 import type { Story } from "@/lib/story-lock";
 import { HINT_COST_MAX } from "@/lib/hint-defaults";
@@ -276,7 +277,7 @@ export async function GET(request: Request) {
   let categories: string[];
   let stories: Story[];
   let files: Map<string, Attachment[]>;
-  let hintPurchases: Record<string, number> | null;
+  let hintPurchases: Record<string, ClassicHintPurchaseSummary> | null;
   try {
     [challenges, categories, stories, files, hintPurchases] = await Promise.all([
       listChallengesForAdmin(),

@@ -442,7 +442,7 @@ export function exportBundleFrom(
   return {
     version: bundleVersionFor(
       withFiles !== undefined,
-      challenges.some(carriesVisibility) || rows.some(({ hints }) => hints.length > 0 && !carriesLadder(hints)),
+      challenges.some(carriesVisibility),
       ladderBundle,
     ),
     categories: [...categories],

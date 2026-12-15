@@ -203,7 +203,7 @@ export function ChallengeForm({
     // already purchased earlier; removing, clearing or moving one changes
     // which text an existing purchase reveals.
     const saved = draft.hints.filter((hint) => hint.text.trim());
-    const shapeChanged = editor.hintBaseline.some((id, i) => saved[i]?.id !== id);
+    const shapeChanged = editor.hintBaseline.slice(0, entry!.maxLevel).some((id, i) => saved[i]?.id !== id);
     const reusesPurchasedPosition = saved.length > editor.hintBaseline.length && editor.hintBaseline.length < entry!.maxLevel;
     if (!shapeChanged && !reusesPurchasedPosition) return null;
     return `${bought} purchase${bought === 1 ? "" : "s"} already point at these rungs by position. Reordering, removing, or replacing a previously purchased rung changes which text existing buyers see.`;

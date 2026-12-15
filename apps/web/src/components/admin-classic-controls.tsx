@@ -212,6 +212,13 @@ export default function AdminClassicControls({
     known: true,
     byId: {},
   });
+  // Kept separate from list-load `hintPurchases` so a delayed `resource.reload()`
+  // response cannot overwrite a fresher edit-session read.
+  const [editHintPurchases, setEditHintPurchases] = useState<{
+    id: string;
+    known: boolean;
+    byId: Record<string, ClassicHintPurchaseSummary>;
+  } | null>(null);
   // The clock the status chips read, taken once per mount: a chip is a
   // statement about the stored state, not a live countdown.
   const [nowMs] = useState(() => Date.now());
@@ -275,15 +282,15 @@ export default function AdminClassicControls({
         if (!res.ok) throw new Error(String(res.status));
         const data = await parseJson<{ hintPurchases?: Record<string, ClassicHintPurchaseSummary> | null }>(res);
         if (cancelled) return;
-        if (data.hintPurchases === null) setHintPurchases({ known: false, byId: {} });
+        if (data.hintPurchases === null) setEditHintPurchases({ id: editingId, known: false, byId: {} });
         else if (data.hintPurchases && typeof data.hintPurchases === "object") {
-          setHintPurchases({ known: true, byId: data.hintPurchases });
+          setEditHintPurchases({ id: editingId, known: true, byId: data.hintPurchases });
         }
       })
       .catch((err) => {
         if (cancelled) return;
         console.error("Failed to refresh hint purchases:", err);
-        setHintPurchases({ known: false, byId: {} });
+        setEditHintPurchases({ id: editingId, known: false, byId: {} });
       });
     return () => {
       cancelled = true;
@@ -383,7 +390,13 @@ export default function AdminClassicControls({
   // pieces below are classic's and not the frame's.
   return (
     <ClassicTimeZoneContext.Provider value={timeZone}>
-      <ClassicHintPurchasesContext.Provider value={hintPurchases}>
+      <ClassicHintPurchasesContext.Provider
+      value={
+        editingId && editHintPurchases?.id === editingId
+          ? { known: editHintPurchases.known, byId: editHintPurchases.byId }
+          : hintPurchases
+      }
+    >
         <ChallengeFrame
           resource={resource}
           categoryEditor={categoryEditor}

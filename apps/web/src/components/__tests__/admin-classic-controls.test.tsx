@@ -378,6 +378,17 @@ describe("ChallengeForm — the masking/preview/no-id properties an organizer ac
     };
     expect(render(cleared)).toMatch(/2 purchases already point at these rungs by position/i);
 
+    // Removing an unpurchased trailing rung (level 2 when maxLevel is 1) does not warn;
+    // removing the purchased rung (level 1) still warns.
+    expect(render(cleared, { [c1.id]: { count: 1, maxLevel: 1 } })).not.toMatch(/purchase.*point at these rungs/i);
+    const removedFirst = {
+      ...editor,
+      draft: { ...editor.draft, hints: [editor.draft.hints[1]] },
+    };
+    expect(render(removedFirst, { [c1.id]: { count: 1, maxLevel: 1 } })).toMatch(
+      /1 purchase already point at these rungs by position/i,
+    );
+
     const filledAppend = {
       ...editor,
       draft: {

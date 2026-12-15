@@ -599,7 +599,7 @@ describe("action results that outlive their control", () => {
         if (String(url).startsWith("/api/admin/sd/held")) return json({ entries: [] });
         if (String(url).startsWith("/api/admin/adjustments")) return json({ adjustments: [] });
         if (String(url).startsWith("/api/admin/ops/user") && !reload) {
-          return { ok: true, json: async () => { throw new SyntaxError("Unexpected token"); } } as Response;
+          return new Response("not json", { status: 200 });
         }
         return json(detail);
       }),

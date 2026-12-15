@@ -17,7 +17,7 @@
 // own endpoints with their own shapes, and folding it into the shell's shared
 // settings `apply` would make that helper mean two different things.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConfirmState } from "./types";
 import AdminAdjustments, { SupportResultLine, type SupportResult } from "./admin-adjustments";
 import AdminHeldScores from "./admin-held-scores";
@@ -379,7 +379,9 @@ export default function AdminSupportTab({
   /** The id on the card right now. An action closes over the player it
    *  changed; this is how that callback tells they are still the one shown. */
   const shownId = useRef<string | undefined>(undefined);
-  shownId.current = detail?.id;
+  useEffect(() => {
+    shownId.current = detail?.id;
+  }, [detail?.id]);
   const [pending, setPending] = useState(false);
   /** The latest action's outcome. Starting another action, or picking a
    *  different player, replaces it. A refresh of the same player does not. */
@@ -1048,7 +1050,7 @@ export default function AdminSupportTab({
         </div>
       </section>
 
-      <AdminAdjustments result={result} report={setResult} actionGen={actionGen} />
+      <AdminAdjustments result={result} report={setResult} actionGenRef={actionGen} />
     </div>
   );
 }

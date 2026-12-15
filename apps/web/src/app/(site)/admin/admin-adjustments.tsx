@@ -89,7 +89,7 @@ export default function AdminAdjustments({
   initial = null,
   result = null,
   report,
-  actionGen,
+  actionGenRef,
 }: {
   /** Seeded rows, for a static render; omitted, the list is fetched. */
   initial?: AdjustmentRow[] | null;
@@ -98,7 +98,7 @@ export default function AdminAdjustments({
   /** Replaces the tab's outcome. Omitted, a send keeps its error in this section. */
   report?: (next: SupportResult | null) => void;
   /** The tab's action generation. A send reports only while this is still the value it captured. */
-  actionGen?: { current: number };
+  actionGenRef?: { current: number };
 }) {
   const [rows, setRows] = useState<AdjustmentRow[] | null>(initial);
   const [slug, setSlug] = useState("");
@@ -135,10 +135,10 @@ export default function AdminAdjustments({
   async function send(method: "POST" | "DELETE", body: Record<string, unknown>, noteId: string, okText: string) {
     // This request is a new action. A Support call already in flight captured
     // the previous value and must not report over this one.
-    if (actionGen) actionGen.current += 1;
-    const gen = actionGen?.current;
+    if (actionGenRef) actionGenRef.current += 1;
+    const gen = actionGenRef?.current;
     const reportIfCurrent = (next: SupportResult | null) => {
-      if (actionGen && actionGen.current !== gen) return;
+      if (actionGenRef && actionGenRef.current !== gen) return;
       report?.(next);
     };
     setPending(true);

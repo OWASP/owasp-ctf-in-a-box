@@ -1975,8 +1975,10 @@ every flag on the board.
 contestants buy them in order, and a rung may have its own price (a blank
 price uses the event-wide hint cost). The text is secret until bought, like
 the flag. **A purchase is tied to a rung's position, not to its text.** Editing
-an existing rung's text or price in place, or adding a new rung past the
-highest level anyone has bought, leaves existing buyers untouched. Reordering
+an existing rung's text in place changes the text that existing buyers see on
+their next page load. Editing its price leaves the stored spent total unchanged.
+Adding a new rung past the highest level anyone has bought leaves existing
+buyers untouched. Reordering
 rungs, removing one, or appending into a previously purchased position after a
 removal changes which text an existing buyer sees: the editor warns when that
 challenge already has affected purchases, but the warning is advisory, not a

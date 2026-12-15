@@ -193,10 +193,12 @@ export default async function ClassicChallengePage({ params }: { params: Promise
   const hintLadder = hintNotice?.active && viewerHints !== "failed" && hintIds.includes(challenge.id)
     ? await getClassicHintLadder(challenge.id, hintNotice.cost)
     : [];
-  const ownedHintLevels = viewerHints && viewerHints !== "failed"
-    ? (viewerHints.classicLevels[challenge.id] ?? {})
-    : {};
-  const nextHintLevel = hintLadder.find((rung) => !ownedHintLevels[rung.level])?.level ?? null;
+  const ownedHintLevels =
+    viewerHints && viewerHints !== "failed" && Object.hasOwn(viewerHints.classicLevels, challenge.id)
+      ? viewerHints.classicLevels[challenge.id]
+      : {};
+  const nextHintLevel =
+    hintLadder.find((rung) => !Object.hasOwn(ownedHintLevels, rung.level))?.level ?? null;
 
   // Field by field, never a spread — a spread of the store record is how a
   // flag would leak into props.
@@ -259,8 +261,8 @@ export default async function ClassicChallengePage({ params }: { params: Promise
             hint{hintLadder.length === 1 ? "" : "s"}, bought in order.
           </p>
           {hintLadder.map((rung) => {
-            const text = ownedHintLevels[rung.level];
-            if (text) {
+            const text = Object.hasOwn(ownedHintLevels, rung.level) ? ownedHintLevels[rung.level] : undefined;
+            if (text || (playerId && rung.level === nextHintLevel)) {
               return (
                 <div key={rung.level} className="flex flex-col gap-1">
                   <span className="text-xs uppercase tracking-wide text-[#d4a017]/70">Hint {rung.level}</span>
@@ -269,13 +271,10 @@ export default async function ClassicChallengePage({ params }: { params: Promise
                     id={challenge.id}
                     level={rung.level}
                     cost={rung.price}
-                    ownedText={text}
+                    ownedText={text ?? null}
                   />
                 </div>
               );
-            }
-            if (playerId && rung.level === nextHintLevel) {
-              return <HintRevealButton key={rung.level} app="classic" id={challenge.id} level={rung.level} cost={rung.price} />;
             }
             return (
               <p

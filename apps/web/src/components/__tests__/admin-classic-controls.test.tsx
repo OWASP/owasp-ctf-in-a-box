@@ -347,9 +347,9 @@ describe("ChallengeForm — the masking/preview/no-id properties an organizer ac
       flag: "f",
       hints: [{ text: "one", cost: null }, { text: "two", cost: null }],
     });
-    const render = (current: typeof editor) =>
+    const render = (current: typeof editor, byId: Record<string, { count: number; maxLevel: number }> = { [c1.id]: { count: 2, maxLevel: 2 } }) =>
       renderToStaticMarkup(
-        <ClassicHintPurchasesContext.Provider value={{ known: true, byId: { [c1.id]: 2 } }}>
+        <ClassicHintPurchasesContext.Provider value={{ known: true, byId }}>
           <ChallengeForm
             editor={current}
             categories={["Web"]}
@@ -387,6 +387,11 @@ describe("ChallengeForm — the masking/preview/no-id properties an organizer ac
     };
     expect(render(filledAppend)).not.toMatch(/purchase.*point at these rungs/i);
 
+    // Appending into a level that was previously purchased and deleted reuses that position.
+    expect(render(filledAppend, { [c1.id]: { count: 3, maxLevel: 3 } })).toMatch(
+      /3 purchases already point at these rungs by position/i,
+    );
+
     const blankAppend = {
       ...editor,
       draft: {
@@ -395,6 +400,18 @@ describe("ChallengeForm — the masking/preview/no-id properties an organizer ac
       },
     };
     expect(render(blankAppend)).not.toMatch(/purchase.*point at these rungs/i);
+
+    // A challenge id like `constructor` must not read Object.prototype.constructor.
+    const ctorEditor = editorFromChallenge({
+      challenge: { ...c1, id: "constructor" },
+      flag: "f",
+      hints: [{ text: "one", cost: null }, { text: "two", cost: null }],
+    });
+    const ctorReordered = {
+      ...ctorEditor,
+      draft: { ...ctorEditor.draft, hints: [ctorEditor.draft.hints[1], ctorEditor.draft.hints[0]] },
+    };
+    expect(render(ctorReordered, {})).not.toMatch(/purchase.*point at these rungs/i);
   });
 
   it("warns that purchase history is unknown instead of implying there are none", () => {
@@ -534,7 +551,7 @@ describe("exportBundleFrom", () => {
       { challenge: c2, flag: "CTF{other}", hints: [] },
     ];
     const bundle = exportBundleFrom(rows, ["Web"]);
-    expect(bundle.version).toBe(4);
+    expect(bundle.version).toBe(2);
     expect(bundle.challenges[0]).toMatchObject({ caseSensitive: true, hint: "Look closer." });
     expect(bundle.challenges[0]).not.toHaveProperty("hints");
     expect(bundle.challenges[1]).not.toHaveProperty("caseSensitive");

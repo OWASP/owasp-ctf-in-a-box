@@ -29,7 +29,7 @@ import {
   TextField,
   VisibleField,
 } from "@/components/admin/editor-fields";
-import { createContext, useContext } from "react";
+import type { ClassicHintPurchaseSummary } from "@/lib/classic-store";
 import {
   type ChallengeDraft,
   type ChallengeEditor,
@@ -143,13 +143,16 @@ function HintLadderField({
   );
 }
 
-/** How many hint purchases the admin GET found per challenge. `known: false`
- *  means the purchase history could not be read, so the editor warns that it
- *  cannot tell rather than showing no warning. A context for the same reason
- *  as the time zone: ChallengeFrame's form slot has a fixed set of props. */
+import { createContext, useContext } from "react";
+
+/** Purchase count and highest purchased level the admin GET found per
+ *  challenge. `known: false` means the purchase history could not be read, so
+ *  the editor warns that it cannot tell rather than showing no warning. A
+ *  context for the same reason as the time zone: ChallengeFrame's form slot
+ *  has a fixed set of props. */
 export const ClassicHintPurchasesContext = createContext<{
   known: boolean;
-  byId: Record<string, number>;
+  byId: Record<string, ClassicHintPurchaseSummary>;
 }>({ known: true, byId: {} });
 
 /** The event's time zone, which the "Release at" field reads and writes on.
@@ -192,15 +195,18 @@ export function ChallengeForm({
     if (!purchases.known) {
       return "Hint purchase history could not be read. Purchases are tied to a rung's position, so check Insights before reordering or removing hints.";
     }
-    const bought = purchases.byId[editor.id] ?? 0;
+    const entry = Object.hasOwn(purchases.byId, editor.id) ? purchases.byId[editor.id] : undefined;
+    const bought = entry?.count ?? 0;
     if (bought === 0) return null;
     // Only rows with text survive the save. Appending a rung leaves every
-    // baseline position untouched; removing, clearing or moving one changes
+    // baseline position untouched, unless a deleted rung at that position was
+    // already purchased earlier; removing, clearing or moving one changes
     // which text an existing purchase reveals.
     const saved = draft.hints.filter((hint) => hint.text.trim());
     const shapeChanged = editor.hintBaseline.some((id, i) => saved[i]?.id !== id);
-    if (!shapeChanged) return null;
-    return `${bought} purchase${bought === 1 ? "" : "s"} already point at these rungs by position. Reordering or removing a hint changes which text they reveal; adding one at the end does not.`;
+    const reusesPurchasedPosition = saved.length > editor.hintBaseline.length && editor.hintBaseline.length < entry!.maxLevel;
+    if (!shapeChanged && !reusesPurchasedPosition) return null;
+    return `${bought} purchase${bought === 1 ? "" : "s"} already point at these rungs by position. Reordering, removing, or replacing a previously purchased rung changes which text existing buyers see.`;
   })();
 
   return (

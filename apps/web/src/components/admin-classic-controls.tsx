@@ -106,7 +106,7 @@ import { CLASSIC_COOLDOWN_SEC } from "@/lib/classic-defaults";
 // Type-only import: `classic-store.ts` is `server-only`, but a `import type`
 // is fully erased at compile time — no runtime import ever reaches the
 // client bundle. Never change this to a value import.
-import type { AdminChallenge, Challenge } from "@/lib/classic-store";
+import type { AdminChallenge, Challenge, ClassicHintPurchaseSummary } from "@/lib/classic-store";
 import type { ClassicImportSummary } from "@/lib/attachment-files-store";
 import type { AttachmentFile } from "@/lib/attachment-files";
 import type { Story } from "@/lib/story-lock";
@@ -208,7 +208,7 @@ export default function AdminClassicControls({
   const [solvesById, setSolvesById] = useState<Record<string, ChallengeSolves>>({});
   // Ordered hint purchases are position-based; the editor warns before a
   // ladder is reshaped. Null from the route means the history is unknown.
-  const [hintPurchases, setHintPurchases] = useState<{ known: boolean; byId: Record<string, number> }>({
+  const [hintPurchases, setHintPurchases] = useState<{ known: boolean; byId: Record<string, ClassicHintPurchaseSummary> }>({
     known: true,
     byId: {},
   });
@@ -232,7 +232,7 @@ export default function AdminClassicControls({
       if (data.solves && typeof data.solves === "object") setSolvesById(data.solves as Record<string, ChallengeSolves>);
       if (data.hintPurchases === null) setHintPurchases({ known: false, byId: {} });
       else if (data.hintPurchases && typeof data.hintPurchases === "object") {
-        setHintPurchases({ known: true, byId: data.hintPurchases as Record<string, number> });
+        setHintPurchases({ known: true, byId: data.hintPurchases as Record<string, ClassicHintPurchaseSummary> });
       }
       return {
         rows: Array.isArray(data.challenges) ? (data.challenges as AdminChallenge[]) : [],
@@ -273,7 +273,7 @@ export default function AdminClassicControls({
     fetch("/api/admin/classic")
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
-        const data = await parseJson<{ hintPurchases?: Record<string, number> | null }>(res);
+        const data = await parseJson<{ hintPurchases?: Record<string, ClassicHintPurchaseSummary> | null }>(res);
         if (cancelled) return;
         if (data.hintPurchases === null) setHintPurchases({ known: false, byId: {} });
         else if (data.hintPurchases && typeof data.hintPurchases === "object") {

@@ -1974,15 +1974,17 @@ every flag on the board.
 **Hints are an ordered ladder.** Each challenge may carry up to ten hints;
 contestants buy them in order, and a rung may have its own price (a blank
 price uses the event-wide hint cost). The text is secret until bought, like
-the flag. **A purchase is tied to a rung's position, not to its text.** Adding
-a rung at the end, or editing an existing rung's text or price in place, is
-always safe. Reordering rungs or removing one changes which text an existing
-buyer sees: the editor warns when that challenge already has purchases, but
-the warning is advisory, not a migration. The safest mid-event changes are
-therefore append-only; if you must reorder, check Insights → Hints by level
-first and tell affected contestants. Old purchases cannot be reassigned
-automatically — there is no per-purchase record of which text was shown, only
-the position that was bought.
+the flag. **A purchase is tied to a rung's position, not to its text.** Editing
+an existing rung's text or price in place, or adding a new rung past the
+highest level anyone has bought, leaves existing buyers untouched. Reordering
+rungs, removing one, or appending into a previously purchased position after a
+removal changes which text an existing buyer sees: the editor warns when that
+challenge already has affected purchases, but the warning is advisory, not a
+migration. The safest mid-event changes are therefore append-only (without
+reusing a deleted rung's position); if you must reorder or replace, check
+Insights → Hints by level first and tell affected contestants. Old purchases
+cannot be reassigned automatically — there is no per-purchase record of which
+text was shown, only the position that was bought.
 
 **You don't type a challenge id.** Adding a challenge mints one from its
 title plus a short random suffix when you save, exactly like the quiz's

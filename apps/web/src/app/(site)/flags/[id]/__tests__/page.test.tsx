@@ -349,6 +349,21 @@ describe("challenge page hint", () => {
     expect(html).not.toContain(rungText[2]);
   });
 
+  it("ignores inherited properties on classicLevels when challenge id is __proto__", async () => {
+    listChallenges.mockResolvedValue([{ ...record, id: "__proto__" }]);
+    getClassicHintIds.mockResolvedValue(["__proto__"]);
+    getClassicHintLadder.mockResolvedValue([{ level: 1, price: 25 }]);
+    getViewerHints.mockResolvedValue({
+      purchased: Object.create(null),
+      classic: Object.create(null),
+      classicLevels: Object.create(null),
+      spent: 0,
+      count: 0,
+    });
+    const html = renderToStaticMarkup(await ClassicChallengePage(params("__proto__")));
+    expect(html).toMatch(/Reveal hint \(−25 pts\)/);
+  });
+
   it("tells a signed-out visitor a hint exists without an affordance that would 401", async () => {
     getSession.mockResolvedValue(null);
     getClassicHintLadder.mockResolvedValue([{ level: 1, price: 25 }]);
@@ -377,7 +392,7 @@ describe("challenge page hint", () => {
   it("hands each owned rung's text to HintRevealButton instead of swapping in a separate <p> (#560)", () => {
     const src = readFileSync(fileURLToPath(new URL("../page.tsx", import.meta.url)), "utf8");
     expect(src).toMatch(/ownedHintLevels\[rung\.level\]/);
-    expect(src).toMatch(/<HintRevealButton[\s\S]*?ownedText=\{text\}/);
+    expect(src).toMatch(/<HintRevealButton[\s\S]*?ownedText=\{text\b/);
     expect(src).not.toMatch(/<p[\s\S]*?💡 \{text\}/);
   });
 });

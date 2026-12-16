@@ -83,6 +83,7 @@ DOCKER
   echo "$output" | grep -qF "gh repo fork digininja/DVWA --org test-event-org --fork-name DVWA"
   echo "$output" | grep -qF "create refs/heads/ctf on test-event-org/DVWA from digininja/DVWA@d45ba3c"
   echo "$output" | grep -qF "branch protection on test-event-org/DVWA:ctf"
+  echo "$output" | grep -qF "create an active Actions policy on test-event-org"
   echo "$output" | grep -qF ".github/workflows/ctf-score.yml on ctf"
   echo "$output" | grep -qF "disable every workflow on test-event-org/DVWA"
   echo "$output" | grep -qF "docker push ghcr.io/test-event-org/score:latest"
@@ -3485,4 +3486,226 @@ EOF
   echo "dvwa prot cell: $cell"
   [ "$cell" = "❌" ]
   [ "$status" -ne 0 ]
+}
+
+# --- the org Actions policy for pull_request_target -------------------------
+
+POLICY_LIST_ONE='{"total_count":1,"policies":[{"id":7,"name":"renamed by hand","enforcement":"active"}]}'
+POLICY_LIST_EVALUATE='{"total_count":1,"policies":[{"id":7,"name":"x","enforcement":"evaluate"}]}'
+POLICY_LIST_EMPTY='{"total_count":0,"policies":[]}'
+POLICY_OK='{"id":7,"enforcement":"active","conditions":{"repository_name":{"include":["~ALL"],"exclude":[]},"workflow_path":{"include":[".github/workflows/ctf-score.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}'
+
+# gh answers the two policy reads from files, through the script's OWN --jq
+# filters; a missing file is a failed read. A POST saves its body. Everything
+# else succeeds with empty output.
+policy_stub() {  # $1 = list, $2 = policy 7, $3 = policy 8 ("" = that read fails)
+  mkdir -p stubs
+  rm -f list.json one.json two.json post.json gh.calls
+  if [ -n "${1:-}" ]; then printf '%s' "$1" > list.json; fi
+  if [ -n "${2:-}" ]; then printf '%s' "$2" > one.json; fi
+  if [ -n "${3:-}" ]; then printf '%s' "$3" > two.json; fi
+  cat > stubs/gh <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$BATS_TEST_TMPDIR/gh.calls"
+filter=""; prev=""
+for a in "\$@"; do [ "\$prev" = "--jq" ] && filter="\$a"; prev="\$a"; done
+answer() {
+  [ -f "$BATS_TEST_TMPDIR/\$1" ] || { echo "gh: HTTP 500" >&2; exit 1; }
+  jq -r "\$filter" < "$BATS_TEST_TMPDIR/\$1"
+}
+case "\$*" in
+  *"-X POST"*"actions/policies"*) cat > "$BATS_TEST_TMPDIR/post.json" ;;
+  *"actions/policies?"*) answer list.json ;;
+  *"actions/policies/7"*) answer one.json ;;
+  *"actions/policies/8"*) answer two.json ;;
+  *) exit 0 ;;
+esac
+EOF
+  cat > stubs/docker <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *"image inspect"*) echo amd64 ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x stubs/gh stubs/docker
+}
+
+policy_state() {
+  run env PATH="$BATS_TEST_TMPDIR/stubs:$PATH" bash -c 'CMD=__selftest source "'"$SCRIPT"'"; actions_policy_state test-event-org'
+}
+
+policy_run() {  # $@ = subcommand and flags
+  run env PATH="$BATS_TEST_TMPDIR/stubs:$PATH" NO_COLOR=1 bash "$SCRIPT" "$@"
+}
+
+# A stubbed box that reports the launch state $1 (true|false).
+policy_box() {
+  echo 'EVENT_URL=https://ctf.example' >> .env
+  printf '#!/usr/bin/env bash\necho %s\n' "'{\"launched\":$1}'" > stubs/curl
+  chmod +x stubs/curl
+}
+
+@test "org skips the Actions policy when a matching one exists, whatever its name" {
+  need_jq
+  policy_stub "$POLICY_LIST_ONE" "$POLICY_OK"
+  policy_run org
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -qF -- 'actions-policy: already done'
+  [ -z "$(grep -F -- '-X POST' gh.calls | grep -F 'actions/policies')" ]
+}
+
+@test "org creates the Actions policy once when none exists, and the body satisfies the check" {
+  need_jq
+  policy_stub "$POLICY_LIST_EMPTY"
+  policy_run org
+  [ "$status" -eq 0 ]
+  [ "$(grep -F -- '-X POST' gh.calls | grep -cF 'orgs/test-event-org/actions/policies')" -eq 1 ]
+  filter="$(CMD=__selftest bash -c 'source "$0"; printf %s "$ACTIONS_POLICY_JQ"' "$SCRIPT")"
+  [ "$(jq -r "$filter" < post.json)" = allows ]
+}
+
+@test "actions_policy_state: a policy that does not cover ctf-score.yml everywhere is absent" {
+  need_jq
+  local edit
+  for edit in \
+    '.rules = []' \
+    '.conditions.workflow_path.include = [".github/workflows/labeler.yml"]' \
+    '.conditions.workflow_path.exclude = [".github/workflows/*"]' \
+    '.conditions.repository_name.include = ["DVWA"]' \
+    '.conditions.repository_name.exclude = ["DVWA"]' \
+    'del(.conditions.repository_name)'; do
+    policy_stub "$POLICY_LIST_ONE" "$(printf '%s' "$POLICY_OK" | jq -c "$edit")"
+    policy_state
+    [ "$output" = absent ] || { echo "$edit read as: $output"; return 1; }
+  done
+  policy_stub "$POLICY_LIST_EVALUATE" "$POLICY_OK"
+  policy_state
+  [ "$output" = absent ]
+}
+
+@test "actions_policy_state: a failed read of the list or of a policy is error, never absent" {
+  need_jq
+  policy_stub ""
+  policy_state
+  [ "$output" = error ] || { echo "list failure read as: $output"; return 1; }
+  policy_stub "$POLICY_LIST_ONE" ""
+  policy_state
+  [ "$output" = error ]
+}
+
+@test "org stops without creating a policy when the policies cannot be read" {
+  policy_stub ""
+  policy_run org
+  [ "$status" -ne 0 ]
+  printf '%s' "$output" | grep -qF -- "could not read test-event-org's Actions policies"
+  [ -z "$(grep -F -- '-X POST' gh.calls)" ]
+}
+
+@test "org --dry-run and doctor --dry-run make no gh call for the Actions policy" {
+  policy_stub ""
+  policy_run org --dry-run
+  printf '%s' "$output" | grep -qF -- 'create an active Actions policy on test-event-org'
+  policy_run doctor --dry-run
+  printf '%s' "$output" | grep -qF -- 'would check that an Actions policy on test-event-org'
+  [ ! -s gh.calls ]
+}
+
+@test "doctor passes the Actions policy check when a matching policy exists" {
+  need_jq
+  policy_stub "$POLICY_LIST_ONE" "$POLICY_OK"
+  policy_run doctor
+  printf '%s' "$output" | grep -qF -- '✅ Actions policy allows pull_request_target'
+}
+
+@test "doctor: a missing Actions policy before launch is a blocker" {
+  need_jq
+  policy_stub "$POLICY_LIST_EMPTY"
+  policy_box false
+  policy_run doctor
+  printf '%s' "$output" | grep -qF -- 'BLOCKER: no active Actions policy'
+  [ "$status" -ne 0 ]
+}
+
+@test "doctor: a missing Actions policy after launch says affected PRs need a new push" {
+  need_jq
+  policy_stub "$POLICY_LIST_EMPTY"
+  policy_box true
+  policy_run doctor
+  printf '%s' "$output" | grep -qF -- 'have each affected PR push again'
+  [ "$status" -ne 0 ]
+}
+
+@test "doctor reports unreadable Actions policies as a failure" {
+  policy_stub ""
+  policy_run doctor
+  printf '%s' "$output" | grep -qF -- 'unreadable — GitHub did not answer for the Actions policies'
+  [ "$status" -ne 0 ]
+}
+
+# Every other check is stubbed to pass, so the exit status is the policy's alone.
+@test "doctor's exit status follows the Actions policy check" {
+  need_jq
+  local only_policy='CMD=__selftest source "$0"
+    for f in admin_claim github_org redis_password redis_compatibility launch org_exists \
+      matrix fork_visibility package_private sync_app workflow_versions pull_grants; do
+      eval "doctor_check_$f() { return 0; }"
+    done
+    cmd_doctor'
+  policy_stub "$POLICY_LIST_ONE" "$POLICY_OK"
+  run env PATH="$BATS_TEST_TMPDIR/stubs:$PATH" NO_COLOR=1 bash -c "$only_policy" "$SCRIPT"
+  [ "$status" -eq 0 ]
+  policy_stub "$POLICY_LIST_EMPTY"
+  run env PATH="$BATS_TEST_TMPDIR/stubs:$PATH" NO_COLOR=1 bash -c "$only_policy" "$SCRIPT"
+  [ "$status" -eq 1 ]
+}
+
+POLICY_LIST_TWO='{"total_count":2,"policies":[{"id":7,"enforcement":"active"},{"id":8,"enforcement":"active"}]}'
+POLICY_PUSH_ONLY='{"id":8,"enforcement":"active","conditions":{"repository_name":{"include":["~ALL"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["push"]}}]}'
+
+@test "actions_policy_state: a second policy that restricts events blocks an allowing one" {
+  need_jq
+  local edit
+  for edit in \
+    '.' \
+    '.conditions.workflow_path = {"include":["~ALL"],"exclude":[]}' \
+    '.conditions.workflow_path = {"include":[".github/workflows/*.yml"],"exclude":[]}'; do
+    policy_stub "$POLICY_LIST_TWO" "$POLICY_OK" "$(printf '%s' "$POLICY_PUSH_ONLY" | jq -c "$edit")"
+    policy_state
+    [ "$output" = "blocked 8" ] || { echo "$edit read as: $output"; return 1; }
+  done
+}
+
+@test "actions_policy_state: a policy that cannot reach ctf-score.yml does not block" {
+  need_jq
+  local edit
+  for edit in \
+    '.enforcement = "disabled"' \
+    '.rules = [{"type":"require_lockfile"}]' \
+    '.conditions.workflow_path = {"include":[".github/workflows/labeler.yml"],"exclude":[]}' \
+    '.conditions.workflow_path = {"include":["~ALL"],"exclude":[".github/workflows/ctf-score.yml"]}'; do
+    policy_stub "$POLICY_LIST_TWO" "$POLICY_OK" "$(printf '%s' "$POLICY_PUSH_ONLY" | jq -c "$edit")"
+    policy_state
+    [ "$output" = present ] || { echo "$edit read as: $output"; return 1; }
+  done
+}
+
+@test "org and doctor name a blocking policy and create nothing" {
+  need_jq
+  policy_stub "$POLICY_LIST_TWO" "$POLICY_OK" "$POLICY_PUSH_ONLY"
+  policy_run org
+  [ "$status" -ne 0 ]
+  printf '%s' "$output" | grep -qF -- 'block pull_request_target for ctf-score.yml (id: 8)'
+  [ -z "$(grep -F -- '-X POST' gh.calls)" ]
+  policy_run doctor
+  printf '%s' "$output" | grep -qF -- 'BLOCKER: Actions policies of test-event-org block'
+}
+
+@test "wizard stops when the Actions policy step fails" {
+  policy_stub ""
+  run env PATH="$BATS_TEST_TMPDIR/stubs:$PATH" NO_COLOR=1 bash -c \
+    'CMD=__selftest source "$0"; ask_yn() { return 0; }; wiz_org test-event-org 1' "$SCRIPT"
+  [ "$status" -eq 1 ]
+  printf '%s' "$output" | grep -qF -- 'Provisioning failed'
+  [ -z "$(printf '%s' "$output" | grep -F -- '-> test-event-org/')" ]
 }

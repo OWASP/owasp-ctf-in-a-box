@@ -91,6 +91,7 @@ their **Status** line; the record itself is never rewritten.
 - [ADR 73 — Discord announcements are app-scheduled, outbox-delivered, and record-first](#adr-73-discord-announcements-are-app-scheduled-outbox-delivered-and-record-first)
 - [ADR 74 — Players are kit accounts; GitHub is needed only for Secure Development](#adr-74-players-are-kit-accounts-github-is-needed-only-for-secure-development)
 - [ADR 75 — An OWASP CRS module with a WAF playground on the box](#adr-75-an-owasp-crs-module-with-a-waf-playground-on-the-box)
+- [ADR 76 — Scoring stays on pull_request_target, behind an explicit Actions policy](#adr-76-scoring-stays-on-pull_request_target-behind-an-explicit-actions-policy)
 
 ## ADR 1. Keep the GitHub fork/PR/Action flow — it is the pedagogy
 
@@ -4499,7 +4500,7 @@ hash for the code: there is no low entropy for it to protect.
 
 ## ADR 73. Discord announcements are app-scheduled, outbox-delivered, and record-first
 
-**Status.** Accepted (#590, #639).
+**Status.** Accepted (#590, #639). Amended 2026-12-14 by [#906](https://github.com/OWASP/owasp-ctf-in-a-box/issues/906): two of the cut kinds, scheduled Jeopardy releases and the scoring close, are added (see the amendment at the end).
 
 **Context.** Issue #590. Event organizers run their community on Discord:
 first bloods, the event's own launch/pause/resume edges and time-remaining
@@ -4683,6 +4684,14 @@ organizer need that justifies their per-tick observation cost), per-
 contestant DMs (needs a bot, not a webhook), richer widgets (buttons,
 threads), and announcing Secure Development's per-PR scores — the poller
 already has its own cadence and the scorer owns that story.
+
+*Amended 2026-12-14 by [#906](https://github.com/OWASP/owasp-ctf-in-a-box/issues/906): two kinds come off the cut list, each behind its own switch and off by default. The need is a real one: an event that releases its Jeopardy board in timed waves (`releaseAt`) had to post "wave 2 is up" and "scoring is closed" by hand, at the minute, during a talk. The cost bar the cut set still holds, so each kind is shaped to clear it.*
+
+*`close` costs nothing to observe. The lifecycle pass already derives `closed` (the scheduled scoring end has passed while launched) and stores it as the `C` bit of the `v2|L…P…C…A…` pack, where until now it only suppressed pause posts. Entering `closed` is now a `close` edge in the same compare-and-swap as launch, pause and resume; leaving it (an extension) is no edge, so closing again later posts once more, and a manual freeze, which never sets `closed`, is never a close. The pack format is unchanged, so a box upgraded after its close decodes its stored `C1` and posts nothing. The close switch counts as a lifecycle switch: the pass runs while any of launch, pause or close is on, and turning the set from all-off to on wipes the frozen baseline so the next tick seeds silently, as before.*
+
+*`release` posts one message per wave, never one per challenge, and reads no challenge on most ticks. While the switch is off the tick sends no extra Redis command at all. While it is on, one pipeline reads a seeded marker, a stored next-release instant and a challenge revision that every challenge write bumps in its own pipeline; the challenges are read only once that instant has come or the revision has moved. Claims are `HSETNX` on `<challengeId>:<releaseAtMs>` in `ctf:announce:release`, through the same claim-and-enqueue script as first blood and the marks, so moving a challenge's `releaseAt` re-arms it and two replicas post a wave once; a wave is claimed all-or-nothing, because its post names every challenge in it, so a wave overlapping one another replica already claimed posts nothing and the next tick reads the claims again. The first observation after the switch goes on, any release that passes while the event is not live (not launched, closed, or the Jeopardy board switched off), and any release timed before the scoring start, is claimed silently and never posted. That first seed is accepted once: a second replica's seed, taken after a release the first baseline did not see, is refused. The next-release instant is written under the same generation and epoch fence as the claims. Release embeds are large, so the delivery sweeps close a POST at Discord's 6,000-character embed-text limit and never put two embeds with the same URL (two waves linking the board, two closes linking the leaderboard) in one message, where only the first would render. The release claims, the seeded marker and the next instant are wiped by the master reset in the same atomic step as its second generation bump, like the milestone claims, so a reset can neither replay an old wave nor skip the new event's silent seed, and an outbox entry from before the reset stays skipped by the generation. A story step that is still locked for a team with no solves (any step after the first in the visible chain, ADR 60) is counted in the post ("+1 new story step") and never named or priced; the message builder's input has no field that could carry it.*
+
+*Still cut: leaderboard moves, registration close and daily digests.*
 
 ## ADR 74. Players are kit accounts; GitHub is needed only for Secure Development
 
@@ -5074,3 +5083,25 @@ to the WAF's own output; the judge stays under it.
    history?
 2. Do the seeded challenges come from a fixed catalogue in the judge image, or
    can an organizer author a challenge in `/admin`?
+
+## ADR 76. Scoring stays on pull_request_target, behind an explicit Actions policy
+
+**Status.** Accepted (#883).
+
+**Context.** GitHub blocks `pull_request_target` on a public repository unless
+an Actions policy allows the event. A contestant PR comes from a fork, and the
+scoring run needs a token that can post the score comment.
+
+**Decision.** `ctf-score.yml` stays on `pull_request_target`. `ctf-setup.sh org`
+creates one org policy that allows the event for
+`.github/workflows/ctf-score.yml` only, in every repository of the event org.
+`doctor` fails while no such policy is active.
+
+**Consequences.** Every other workflow keeps GitHub's default protection. The
+organizer's `gh` login needs the right to manage the org's Actions policies,
+and an org provisioned without the policy needs `org` run again.
+
+**Alternatives rejected.** `pull_request` plus `workflow_run`: the run that
+judges the patch would hand its result to a second, privileged run as an
+artifact. That rebuilds the trust chain behind the score marker, which must
+come only from the judge's own output.

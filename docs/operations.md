@@ -1098,7 +1098,7 @@ webhook turns nothing on by itself.
 
 ![The Event tab's Discord announcements card, below the projector QR setting: a write-only Webhook URL field with Save, Clear and Send test buttons; switches for First blood, Event launch, Scoring paused / resumed and Remaining-time checks; a Marks before close field; and a live-format preview of the paused message](assets/admin-event-discord.jpg)
 
-The four switches cover five announcement kinds:
+The six switches cover seven announcement kinds:
 
 - **First blood** — posts when a team or solo player is the first to solve a
   challenge. The post is claimed from the true first-solver record the award
@@ -1125,6 +1125,23 @@ The four switches cover five announcement kinds:
   A check still waiting to post when scoring closes (Discord was failing and
   it was retrying) is dropped rather than posting a countdown to a window
   that has shut.
+- **Scheduled Jeopardy releases** — posts "New challenges released" when
+  Jeopardy challenges with a **Release time** go live: one post per wave,
+  listing each challenge's title, category and points with a link to the
+  board, so a wave of three challenges is one message. A story step that is
+  still locked behind an earlier step is counted ("+1 new story step") and
+  never named or priced. Releases that passed before the switch was turned
+  on, or while the event was not live (before launch, after scoring closes,
+  or with the Jeopardy board switched off), are recorded and never posted. A
+  hidden challenge (disabled with no release time) never posts. Moving a
+  challenge's release time arms it again for the new time; a restart never
+  posts a wave twice. With this switch off, the announcer does no extra
+  Redis work at all.
+- **Scoring closed** — posts "Scoring is closed" with a link to the
+  leaderboard once the scheduled **Scoring closes** time passes on a launched
+  event. Extending the window and letting it close again posts once more. A
+  manual freeze is a pause, never a close. Turning the switch on after the
+  close is silent.
 
 Each switch also offers **Preview**, which renders the live message format
 with sample data without reading the webhook or sending anything.
@@ -1163,8 +1180,9 @@ and schedule state the box already uses, once every 30 seconds while armed
 (and much less often while idle). Launch posts at the scoring start. Freezing
 a live event posts the pause, and **reopening while still frozen** — extending
 or moving the scoring window without un-freezing — is not a new edge. Closing
-at **Scoring closes** is deliberately not announced (there is nothing to
-resume) and it silences the remaining-time checks. One freeze that spans the
+at **Scoring closes** is never announced as a pause (there is nothing to
+resume); with **Scoring closed** switched on it posts "Scoring is closed"
+instead, and either way it silences the remaining-time checks. One freeze that spans the
 close and a later extension is still one announced pause.
 
 **Enabling announcements shortly before launch is the intended way to start.**
@@ -1174,10 +1192,11 @@ the first observation. Enabling after launch is likewise silent until the
 next real edge.
 
 **The master reset clears `ctf:announce:*`.** That is the announcer's run
-state — the first-blood and time-mark claims, the observed lifecycle pack, the
-outbox, leases and the delivery status — so a reset event starts silent: no
-old launch is replayed, a fresh first blood is claimable again, and retained
-posts are cancelled. The webhook and the per-kind switches/marks live outside
+state — the first-blood, time-mark and release claims, the release seed
+marker, the observed lifecycle pack, the outbox, leases and the delivery
+status — so a reset event starts silent: no old launch or release wave is
+replayed, a fresh first blood is claimable again, and retained posts are
+cancelled. The webhook and the per-kind switches/marks live outside
 that prefix and **survive the reset**, like the event's other organizer-set
 things. The reset also advances the webhook generation, so a pre-reset entry that
 no sender had already claimed cannot be delivered afterwards.
@@ -2558,7 +2577,7 @@ how the board **reads** scores, not how a submission is graded.
 Read-only, no `--dry-run` needed, and the first thing to run when something
 looks wrong. Alongside the per-fork provisioning matrix (see
 [docs/hosting.md](hosting.md#fork-setup-and-the-contest-flow)) it checks
-three facts that have no other alarm:
+four facts that have no other alarm:
 
 - **`ADMIN_CLAIM_CODE_HASH` is a SHA-256.** Absent or malformed (or the code
   itself pasted where its hash belongs) means nobody can claim `/admin` with a
@@ -2576,6 +2595,10 @@ three facts that have no other alarm:
   Checked by App id against the org's installations, and it **fails closed**:
   a `gh` error (a token without `admin:org`, say) reports "not verified" and a
   non-zero exit, never "installed".
+- **An Actions policy allows `pull_request_target` for `ctf-score.yml`.**
+  Without it every contestant PR fails at startup once the forks are public.
+  A missing or unreadable policy, or another one that blocks the event, is a
+  non-zero exit, before launch too.
 
 ### Which build is live: `GET /health`
 
@@ -2832,7 +2855,9 @@ template, or fork and open PRs, before the event starts.
    repos in a free org use the org's limited Actions minutes, which is
    plenty for your own test PRs before launch.
 3. **Preview** the event in `/admin` as described above.
-4. **`ctf-setup.sh launch`**, started before you press Launch:
+4. **`ctf-setup.sh doctor`**, and fix anything it fails on. A missing Actions
+   policy is a blocker: nothing else shows it until the forks are public.
+5. **`ctf-setup.sh launch`**, started before you press Launch:
    - It checks, before changing anything, that every fork is detached, that
      no fork was refused the scorer image, and that the scorer package is
      private. A GitHub error counts as a problem, never as "fine".
@@ -2851,6 +2876,9 @@ template, or fork and open PRs, before the event starts.
    It uses your own `gh` login; the box never holds a GitHub admin
    credential. Every step is idempotent: after a partial failure it names
    what changed, and a re-run finishes the rest.
+6. **Open one PR** right after launch and confirm it gets a score comment. A
+   run that ends `startup_failure` with no jobs is covered in
+   [troubleshooting](troubleshooting.md).
 
 `doctor` warns about a fork that is public before launch, or still private
 after it. An event without Secure Development has no forks: press Launch

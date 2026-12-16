@@ -57,7 +57,8 @@ describe("HintRevealButton confirms before charging and acknowledges the cost (#
     // Uses the server's charged amount, and shows it only when a POSITIVE
     // deduction happened — a preview (dryRun), an already-owned reveal, and a
     // configured cost of 0 all charge nothing and must not render "−0 pts".
-    expect(src).toMatch(/−\{chargedCost\} pts spent/);
+    expect(src).toMatch(/\{hintPriceTag\(chargedCost\)\} spent/);
+    expect(src).not.toMatch(/−\{chargedCost\}/);
     expect(src).toMatch(/chargedCost !== null/);
     expect(src).toMatch(/deducted > 0/);
     expect(src).toMatch(/data\.dryRun/);
@@ -114,8 +115,8 @@ describe("HintRevealButton charges only the price it showed (#557)", () => {
 
   it("shows the price from state, so a changed price is what the button then says", () => {
     expect(src).toMatch(/useState\(cost\)/);
-    expect(src).toMatch(/Confirm \(−\{price\} pts\)/);
-    expect(src).not.toMatch(/Confirm \(−\{cost\} pts\)/);
+    expect(src).toMatch(/Confirm \(\{hintPriceTag\(price\)\}\)/);
+    expect(src).not.toMatch(/hintPriceTag\(cost\)/);
   });
 
   it("on a 409 with a price, takes the new price and returns to the confirm step", () => {

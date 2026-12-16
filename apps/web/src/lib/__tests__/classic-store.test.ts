@@ -420,8 +420,17 @@ describe("upsertChallenge", () => {
     const [call] = pipelineCalls().slice(-1);
     const keys = call.map((c) => c[1]);
     // The hint row rides in the SAME pipeline (written or cleared) — the
-    // fourth key is #190's, and a hint-less upsert clears it.
-    expect(keys).toEqual(["ctf:classic:challenges", "ctf:classic:flag", "ctf:classic:flagnorm", "ctf:classic:hints"]);
+    // fourth key is #190's, and a hint-less upsert clears it. The release
+    // revision bump moves the Discord release pass off its stored next
+    // instant in the same pipeline (#906).
+    expect(keys).toEqual([
+      "ctf:classic:challenges",
+      "ctf:classic:flag",
+      "ctf:classic:flagnorm",
+      "ctf:classic:hints",
+      "ctf:announce:release-rev",
+    ]);
+    expect(call.at(-1)).toEqual(["INCR", "ctf:announce:release-rev"]);
   });
 
   it("stores the flag as authored and the normalized form separately", async () => {
@@ -508,6 +517,7 @@ describe("deleteChallenge", () => {
       ["HDEL", "ctf:classic:flagnorm", "chal-1"],
       // The hint row retires with its challenge (#190).
       ["HDEL", "ctf:classic:hints", "chal-1"],
+      ["INCR", "ctf:announce:release-rev"],
     ]);
     // Deliberately NOT the per-login solve/attempt hashes or the aggregate
     // counters — see deleteChallenge's contract.

@@ -47,6 +47,11 @@ const EXEMPT: Record<string, { calls: number; reason: string }> = {
     reason:
       "submitFlag looks the submitted challenge's record up to decide whether it is hidden (deferring its solved/cooldown answers to the script) and builds the story chain from the visible ones; it returns no challenge data, and SUBMIT_SCRIPT refuses a hidden challenge itself",
   },
+  "lib/announce/ticker.ts": {
+    calls: 1,
+    reason:
+      "the Discord release pass reads the scheduled records to find the next release instant, which it keeps in Redis and never posts; the challenges it does post are the ones whose release time has passed, which isChallengeVisible holds visible at that tick, and a locked story step among them is posted as a count only",
+  },
   "lib/hint-store.ts": {
     calls: 1,
     reason:

@@ -50,6 +50,37 @@ export const ANNOUNCE_FIRST_ANNOUNCED_KEY = "ctf:announce:first-announced";
  *  marks for the new window rather than inheriting the old one's claims. */
 export const ANNOUNCE_MILESTONE_KEY = "ctf:announce:milestone";
 
+/** Scheduled Jeopardy release claims: field `<challengeId>:<releaseAtMs>` →
+ *  ISO instant. Keyed by the release instant, so moving a challenge's
+ *  `releaseAt` re-arms it, and a restart or a second replica finds the
+ *  instant it already announced claimed. A claim written by the silent seed
+ *  is indistinguishable from an announced one on purpose: both mean "never
+ *  post this release". */
+export const ANNOUNCE_RELEASE_KEY = "ctf:announce:release";
+
+/** Set (to the ISO instant) once the release pass has claimed, silently,
+ *  every release that had already passed when it first ran. While absent,
+ *  the next release tick seeds instead of posting. Deleted when the release
+ *  switch goes from off to on (CONFIG_PATCH_SCRIPT) and by the master reset
+ *  (RESET_SCRIPT), so neither replays earlier waves. */
+export const ANNOUNCE_RELEASE_SEEDED_KEY = "ctf:announce:release-seeded";
+
+/** `<rev>:<ms>` (or `<rev>:none`): the earliest `releaseAt` still in the
+ *  future when the release pass last read the challenges, and the challenge
+ *  revision that read saw (detect.ts encodeReleaseNext). A tick before that
+ *  instant, at the same revision, stops after one pipeline instead of
+ *  reading every challenge. Absent or unreadable = unknown: the next release
+ *  tick reads the challenges. */
+export const ANNOUNCE_RELEASE_NEXT_KEY = "ctf:announce:release-next";
+
+/** The challenge revision: INCR'd in the same pipeline as every Jeopardy
+ *  challenge write that can move a release instant (classic-store.ts), so an
+ *  edit that brings a release earlier makes the stored next instant stale
+ *  on the very next tick. A counter rather than a DEL of the next instant:
+ *  a tick that read the challenges just before the write and stores its
+ *  next instant just after it would otherwise put the stale value back. */
+export const ANNOUNCE_RELEASE_REV_KEY = "ctf:announce:release-rev";
+
 /** The observed lifecycle state (`v2|L<0|1>P<0|1>C<0|1>A<0|1>`), advanced
  *  atomically by STATE_CAS_SCRIPT or STATE_CAS_ENQUEUE_SCRIPT so exactly one
  *  replica announces each transition. */

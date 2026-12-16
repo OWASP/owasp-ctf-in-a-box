@@ -16,7 +16,8 @@
 #   admin-code  write a new ADMIN_CLAIM_CODE_HASH and print its code once — the
 #             lock-out recovery path (ADR 72); the old code stops working once
 #             the app container is recreated with the new hash
-#   org       fork targets, render scoring workflows from the in-repo template
+#   org       create the org Actions policy the scoring workflow needs, fork
+#             targets, render scoring workflows from the in-repo template
 #             + print install steps, mirror scorer image
 #             (idempotent/re-runnable: every step is skipped once its
 #             target state is already satisfied, so re-running `org` after
@@ -488,6 +489,140 @@ do_step() {
   echo "  → $id ($t)"; apply_step "$id" "$t" "$org"
 }
 
+# --- org-level provisioning steps -----------------------------------------
+#
+# GitHub blocks `pull_request_target` on a public repository unless an Actions
+# policy allows it, and ctf-score.yml scores on that event. A private fork is
+# exempt, so a missing policy shows only once `launch` makes the forks public.
+
+ORG_STEPS="actions-policy"
+ACTIONS_POLICY_API="X-GitHub-Api-Version: 2026-03-10"
+
+# The list carries no conditions or rules, so it only yields the candidates.
+ACTIONS_POLICY_IDS_JQ='.policies[] | select(.enforcement == "active") | .id'
+
+# What one policy does to ctf-score.yml on pull_request_target. Policies
+# layer, so an active event rule without that event `blocks` even beside one
+# that `allows`. Repository targeting is not evaluated for `blocks`, and neither
+# are globs: when in doubt the rule is taken to apply. `allows` is the opposite,
+# proven only for every repository with no exclusion.
+# shellcheck disable=SC2016  # $wf, $in, $ex and $rules are jq variables
+ACTIONS_POLICY_JQ='".github/workflows/ctf-score.yml" as $wf
+  | (.conditions.workflow_path.include // []) as $in
+  | (.conditions.workflow_path.exclude // []) as $ex
+  | [.rules[]? | select(.type == "restrict_action_events")
+      | (.parameters.allowed_events // []) | index("pull_request_target") != null] as $rules
+  | (($in | length) == 0 or ($in | index("~ALL") != null) or ($in | index($wf) != null)) as $named
+  | if .enforcement != "active" or ($rules | length) == 0 then "other"
+    elif ($rules | all) then
+      if $named and ($ex | length) == 0
+        and ((.conditions.repository_name.include // []) | index("~ALL") != null)
+        and ((.conditions.repository_name.exclude // []) | length == 0)
+      then "allows" else "other" end
+    elif ($ex | index($wf)) == null
+      and ($named or any($in[]; contains("*") or contains("?") or contains("[")))
+    then "blocks"
+    else "other" end'
+
+# Echoes `present`, `absent`, `blocked <id>...`, or `error`. Every active policy
+# is read before answering, and a failed or unexpected reply is `error`.
+actions_policy_state() {
+  local org="$1" ids id verdict allowed=0 blockers=""
+  ids="$(gh api --paginate -H "$ACTIONS_POLICY_API" \
+    "orgs/$org/actions/policies?per_page=100&has_parents=false" \
+    --jq "$ACTIONS_POLICY_IDS_JQ" 2>/dev/null)" || { echo error; return 0; }
+  for id in $ids; do
+    verdict="$(gh api -H "$ACTIONS_POLICY_API" "orgs/$org/actions/policies/$id" \
+      --jq "$ACTIONS_POLICY_JQ" 2>/dev/null)" || { echo error; return 0; }
+    case "$verdict" in
+      allows) allowed=1 ;;
+      blocks) blockers="$blockers $id" ;;
+      other) ;;
+      *) echo error; return 0 ;;
+    esac
+  done
+  if [ -n "$blockers" ]; then echo "blocked$blockers"
+  elif [ "$allowed" -eq 1 ]; then echo present
+  else echo absent
+  fi
+}
+
+# How to clear a blocking policy, shared by `org` and `doctor`.
+actions_policy_unblock_hint() {
+  echo "In https://github.com/organizations/$1 settings, on each of those Actions policies either allow pull_request_target or exclude .github/workflows/ctf-score.yml. Another allowing policy does not override them."
+}
+
+plan_org_step() {
+  local id="$1" org="$2"
+  case "$id" in
+    actions-policy) echo "DRY-RUN: create an active Actions policy on $org allowing pull_request_target for .github/workflows/ctf-score.yml in all repositories (if none matches)" ;;
+  esac
+}
+
+# Returns 0 when the step is satisfied, 1 when it is confirmed missing, 2 when
+# GitHub could not be read, and 3 when another policy blocks it, with that
+# policy's ids left in ORG_STEP_BLOCKERS.
+check_org_step() {
+  local id="$1" org="$2" state
+  ORG_STEP_BLOCKERS=""
+  case "$id" in
+    actions-policy)
+      state="$(actions_policy_state "$org")"
+      case "$state" in
+        present) return 0 ;;
+        absent) return 1 ;;
+        "blocked "*) ORG_STEP_BLOCKERS="${state#blocked }"; return 3 ;;
+        *) return 2 ;;
+      esac
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+apply_org_step() {
+  local id="$1" org="$2" err
+  case "$id" in
+    actions-policy)
+      if err="$(gh api -X POST -H "$ACTIONS_POLICY_API" "orgs/$org/actions/policies" --input - 2>&1 >/dev/null <<'JSON'
+{ "name": "Allow pull_request_target for the CTF score workflow",
+  "enforcement": "active",
+  "conditions": {
+    "repository_name": { "include": ["~ALL"], "exclude": [] },
+    "workflow_path": { "include": [".github/workflows/ctf-score.yml"], "exclude": [] } },
+  "rules": [
+    { "type": "restrict_action_events", "parameters": { "allowed_events": ["pull_request_target"] } } ] }
+JSON
+)"; then
+        return 0
+      fi
+      printf '%s\n' "${err:-gh api POST actions/policies failed for $org}" >&2
+      echo "could not create the Actions policy on $org. If GitHub refused for permissions: gh auth refresh -h github.com -s admin:org" >&2
+      return 1
+      ;;
+  esac
+}
+
+# Creates only on a confirmed absence: creating after a failed read could
+# duplicate a policy that is already there.
+do_org_step() {
+  local id="$1" org="$2" rc=0
+  if [ "$DRY_RUN" -eq 1 ]; then plan_org_step "$id" "$org"; return; fi
+  check_org_step "$id" "$org" || rc=$?
+  case "$rc" in
+    0) echo "  ✓ $id: already done" ;;
+    1) echo "  → $id"; apply_org_step "$id" "$org" ;;
+    3)
+      echo "$org has Actions policies that block pull_request_target for ctf-score.yml (id: $ORG_STEP_BLOCKERS)." >&2
+      actions_policy_unblock_hint "$org" >&2
+      return 1
+      ;;
+    *)
+      echo "could not read $org's Actions policies; re-run. If GitHub refused for permissions: gh auth refresh -h github.com -s admin:org" >&2
+      return 1
+      ;;
+  esac
+}
+
 # Read-only per-step status. Non-manual missing steps make it exit non-zero so
 # CI / the future admin wizard can gate on a clean provision.
 # Check (c) of `doctor`, a function so the --dry-run path can
@@ -853,6 +988,37 @@ doctor_check_fork_visibility() {
   return 0
 }
 
+# The org Actions policy the scoring workflow needs. A blocker before launch
+# too: nothing else shows it is missing until the forks are public.
+doctor_check_actions_policy() {
+  local org="$1" doctor_launch="$2" rc=0
+  echo
+  check_org_step actions-policy "$org" || rc=$?
+  case "$rc" in
+    0)
+      printf '%s✅ Actions policy allows pull_request_target for ctf-score.yml%s\n' "$C_GREEN" "$C_RESET"
+      return 0
+      ;;
+    1)
+      if [ "$doctor_launch" = launched ]; then
+        printf '%s❌ no active Actions policy allows pull_request_target for ctf-score.yml — scoring is failing now (startup_failure on every contestant PR).%s\n' "$C_RED" "$C_RESET"
+        echo "    Run ./setup/ctf-setup.sh org, then have each affected PR push again: a run that failed at startup cannot be re-run."
+      else
+        printf '%s❌ BLOCKER: no active Actions policy allows pull_request_target for ctf-score.yml.%s\n' "$C_RED" "$C_RESET"
+        echo "    Once the forks are public every contestant PR fails at startup and scores nothing. Run ./setup/ctf-setup.sh org"
+      fi
+      ;;
+    3)
+      printf '%s❌ BLOCKER: Actions policies of %s block pull_request_target for ctf-score.yml (id: %s).%s\n' "$C_RED" "$org" "$ORG_STEP_BLOCKERS" "$C_RESET"
+      printf '    %s\n' "$(actions_policy_unblock_hint "$org")"
+      ;;
+    *)
+      printf '%s❌ unreadable — GitHub did not answer for the Actions policies of %s; re-run doctor%s\n' "$C_RED" "$org" "$C_RESET"
+      ;;
+  esac
+  return 1
+}
+
 # Org-level (not per-target): scorer package.
 doctor_check_package_private() {
   local org="$1"
@@ -989,10 +1155,13 @@ cmd_doctor() {
   if [ "$DRY_RUN" -eq 1 ]; then
     printf 'DRY-RUN: would check, for each target in targets.tsv: the provisioning matrix, fork visibility against the launch, the scoring-workflow version and the package Read grant\n'
     printf 'DRY-RUN: would check that ghcr.io/%s/score is private\n' "$(ghcr_owner "$org")"
+    printf 'DRY-RUN: would check that an Actions policy on %s allows pull_request_target for ctf-score.yml\n' "$org"
     doctor_check_sync_app "$org" || rc=1
     return $rc
   fi
 
+  doctor_check_actions_policy "$org" "$doctor_launch" || rc=1
+  echo
   doctor_check_matrix "$org" "$doctor_launch" || rc=1
   doctor_check_fork_visibility "$org" "$doctor_launch"
   doctor_check_package_private "$org"
@@ -1399,6 +1568,10 @@ cmd_org() {
 
   require_targets
   echo "== provisioning $org (idempotent — re-run safe)"
+  local step
+  for step in $ORG_STEPS; do
+    do_org_step "$step" "$org" || return $?
+  done
   # Targets whose ctf protection could not be applied because GitHub's
   # free plan refuses it on private repositories — recorded as pending until
   # launch (which opens the forks and applies it), never as completed, and

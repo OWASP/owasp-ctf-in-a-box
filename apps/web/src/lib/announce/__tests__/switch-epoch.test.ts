@@ -31,6 +31,7 @@ vi.mock("@/lib/upstash", async (importOriginal) => {
 import { flushRetries } from "@/lib/announce/sender";
 import {
   ANNOUNCE_LIFECYCLE_KEY,
+  ANNOUNCE_RELEASE_SEEDED_KEY,
   ANNOUNCE_OUTBOX_KEY,
   ANNOUNCE_WEBHOOK_GENERATION_KEY,
   DISCORD_CONFIG_KEY,
@@ -130,7 +131,7 @@ beforeEach(() => {
       return 1;
     }
     if (script === CONFIG_PATCH_SCRIPT) {
-      expect(keys).toEqual([DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY]);
+      expect(keys).toEqual([DISCORD_CONFIG_KEY, ANNOUNCE_LIFECYCLE_KEY, ANNOUNCE_RELEASE_SEEDED_KEY]);
       const n = Number(args[0]);
       // The script decides off→on against the STORED switches: this mock
       // mirrors that (DEL the baseline on an off→on transition) so a test

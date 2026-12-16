@@ -5,7 +5,7 @@ import { scoringEnded } from "@/lib/schedule-window";
 // import from this server-only module, so the values live in the
 // dependency-free defaults file and both sides read the same constant.
 export { HINT_COST, HINT_MIN_SOLVES, HINT_UNLOCK_AFTER_MIN } from "./hint-defaults";
-import { HINT_COST } from "./hint-defaults";
+import { HINT_COST, hintRepricedCopy } from "./hint-defaults";
 import { hintBalance, type HintBalance } from "@/lib/hint-balance";
 import { SCORE_LOWERING_KEY, SCORE_REV_KEY } from "@/lib/leaderboard/fold-cache";
 import { HINTS_AVAILABLE, resolveHintConfig } from "@/lib/hint-config";
@@ -468,7 +468,7 @@ export async function revealHint(
 /** The refusal for a purchase whose confirmed price is no longer the price:
  *  nothing charged, and the current price to confirm again. */
 function repricedResult(price: number): RevealResult {
-  return { ok: false, repriced: true, cost: price, error: `This hint now costs ${price} pts. Confirm again to buy it at the new price.` };
+  return { ok: false, repriced: true, cost: price, error: hintRepricedCopy(price) };
 }
 
 async function attemptReveal(

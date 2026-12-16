@@ -33,7 +33,14 @@ import {
   CLASSIC_OPENED_PREFIX,
 } from "@/lib/classic-keys";
 import { ACTIVITY_LOG_KEY } from "@/lib/activity-keys";
-import { ANNOUNCE_FIRST_ANNOUNCED_KEY, ANNOUNCE_MILESTONE_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY } from "@/lib/announce/keys";
+import {
+  ANNOUNCE_FIRST_ANNOUNCED_KEY,
+  ANNOUNCE_MILESTONE_KEY,
+  ANNOUNCE_RELEASE_KEY,
+  ANNOUNCE_RELEASE_NEXT_KEY,
+  ANNOUNCE_RELEASE_SEEDED_KEY,
+  ANNOUNCE_WEBHOOK_GENERATION_KEY,
+} from "@/lib/announce/keys";
 import { ADMIN_AUDIT_KEY, AUDIT_CAP, type AuditActor } from "@/lib/admin-audit-keys";
 import { SPONSORS_KEY, SPONSORS_LOGO_KEY, isSponsorLogoSize, type SponsorLogoSize } from "@/lib/sponsors-keys";
 import { PROVIDER_SWITCH_FIELD, SIGN_IN_PROVIDERS, type SignInProviderId } from "@/lib/sign-in-providers";
@@ -837,6 +844,7 @@ export async function scanDelByPrefix(pattern: string): Promise<number> {
 // without its audit line. Exported for the live suite only.
 // KEYS: [1]=settings [2]=audit [3]=pause log [4]=webhook generation
 //       [5]=milestone claims [6]=first-blood announcement claims
+//       [7]=release claims [8]=release seeded marker [9]=release next instant
 // ARGV: [1]=actor [2]=at [3]=resetAt [4]=auditLine [5]=cap-1
 export const RESET_SCRIPT = `
 redis.call('HSET', KEYS[1], 'paused', '1', 'pausedSince', ARGV[2], 'resetAt', ARGV[3], 'updatedBy', ARGV[1], 'updatedAt', ARGV[2])
@@ -845,11 +853,15 @@ redis.call('DEL', KEYS[3])
 redis.call('LPUSH', KEYS[2], ARGV[4])
 redis.call('LTRIM', KEYS[2], 0, tonumber(ARGV[5]))
 -- The final generation bump and the claim wipe are one atomic step: a tick
--- that read the first bump can still recreate an old milestone claim before
--- this script, and that claim must not block the fresh event's first mark.
+-- that read the first bump can still recreate an old milestone or release
+-- claim (or the release seeded marker) before this script, and that must not
+-- block the fresh event's first mark or let it skip its silent release seed.
 if KEYS[4] then redis.call('INCR', KEYS[4]) end
 if KEYS[5] then redis.call('DEL', KEYS[5]) end
-if KEYS[6] then redis.call('DEL', KEYS[6]) end`;
+if KEYS[6] then redis.call('DEL', KEYS[6]) end
+if KEYS[7] then redis.call('DEL', KEYS[7]) end
+if KEYS[8] then redis.call('DEL', KEYS[8]) end
+if KEYS[9] then redis.call('DEL', KEYS[9]) end`;
 
 // The reset's first write, before its sweep: the freeze, the new `resetAt`
 // epoch and a `reset:start` audit line, in one atomic script, so the pause it
@@ -919,7 +931,17 @@ export async function resetEvent(actor: AuditActor): Promise<{ cleared: Record<s
     const audit = JSON.stringify({ at, by: actor.id, name: actor.name, action: "reset", cleared });
     await upstashEval(
       RESET_SCRIPT,
-      [ADMIN_SETTINGS_KEY, ADMIN_AUDIT_KEY, ADMIN_PAUSES_KEY, ANNOUNCE_WEBHOOK_GENERATION_KEY, ANNOUNCE_MILESTONE_KEY, ANNOUNCE_FIRST_ANNOUNCED_KEY],
+      [
+        ADMIN_SETTINGS_KEY,
+        ADMIN_AUDIT_KEY,
+        ADMIN_PAUSES_KEY,
+        ANNOUNCE_WEBHOOK_GENERATION_KEY,
+        ANNOUNCE_MILESTONE_KEY,
+        ANNOUNCE_FIRST_ANNOUNCED_KEY,
+        ANNOUNCE_RELEASE_KEY,
+        ANNOUNCE_RELEASE_SEEDED_KEY,
+        ANNOUNCE_RELEASE_NEXT_KEY,
+      ],
       [actor.name, at, resetAt, audit, String(AUDIT_CAP - 1)],
     );
     // RESET_SCRIPT's trailing increment advances the generation AGAIN, inside

@@ -4764,7 +4764,9 @@ shows the matched rules and the anomaly score; tuning (harden) challenges are
 in the first version, beside bypass, evaluated on a tuning WAF of their own
 whose admin API is a unix socket only the judge can reach. The design was
 checked against the pinned images during review; the measurements below come
-from that.
+from that. Not yet tested: the directive allowlist itself, exclusion plugins
+and `ctl:` runtime exclusions loaded after CRS, the transformations-and-targets
+challenge, and rules scoped by the challenge-id header.
 
 **Context.** Issue #894. The [OWASP CRS](https://coreruleset.org/) is the rule
 set that WAFs built on ModSecurity or Coraza deploy, and both sides of it are
@@ -5077,12 +5079,28 @@ to the WAF's own output; the judge stays under it.
   moving it off localhost would need a Caddyfile of ours. A unix socket on a
   volume only the judge mounts needs neither.
 
-**Open questions.**
+**Open questions.** Each has a proposed answer, to be confirmed in review
+before this is accepted.
 
 1. Is a solve per player or per team, and does a team share one playground
-   history?
+   history? Proposed: per player, as in every other module. Solves and
+   attempts are per-player hashes keyed by player id (`ctf:crs:solves:<id>`
+   and `ctf:crs:attempts:<id>`, the rows [docs/modules.md](modules.md) §10.1
+   asks for), and a team's points are the union of its members' solves by
+   challenge id, which the leaderboard's team fold already computes. The
+   playground history stays with the player who sent it, as the send limit
+   does.
 2. Do the seeded challenges come from a fixed catalogue in the judge image, or
-   can an organizer author a challenge in `/admin`?
+   can an organizer author a challenge in `/admin`? Proposed: a fixed
+   catalogue in the judge image for the first version, as Secure Development's
+   rubrics ship in the scorer image, and the organizer chooses in `/admin`
+   which catalogue challenges run. A CRS challenge is a seeded configuration,
+   an attack-class check and, for tuning, a hidden attack set, each tested
+   against Coraza and tested again when the image's digest moves. A challenge
+   authored in `/admin` would skip that test: it could open a gap the
+   seeded-gaps rule forbids, or one nothing can solve. Catalogue ids are
+   stable once published (modules.md §4). Authoring in `/admin` can follow in
+   its own ADR, once an authored challenge can be tested on the box.
 
 ## ADR 76. Scoring stays on pull_request_target, behind an explicit Actions policy
 

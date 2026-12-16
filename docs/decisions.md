@@ -4804,9 +4804,12 @@ bypass write-up from one event solves the same challenge at the next.
     critical match;
   - paranoia levels: solved at PL1, and the page then shows the PL2 rule that
     would have caught it. The WAF detects at PL2 and blocks at PL1
-    (`DETECTION_PARANOIA=2`, `BLOCKING_PARANOIA=1`; in the pinned image
-    `PARANOIA` sets a variable CRS 4 no longer reads, so it changes nothing and
-    reports no error), so that rule matches on every send;
+    (`DETECTION_PARANOIA=2`, `BLOCKING_PARANOIA=1`). `PARANOIA` is an older
+    name for the detection level: an image built before
+    coreruleset/coraza-crs-docker#111 ignores it with no error, and a newer one
+    lets `DETECTION_PARANOIA` win when both are set, so the rendered
+    configuration names `DETECTION_PARANOIA` and logs the effective levels.
+    With that, the PL2 rule matches on every send;
     the page hides matches above the blocking level until the solve, or it
     would give the answer away on the first try;
   - transformations and targets: the payload sits where a rule's `t:` chain or

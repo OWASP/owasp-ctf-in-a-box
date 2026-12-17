@@ -68,7 +68,9 @@ describe("ProgressRow", () => {
   });
 
   it("shows hint spend only when there is some, in the hint colour", () => {
-    expect(renderToStaticMarkup(<ProgressRow {...target} hints={10} />)).toContain("−10 hints");
+    // Points spent, not a count of hints: one 10-point hint is "−10 pts".
+    expect(renderToStaticMarkup(<ProgressRow {...target} hints={10} />)).toContain("−10 pts on hints");
+    expect(renderToStaticMarkup(<ProgressRow {...target} hints={1} />)).toContain("−1 pt on hints");
     expect(renderToStaticMarkup(<ProgressRow {...target} hints={0} />)).not.toContain("hints");
     expect(renderToStaticMarkup(<ProgressRow {...target} />)).not.toContain("hints");
   });

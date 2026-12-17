@@ -61,3 +61,22 @@ describe("the challenge grid's hint price", () => {
     expect(src).not.toMatch(/−\{spent\} pts/);
   });
 });
+
+// The hint penalty beside a score is POINTS spent, not a count of hints: one
+// 10-point hint once read "−10 hints", and one 1-point hint "−1 hints".
+describe.each([
+  ["components/progress/progress-row.tsx", "hints"],
+  ["components/team-progress.tsx", "standing.hintPenalty"],
+  ["components/leaderboard-rows.tsx", "entry.hintPenalty"],
+])("the hint penalty in %s", (file, expr) => {
+  const src = readFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), "utf8");
+  const escaped = expr.replace(/\./g, "\\.");
+
+  it("words the points through hintPriceTag", () => {
+    expect(src).toMatch(new RegExp(`\\{hintPriceTag\\(${escaped}\\)\\} on hints`));
+  });
+
+  it("never prints the points as a count of hints", () => {
+    expect(src).not.toMatch(/−\{[^}]+\} hints/);
+  });
+});

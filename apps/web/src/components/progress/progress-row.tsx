@@ -12,6 +12,7 @@
 import type { ReactNode } from "react";
 import type { ModuleId } from "@/lib/modules";
 import ProgressBar from "@/components/progress/progress-bar";
+import { hintPriceTag } from "@/lib/hint-defaults";
 
 /** Each module's noun for one completed item. This is the UNIT — the word
  *  after the fraction ("5 / 38 patched"). Kept beside the row that renders it
@@ -120,7 +121,7 @@ function RowBody({ label, accent, done, total, unit, earned, max, hints, totalLa
               {max > 0 ? ` / ${max.toLocaleString("en-US")} pts` : " pts"}
             </span>
             {totalLabel && <span className="ml-1 text-muted">{totalLabel}</span>}
-            {hints != null && hints > 0 && <span className="ml-2 text-[#d4a017]">−{hints} hints</span>}
+            {hints != null && hints > 0 && <span className="ml-2 text-[#d4a017]">{hintPriceTag(hints)} on hints</span>}
           </span>
         </>
       )}

@@ -118,6 +118,47 @@ describe("parseMarkdown", () => {
     ]);
   });
 
+  it("splits a *** run shared by a closing italic and a closing bold", () => {
+    expect(parseMarkdown("**bold *italic***")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "strong",
+            children: [
+              { kind: "text", text: "bold " },
+              { kind: "em", children: [{ kind: "text", text: "italic" }] },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("splits a *** run shared by an opening italic and an opening bold", () => {
+    expect(parseMarkdown("***bold** italic*")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "em",
+            children: [
+              { kind: "strong", children: [{ kind: "text", text: "bold" }] },
+              { kind: "text", text: " italic" },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("stays linear on a long unclosed *** run", () => {
+    const started = Date.now();
+    parseMarkdown(`**${"a ".repeat(1300)}*b${" c".repeat(1300)}`);
+    parseMarkdown(`***${"a ".repeat(1300)}**${" b".repeat(1300)}`);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("keeps a lone asterisk inside bold as text", () => {
     expect(parseMarkdown("**2 * 3 = 6**")).toEqual([
       { kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", text: "2 * 3 = 6" }] }] },

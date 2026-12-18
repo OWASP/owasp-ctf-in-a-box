@@ -27,6 +27,7 @@ const RICH = { gross: 1000, spent: 0, net: 1000, rev: "7" };
 const storyMocks = vi.hoisted(() => ({
   listStories: vi.fn(async () => [] as unknown[]),
   teamLockKeys: vi.fn(async () => ({ keys: [] as string[], team: "" })),
+  getTeamClassicSolvedIds: vi.fn(async () => new Set<string>()),
   // The Jeopardy records the reveal builds the visible story chain from.
   readChallengeRecords: vi.fn(async () =>
     ["recon", "web", "web-robots-only"].map((id) => ({ id, title: id, category: "Web", description: "", points: 10, order: 0 }) as Record<string, unknown>),
@@ -37,6 +38,7 @@ vi.mock("@/lib/classic-store", () => ({
   readChallengeRecords: storyMocks.readChallengeRecords,
 }));
 vi.mock("@/lib/classic-team", async (orig) => ({
+  getTeamClassicSolvedIds: storyMocks.getTeamClassicSolvedIds,
   storyLockLua: (await orig<typeof import("@/lib/classic-team")>()).storyLockLua,
   teamLockKeys: storyMocks.teamLockKeys,
 }));
@@ -95,6 +97,7 @@ beforeEach(() => {
   }
   storyMocks.listStories.mockReset();
   storyMocks.teamLockKeys.mockReset();
+  storyMocks.getTeamClassicSolvedIds.mockReset();
   // Hints belong to the Secure Development module; every test below assumes
   // it is enabled unless it says otherwise.
   mocks.isModuleLive.mockResolvedValue(true);
@@ -104,6 +107,7 @@ beforeEach(() => {
   mocks.hintBalance.mockResolvedValue(RICH);
   storyMocks.listStories.mockResolvedValue([]);
   storyMocks.teamLockKeys.mockResolvedValue({ keys: [], team: "" });
+  storyMocks.getTeamClassicSolvedIds.mockResolvedValue(new Set());
 });
 
 /** The pipeline reply `classicHintPrice` reads: the rung's field exists and,
@@ -1456,6 +1460,7 @@ describe("the story lock on classic hints (#463)", () => {
   it("hands the script the prerequisite, the teammates' lock pairs and the team, and reports `locked` exactly as a missing hint", async () => {
     const store = await loadStore();
     storyMocks.listStories.mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);
+    storyMocks.getTeamClassicSolvedIds.mockResolvedValueOnce(new Set(["recon"]));
     storyMocks.teamLockKeys.mockResolvedValueOnce({
       team: "red",
       keys: ["ctf:classic:solves:alice", "ctf:user:alice", "ctf:classic:solves:bob", "ctf:user:bob"],
@@ -1476,6 +1481,20 @@ describe("the story lock on classic hints (#463)", () => {
     expect(keys.slice(10)).toEqual(["ctf:classic:solves:alice", "ctf:user:alice", "ctf:classic:solves:bob", "ctf:user:bob"]);
     expect(argv[6]).toBe("recon");
     expect(argv[10]).toBe("red");
+  });
+
+  it("refuses a story-locked challenge as missing before price or balance checks", async () => {
+    const store = await loadStore();
+    storyMocks.listStories.mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 0, spent: 0, net: 0, rev: "0" });
+    expect(await store.revealHint("alice", "classic", "web")).toEqual({
+      ok: false,
+      missing: true,
+      error: "No hint available for this challenge",
+    });
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+    expect(mocks.hintBalance).not.toHaveBeenCalled();
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
   });
 
   it("refuses (closed) when the stories cannot be read, without running the script", async () => {
@@ -1577,17 +1596,30 @@ describe("hidden challenges", () => {
     }
   });
 
-  it("reports the script's refusal exactly as a missing hint", async () => {
+  it("refuses a hidden challenge as missing before price or balance checks, while previews still read it", async () => {
     const store = await loadStore();
     storyMocks.readChallengeRecords.mockResolvedValueOnce([
       { id: "web-robots-only", title: "w", category: "Web", description: "", points: 10, order: 0, enabled: false },
     ]);
-    classicHintRead();
-    mocks.upstashEval.mockResolvedValueOnce(["missing"]);
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 0, spent: 0, net: 0, rev: "0" });
     expect(await store.revealHint("octocat", "classic", "web-robots-only")).toEqual({
       ok: false,
       missing: true,
       error: "No hint available for this challenge",
+    });
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+    expect(mocks.hintBalance).not.toHaveBeenCalled();
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
+
+    classicHintRead(7);
+    mocks.upstashEval.mockResolvedValueOnce(["preview", "secret", "0", "7"]);
+    expect(await store.revealHint("octocat", "classic", "web-robots-only", { dryRun: true })).toEqual({
+      ok: true,
+      hint: "secret",
+      alreadyOwned: false,
+      spent: 0,
+      cost: 7,
+      dryRun: true,
     });
   });
 
@@ -1599,6 +1631,7 @@ describe("hidden challenges", () => {
         id, title: id, category: "Web", description: "", points: 10, order: 0, ...(id === "web" ? { enabled: false } : {}),
       })),
     );
+    storyMocks.getTeamClassicSolvedIds.mockResolvedValueOnce(new Set(["recon"]));
     classicHintRead();
     mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
     await store.revealHint("octocat", "classic", "web-robots-only");

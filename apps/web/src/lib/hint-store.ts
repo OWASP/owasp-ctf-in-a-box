@@ -22,7 +22,7 @@ import { HINTS_SPENT_KEY, userHintCostsKey, userHintTimesKey } from "@/lib/team-
 import { upstashEval, upstashPipeline } from "@/lib/upstash";
 import { listStories, readChallengeRecords } from "@/lib/classic-store";
 import { isChallengeVisible } from "@/lib/classic-release";
-import { storyLockLua, teamLockKeys } from "@/lib/classic-team";
+import { getTeamClassicSolvedIds, storyLockLua, teamLockKeys } from "@/lib/classic-team";
 import { storyPositions } from "@/lib/story-lock";
 import {
   HINT_LEVELS_MAX,
@@ -524,6 +524,38 @@ export async function hintGate(
   return { allowed: true };
 }
 
+type ClassicLock = { prereq: string; lockKeys: string[]; lockTeam: string };
+
+const NO_CLASSIC_LOCK: ClassicLock = { prereq: "", lockKeys: [], lockTeam: "" };
+
+/** Resolves classic visibility and story-lock state before `classicHintPrice`
+ *  and `hintGate` run, so hidden, story-locked, and unknown ids all answer
+ *  `missing` without leaking existence or price through an affordability refusal. */
+async function resolveClassicAccess(
+  login: string,
+  id: string,
+): Promise<{ ok: true; lock: ClassicLock } | { ok: false; result: RevealResult }> {
+  try {
+    const [stories, records] = await Promise.all([listStories(), readChallengeRecords()]);
+    const nowMs = Date.now();
+    const record = records.find((c) => c.id === id);
+    if (!record || !isChallengeVisible(record, nowMs)) {
+      return { ok: false, result: { ok: false, missing: true, error: "No hint available for this challenge" } };
+    }
+    const visible = new Set(records.filter((c) => isChallengeVisible(c, nowMs)).map((c) => c.id));
+    const pos = storyPositions(stories, visible).get(id);
+    if (!pos?.prereq) return { ok: true, lock: NO_CLASSIC_LOCK };
+    const [solved, lock] = await Promise.all([getTeamClassicSolvedIds(login), teamLockKeys(login)]);
+    if (!solved.has(pos.prereq)) {
+      return { ok: false, result: { ok: false, missing: true, error: "No hint available for this challenge" } };
+    }
+    return { ok: true, lock: { prereq: pos.prereq, lockKeys: lock.keys, lockTeam: lock.team } };
+  } catch (err) {
+    console.error("Hint reveal: story lock lookup failed (failing closed):", errorLabel(err));
+    return { ok: false, result: { ok: false, error: "Hint reveal failed. Try again" } };
+  }
+}
+
 export async function revealHint(
   login: string,
   target: string,
@@ -552,7 +584,13 @@ export async function revealHint(
   }
 
   let price = cost;
+  let classicLock: ClassicLock = NO_CLASSIC_LOCK;
   if (target === "classic") {
+    if (!dryRun) {
+      const access = await resolveClassicAccess(login, id);
+      if (!access.ok) return access.result;
+      classicLock = access.lock;
+    }
     let resolved: { present: boolean; price: number };
     try {
       resolved = await classicHintPrice(id, level, cost);
@@ -576,7 +614,7 @@ export async function revealHint(
   // the gate's fold and the charge): the second attempt folds afresh under
   // the new revision. Twice stale is an event in the middle of a reset — tell
   // the contestant to try again rather than spin.
-  return attemptReveal(login, target, id, level, price, dryRun, endsAtMs, quoted, false);
+  return attemptReveal(login, target, id, level, price, dryRun, endsAtMs, quoted, classicLock, false);
 }
 
 /** The refusal for a purchase whose confirmed price is no longer the price:
@@ -600,6 +638,7 @@ async function attemptReveal(
   dryRun: boolean,
   endsAtMs: number | null,
   quoted: string,
+  classicLock: ClassicLock,
   retried: boolean,
 ): Promise<RevealResult> {
   const purchase = hintPurchaseKey(target, id, level);
@@ -639,31 +678,7 @@ async function attemptReveal(
     return { ok: false, error: "Hints are not enabled" };
   }
 
-  // STORY LOCK (#463): a classic hint for a later story step is refused by
-  // the script unless a teammate solved the step before it. Resolved here,
-  // enforced there; a stories/team read failure refuses (closed). The chain
-  // is the VISIBLE challenges' (a hidden step is skipped like a deleted one),
-  // with this challenge kept in so its own prerequisite is known; whether it
-  // is hidden is the script's call.
-  let prereq = "";
-  let lockKeys: string[] = [];
-  let lockTeam = "";
-  if (target === "classic") {
-    try {
-      const [stories, records] = await Promise.all([listStories(), readChallengeRecords()]);
-      const nowMs = Date.now();
-      const visible = new Set(records.filter((c) => isChallengeVisible(c, nowMs)).map((c) => c.id));
-      if (records.some((c) => c.id === id)) visible.add(id);
-      const pos = storyPositions(stories, visible).get(id);
-      if (pos?.prereq) {
-        prereq = pos.prereq;
-        ({ keys: lockKeys, team: lockTeam } = await teamLockKeys(login));
-      }
-    } catch (err) {
-      console.error("Hint reveal: story lock lookup failed (failing closed):", errorLabel(err));
-      return { ok: false, error: "Hint reveal failed. Try again" };
-    }
-  }
+  const { prereq, lockKeys, lockTeam } = classicLock;
 
   const field = target === "classic" ? hintField(id, level) : id;
   const previous = level > 1 ? hintPurchaseKey(target, id, level - 1) : "";
@@ -744,7 +759,7 @@ async function attemptReveal(
   // the gross may be too high. Fold again under the new revision, once.
   if (status === "stale") {
     if (!retried) {
-      return attemptReveal(login, target, id, level, price, dryRun, endsAtMs, quoted, true);
+      return attemptReveal(login, target, id, level, price, dryRun, endsAtMs, quoted, classicLock, true);
     }
     return { ok: false, error: "Your score changed while buying this hint. Try again" };
   }

@@ -94,11 +94,19 @@ export function splitChunks(bytes: Uint8Array): Uint8Array[] {
   return out;
 }
 
-/** Human size for the UI and the cap errors: "812 B", "3.4 KB", "4.9 MB". */
+/** Human size for the UI and the cap errors: "812 B", "3.4 KB", "4.9 MB".
+ *
+ *  Rounds UP to the tenth. Every cap is a whole number of tenths, so a size
+ *  over a cap always reads above it: rounding to nearest told an organizer
+ *  "at most 5.0 MB — this one is 5.0 MB" for anything up to ~5.05 MiB. The
+ *  unit is chosen after rounding, so a size just under 1 MiB reads "1.0 MB",
+ *  never "1024.0 KB". `n * 10` over a power of two is exact in floating
+ *  point, so the ceiling never sees rounding noise. */
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  const kbTenths = Math.ceil((n * 10) / 1024);
+  if (kbTenths < 10240) return `${(kbTenths / 10).toFixed(1)} KB`;
+  return `${(Math.ceil((n * 10) / (1024 * 1024)) / 10).toFixed(1)} MB`;
 }
 
 /** What a classic bundle carries for an attachment (#186): metadata only —

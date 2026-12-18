@@ -1,0 +1,1 @@
+- **Fixed: italic inside bold, or bold inside italic, renders in a challenge description (#925).** `**the token is *not* the flag**` lost its bold and showed its `**` as text, and so did a bold line holding a lone `*` such as `**2 * 3 = 6**`. Either now nests in the other, as CommonMark does. Nothing to change on the box.

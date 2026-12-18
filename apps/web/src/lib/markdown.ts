@@ -63,8 +63,35 @@ function parseInline(src: string): MdInline[] {
     // Emphasis needs non-space text right inside both markers, as CommonMark
     // asks of an opening and closing `*`, so `p * q * r` and `2 ** 8 ** 2`
     // keep their asterisks instead of italicising or bolding the middle term.
-    { re: /^\*\*([^*\s](?:[^*]*[^*\s])?)\*\*/, build: (m) => ({ kind: "strong", children: parseInline(m[1]) }) },
-    { re: /^\*([^*\s](?:[^*]*[^*\s])?)\*/, build: (m) => ({ kind: "em", children: parseInline(m[1]) }) },
+    // Bold may hold a lone `*` and italic a whole `**...**` run, so either
+    // nests inside the other. Each group's alternatives start on different
+    // characters, which keeps the match linear on hostile input.
+    //
+    // A `***` run shared by both markers is split by the two patterns below,
+    // which run first: `**bold *italic***` closes the italic and then the
+    // bold, and `***bold** italic*` opens the italic and then the bold. The
+    // general patterns would take the first `**` of the run and leave the
+    // inner marker as literal text. Their text runs hold no `*`, so each
+    // boundary is fixed and the match stays linear.
+    {
+      re: /^\*\*(?!\s)([^*]*)\*(?![\s*])([^*]*?)(?<!\s)\*\*\*/,
+      build: (m) => ({
+        kind: "strong",
+        children: [...parseInline(m[1]), { kind: "em", children: parseInline(m[2]) }],
+      }),
+    },
+    {
+      re: /^\*\*\*(?![\s*])([^*]+?)(?<!\s)\*\*([^*]*?)(?<!\s)\*(?!\*)/,
+      build: (m) => ({
+        kind: "em",
+        children: [{ kind: "strong", children: parseInline(m[1]) }, ...parseInline(m[2])],
+      }),
+    },
+    { re: /^\*\*(?!\s)((?:[^*]|\*(?!\*))+?)(?<!\s)\*\*/, build: (m) => ({ kind: "strong", children: parseInline(m[1]) }) },
+    {
+      re: /^\*(?![\s*])((?:[^*]|\*\*[^*\s](?:[^*]*[^*\s])?\*\*)+)(?<!\s)\*/,
+      build: (m) => ({ kind: "em", children: parseInline(m[1]) }),
+    },
     {
       // The destination allows one level of balanced parentheses, as
       // CommonMark does, so `Salt_(cryptography)` stays inside the URL

@@ -85,6 +85,93 @@ describe("parseMarkdown", () => {
     ]);
   });
 
+  it("nests italic inside bold and bold inside italic", () => {
+    expect(parseMarkdown("**bold with *em* inside**")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "strong",
+            children: [
+              { kind: "text", text: "bold with " },
+              { kind: "em", children: [{ kind: "text", text: "em" }] },
+              { kind: "text", text: " inside" },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(parseMarkdown("*em with **bold** inside*")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "em",
+            children: [
+              { kind: "text", text: "em with " },
+              { kind: "strong", children: [{ kind: "text", text: "bold" }] },
+              { kind: "text", text: " inside" },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("splits a *** run shared by a closing italic and a closing bold", () => {
+    expect(parseMarkdown("**bold *italic***")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "strong",
+            children: [
+              { kind: "text", text: "bold " },
+              { kind: "em", children: [{ kind: "text", text: "italic" }] },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("splits a *** run shared by an opening italic and an opening bold", () => {
+    expect(parseMarkdown("***bold** italic*")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "em",
+            children: [
+              { kind: "strong", children: [{ kind: "text", text: "bold" }] },
+              { kind: "text", text: " italic" },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("stays linear on a long unclosed *** run", () => {
+    const started = Date.now();
+    parseMarkdown(`**${"a ".repeat(1300)}*b${" c".repeat(1300)}`);
+    parseMarkdown(`***${"a ".repeat(1300)}**${" b".repeat(1300)}`);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("keeps a lone asterisk inside bold as text", () => {
+    expect(parseMarkdown("**2 * 3 = 6**")).toEqual([
+      { kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", text: "2 * 3 = 6" }] }] },
+    ]);
+  });
+
+  it("stays linear on a long run of unclosed emphasis", () => {
+    const started = Date.now();
+    parseMarkdown(`**${"a *".repeat(1300)}`);
+    parseMarkdown(`*${"a **b** ".repeat(400)}`);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("parses a fenced code block with its language", () => {
     expect(parseMarkdown("```js\nlet x = 1;\n```")).toEqual([
       { kind: "codeblock", lang: "js", text: "let x = 1;" },

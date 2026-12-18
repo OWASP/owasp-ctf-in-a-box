@@ -70,7 +70,7 @@ describe.each([
   ["components/leaderboard-rows.tsx", "entry.hintPenalty"],
 ])("the hint penalty in %s", (file, expr) => {
   const src = readFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), "utf8");
-  const escaped = expr.replace(/\./g, "\\.");
+  const escaped = expr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
   it("words the points through hintPriceTag", () => {
     expect(src).toMatch(new RegExp(`\\{hintPriceTag\\(${escaped}\\)\\} on hints`));

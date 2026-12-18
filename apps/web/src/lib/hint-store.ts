@@ -273,7 +273,7 @@ if ARGV[16] and ARGV[16] ~= '' and redis.call('SISMEMBER', KEYS[1], ARGV[16]) ==
   return {'order', '', spent}
 end
 if ARGV[8] and ARGV[8] ~= '' and tonumber(ARGV[8]) - spent < price then
-  return {'insufficient', '', spent}
+  return {'insufficient', '', spent, price}
 end
 -- Every check that can refuse has passed: only now is the text read.
 local hint = redis.call('HGET', KEYS[3], ARGV[1])

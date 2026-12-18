@@ -383,7 +383,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
           [id, `classic/${id}`, "alice", 10, "2026-10-01T00:00:00Z", "0", "", gross, "0", ""],
         );
       // Gross 5 against cost 10: refused, verdict text EMPTY, nothing written.
-      expect(await call("web", "5")).toEqual(["insufficient", "", 0]);
+      expect(await call("web", "5")).toEqual(["insufficient", "", 0, 10]);
       // Same empty balance, hint that does not exist: `missing`, not a
       // balance answer — existence is checked first, without reading text.
       expect(await call("nohint", "5")).toEqual(["missing"]);
@@ -528,7 +528,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       // The caller read 10; the hash says 25. A quote of 10 is stale.
       expect(await call("10")).toEqual(["repriced", "", 0, 25]);
       // Affordability is checked against 25: gross 20 is not enough.
-      expect(await call("25", "20")).toEqual(["insufficient", "", 0]);
+      expect(await call("25", "20")).toEqual(["insufficient", "", 0, 25]);
       // Charged at 25, and the verdict says so.
       expect(await call("25", "100")).toEqual(["charged", "the text", 25, 25]);
       const [sp] = await pipeline([["HGET", spent, "alice"]]);

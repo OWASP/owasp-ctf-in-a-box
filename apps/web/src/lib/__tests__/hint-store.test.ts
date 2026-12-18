@@ -464,7 +464,7 @@ describe("revealHint", () => {
     // the stale/order/repriced/insufficient region is read-free.
     expect(script.slice(script.indexOf("'stale'"), insufficient)).not.toContain("HGET', KEYS[3]");
     // The refusal verdict carries no text, by shape.
-    expect(script).toMatch(/return \{'insufficient', '', spent\}/);
+    expect(script).toMatch(/return \{'insufficient', '', spent, price\}/);
     expect(script).toMatch(/return \{'stale'\}/);
   });
 
@@ -656,6 +656,21 @@ describe("revealHint", () => {
     });
     const [, , args] = mocks.upstashEval.mock.calls[0];
     expect(args[11]).toBe("4");
+  });
+
+  it("reports the live price when an unquoted rung price rises before EVAL and balance is insufficient", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 10 });
+    classicHintRead(5);
+    // Gate saw price 5 and balance 10; before EVAL, organizer raised rung price to 15.
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 10, spent: 0, net: 10, rev: "0" });
+    mocks.upstashEval.mockResolvedValueOnce(["insufficient", "", "0", "15"]);
+    const result = await store.revealHint("octocat", "classic", "web-robots-only", { level: 2 });
+    expect(result).toEqual({
+      ok: false,
+      forbidden: true,
+      error: "Not enough points: this hint costs 15 and you have 10",
+    });
   });
 
   it("maps the script's order verdict to a forbidden refusal", async () => {

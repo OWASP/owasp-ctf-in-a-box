@@ -1,0 +1,4 @@
+# CRLF puts a carriage return in the interpreter path of a Linux shebang.
+*.sh text eol=lf
+*.bats text eol=lf
+/scripts/dev-stack text eol=lf

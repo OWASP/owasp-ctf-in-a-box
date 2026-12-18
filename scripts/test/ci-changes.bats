@@ -146,3 +146,9 @@ areas() {
   echo "$output"
   grep -qx 'shell=true' <<< "$output"
 }
+
+@test ".gitattributes runs shell (line-endings.bats)" {
+  areas .gitattributes
+  echo "$output"
+  grep -qx 'shell=true' <<< "$output"
+}

@@ -579,6 +579,28 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     }
   });
 
+  it("REVEAL_SCRIPT re-asks when the live price is paid but the gate read it free", async () => {
+    const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
+    const { upstashEval } = await import("@/lib/upstash");
+    const k = (n: string) => `ctf-test:hint-free-again:${RUN}:${n}`;
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
+    try {
+      await pipeline([["HSET", hints, "web", "the text"], ["HSET", cfg, "hintCost", "10"]]);
+      // The request resolved 10 (ARGV[4] = 10) but the gate then saw a free
+      // event price and read no balance (ARGV[8] = ""). The script's live
+      // price is 10 again, so it must not charge unchecked.
+      expect(
+        await upstashEval(
+          REVEAL_SCRIPT,
+          [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
+          ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "", "", ""],
+        ),
+      ).toEqual(["repriced", "", 0, 10]);
+    } finally {
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
+    }
+  });
+
   it("REVEAL_SCRIPT checks the lock before reading the hint", async () => {
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");

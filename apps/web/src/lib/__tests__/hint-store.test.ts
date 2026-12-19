@@ -542,6 +542,14 @@ describe("revealHint", () => {
     expect(script.indexOf(guard)).toBeLessThan(script.indexOf("SADD"));
   });
 
+  it("asks again when the gate saw a free event price but the live price is paid", async () => {
+    const { REVEAL_SCRIPT } = await loadStore();
+    // The earlier price in ARGV[4] may itself be paid (10 -> 0 -> 10), so the
+    // guard keys on the live price and the absent gate balance alone.
+    expect(REVEAL_SCRIPT).toContain("if price > 0 and (not ARGV[8] or ARGV[8] == '') then");
+    expect(REVEAL_SCRIPT).not.toContain("price > 0 and tonumber(ARGV[4]) == 0");
+  });
+
   it("gives up without charging when the second attempt is stale too", async () => {
     const store = await loadStore();
     mocks.upstashEval.mockResolvedValue(["stale"]);

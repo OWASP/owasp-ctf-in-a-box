@@ -254,10 +254,12 @@ if redis.call('HGET', KEYS[7], 'paused') == '1' then return {'closed', 'paused'}
 if ARGV[12] and ARGV[12] ~= '' and tonumber(ARGV[12]) ~= price then
   return {'repriced', '', spent, price}
 end
--- The caller resolved the hint as free, so its gate read no balance (ARGV[8]
--- is empty). A price set since would be charged unchecked: ask again, and
--- the next request takes the paid gate.
-if price > 0 and tonumber(ARGV[4]) == 0 and (not ARGV[8] or ARGV[8] == '') then
+-- The gate read no balance (ARGV[8] is empty) but the live price is positive:
+-- the event price was zero at the gate's read and has since been raised, or it
+-- moved away and back. Charge it unchecked is never right — ask again, and the
+-- next request takes the paid gate. ARGV[4] is deliberately not consulted:
+-- it is the earlier read, exactly the value this guard must not trust.
+if price > 0 and (not ARGV[8] or ARGV[8] == '') then
   return {'repriced', '', spent, price}
 end
 -- A score-lowering operation on ANY app task bumps KEYS[5] before its first

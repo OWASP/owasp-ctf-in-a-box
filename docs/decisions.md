@@ -1461,7 +1461,7 @@ Storage stays additive so an event upgraded mid-flight keeps its data:
 - A purchase is recorded under a canonical key — level 1 under the legacy
   `<app>/<id>`, level `N≥2` under `<app>/<id>#<n>` — so pre-ladder records and
   timestamps are read as hint 1 rather than orphaned. The price actually charged
-  is written to `ctf:hints:cost:<login>` per purchase, which is what the
+  is written to `ctf:hints:cost:<player>` per purchase (the player id, not the GitHub login), which is what the
   Insights "hints by level" table prices spend from.
 - Bundle version 5 carries `hints: [{ text, cost|null }]`. An export is
   stamped v5 only for a real ladder — more than one rung, or any explicit rung

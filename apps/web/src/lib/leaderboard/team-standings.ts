@@ -3,7 +3,7 @@ import { unnamed } from "@/lib/display-name";
 import { errorLabel } from "@/lib/error-label";
 import { listTeams } from "@/lib/team-store";
 import { mergeTeamRosters, withTeamClassicPoints, withTeamQuizPoints } from "./module-contributions";
-import { rankByStanding } from "./rank";
+import { compareTeamStanding, rankByStanding } from "./rank";
 import type { LeaderboardData, LeaderboardEntry, TeamStanding } from "./types";
 
 /**
@@ -169,7 +169,10 @@ export async function withTeamStandings(data: LeaderboardData): Promise<Leaderbo
  *  own module and re-ranks on the running total; each no-ops when its module
  *  is off). The one call site for all of them — see the #520 note above. */
 async function withAppModulePoints(teams: TeamStanding[]): Promise<TeamStanding[]> {
-  return withTeamClassicPoints(await withTeamQuizPoints(teams));
+  const standings = await withTeamClassicPoints(await withTeamQuizPoints(teams));
+  // A skipped overlay returns its input. If both skip, the scorer's order omits the completion tie-break.
+  if (standings !== teams) return standings;
+  return teams.toSorted(compareTeamStanding).map((team, i) => ({ ...team, rank: i + 1 }));
 }
 
 /** The no-team-store path: the source's own teams, if it has any, still get

@@ -86,6 +86,38 @@ describe("withTeamStandings", () => {
     expect(result.teams.map((t) => t.rank)).toEqual([1, 2]);
   });
 
+  it("breaks a Secure Development points tie by completions before last solve", async () => {
+    const base = data({
+      capabilities: { apps: true, teams: true, challenges: true },
+      teams: [
+        { rank: 1, slug: "amber", name: "Amber", captain: "ada", members: ["ada"], points: 20, patched: 1, lastSolveAt: "2026-10-04T09:00:00Z" },
+        { rank: 2, slug: "birch", name: "Birch", captain: "bob", members: ["bob"], points: 20, patched: 2, lastSolveAt: "2026-10-04T09:06:00Z" },
+      ],
+    });
+    mocks.listTeams.mockResolvedValueOnce(base.teams);
+
+    const result = await withTeamStandings(base);
+    expect(result.teams).toMatchObject([
+      { name: "Birch", rank: 1, points: 20 },
+      { name: "Amber", rank: 2, points: 20 },
+    ]);
+  });
+
+  it("keeps source order on an exact tie when the team store is empty", async () => {
+    const score = { points: 20, patched: 1, lastSolveAt: "2026-10-04T09:00:00Z" };
+    const base = data({
+      capabilities: { apps: true, teams: true, challenges: true },
+      teams: [
+        { rank: 1, slug: "birch", name: "Birch", captain: "bob", members: ["bob"], ...score },
+        { rank: 2, slug: "amber", name: "Amber", captain: "ada", members: ["ada"], ...score },
+      ],
+    });
+    mocks.listTeams.mockResolvedValueOnce([]);
+
+    const result = await withTeamStandings(base);
+    expect(result.teams.map((t) => [t.name, t.rank])).toEqual([["Birch", 1], ["Amber", 2]]);
+  });
+
   // Issue #413, and the shape the live event actually failed in: the scorer
   // reported seeded teams, so the organizer's own team of one — created in the
   // app, with a captain and a join code — was dropped from the board entirely.

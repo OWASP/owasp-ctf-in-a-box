@@ -76,6 +76,22 @@ describe("wall clock <-> instant", () => {
     const iso = wallToInstant("2026-03-08T02:30", "America/New_York")!;
     expect(instantToWall(iso, "America/New_York")).toBe("2026-03-08T03:30");
   });
+  it("reads a time the clock shows twice as the earlier instant, in every zone", () => {
+    // The hour repeated when the clock goes back; new Date() on that local
+    // clock answers the same three.
+    expect(wallToInstant("2026-11-01T01:30", "America/New_York")).toBe("2026-11-01T05:30:00.000Z");
+    expect(wallToInstant("2026-10-25T02:30", "Europe/Berlin")).toBe("2026-10-25T00:30:00.000Z");
+    expect(wallToInstant("2026-04-05T02:30", "Australia/Sydney")).toBe("2026-04-04T15:30:00.000Z");
+    // Lord Howe goes back by 30 minutes, so 01:45 repeats half an hour apart.
+    expect(wallToInstant("2026-04-05T01:45", "Australia/Lord_Howe")).toBe("2026-04-04T14:45:00.000Z");
+  });
+
+  it("lands a gap time an hour on east of UTC too", () => {
+    // 02:30 does not exist in Berlin on 2026-03-29: the clock jumps 02:00 -> 03:00.
+    expect(wallToInstant("2026-03-29T02:30", "Europe/Berlin")).toBe("2026-03-29T01:30:00.000Z");
+    expect(instantToWall(wallToInstant("2026-10-04T02:30", "Australia/Sydney")!, "Australia/Sydney")).toBe("2026-10-04T03:30");
+  });
+
   it("returns null / empty for empty or malformed input", () => {
     expect(wallToInstant("", "UTC")).toBeNull();
     expect(wallToInstant("tomorrow", "UTC")).toBeNull();

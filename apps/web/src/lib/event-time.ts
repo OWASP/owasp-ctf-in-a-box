@@ -113,21 +113,25 @@ export function instantToWall(iso: string | null, zone: string): string {
 
 const WALL_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
 
+const DAY_MS = 86_400_000;
+
 /** A datetime-local value read on the event's clock, as an ISO instant, or
- *  null. A time inside a spring-forward gap lands on the instant the clock
- *  shows an hour later — the browser's own rule for a local time. */
+ *  null, by the browser's own rule for a local time: a time the clock shows
+ *  twice (the hour repeated when it goes back) is the EARLIER instant, and a
+ *  time inside a spring-forward gap lands on the instant the clock shows an
+ *  hour later. */
 export function wallToInstant(wall: string, zone: string): string | null {
   const m = WALL_RE.exec(wall);
   if (!m) return null;
   const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], m[6] ? +m[6] : 0);
   if (!Number.isFinite(guess)) return null;
-  const first = guess - offsetAt(guess, zone);
-  const second = guess - offsetAt(first, zone);
-  // Near a transition the two estimates can disagree: keep the one that
-  // reads back as the typed wall time. Only inside a spring-forward gap does
-  // neither — then take the later, moving the time forward rather than back.
+  // One candidate per offset in force around the typed time: a day either
+  // side reaches both sides of a transition in every zone, whichever side of
+  // UTC it sits. Taking the offset at `guess` alone finds only one of a
+  // repeated hour's two instants, and which one depends on the zone.
+  const candidates = [guess - DAY_MS, guess, guess + DAY_MS].map((t) => guess - offsetAt(t, zone));
   const typed = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`;
-  const roundTrips = (ms: number) => instantToWall(new Date(ms).toISOString(), zone) === typed;
-  const pick = roundTrips(first) ? first : roundTrips(second) ? second : Math.max(first, second);
+  const exact = candidates.filter((ms) => instantToWall(new Date(ms).toISOString(), zone) === typed);
+  const pick = exact.length > 0 ? Math.min(...exact) : Math.max(...candidates);
   return new Date(pick).toISOString();
 }

@@ -6,6 +6,7 @@
 // which is the import path every caller and test uses.
 
 import { completedCount } from "@/lib/leaderboard/rank";
+import { hintPriceTag } from "@/lib/hint-defaults";
 import type { ResolvedModule } from "@/lib/modules";
 import type { AppMeta } from "@/lib/apps";
 import ModuleDetail from "@/components/module-detail";
@@ -158,7 +159,7 @@ export function EntryRow({
               <p className="text-[11px] uppercase tracking-wide text-muted">pts</p>
               {entry.hintPenalty ? (
                 <p className="font-mono text-[10px] tabular-nums text-[#d4a017]/80" title="Points spent on hints (already deducted)">
-                  −{entry.hintPenalty} hints
+                  {hintPriceTag(entry.hintPenalty)} on hints
                 </p>
               ) : null}
             </div>

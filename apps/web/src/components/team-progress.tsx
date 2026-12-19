@@ -13,6 +13,7 @@
 // honest zero beats a list that silently omits teammates.
 
 import { adjustmentLabel } from "@/lib/leaderboard/adjustment-label";
+import { hintPriceTag } from "@/lib/hint-defaults";
 import { Avatar } from "@/components/leaderboard-chrome";
 import type { LeaderboardEntry, TeamStanding } from "@/lib/leaderboard/types";
 import { moduleVerb } from "@/components/progress/progress-row";
@@ -58,7 +59,7 @@ export default function TeamProgress({
             {standing.points.toLocaleString("en-US")} pts
           </span>
           {typeof standing.hintPenalty === "number" && standing.hintPenalty > 0 && (
-            <span className="ml-2 text-xs text-[#d4a017]">−{standing.hintPenalty} hints</span>
+            <span className="ml-2 text-xs text-[#d4a017]">{hintPriceTag(standing.hintPenalty)} on hints</span>
           )}
           {typeof standing.adjustment === "number" && standing.adjustment !== 0 && (
             <span className="ml-2 text-xs text-[#d4a017]">{adjustmentLabel(standing.adjustment)}</span>

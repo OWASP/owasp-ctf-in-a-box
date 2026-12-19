@@ -5,7 +5,7 @@
 // added just for this test.
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import ScoreTimeChart, { scoreAt } from "@/components/score-time-chart";
+import ScoreTimeChart, { scoreAt, yTickSteps } from "@/components/score-time-chart";
 import type { PlayerSeries } from "@/lib/leaderboard/types";
 
 describe("scoreAt (hover readout)", () => {
@@ -25,6 +25,19 @@ describe("scoreAt (hover readout)", () => {
   it("returns the final score at or after the last solve", () => {
     expect(scoreAt(raw, 300)).toBe(20);
     expect(scoreAt(raw, 999)).toBe(20);
+  });
+});
+
+describe("yTickSteps", () => {
+  it("cuts each ceiling into steps of a whole number", () => {
+    for (const ceiling of [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 5000]) {
+      const steps = yTickSteps(ceiling);
+      expect(Number.isInteger(ceiling / steps), `${ceiling} / ${steps}`).toBe(true);
+    }
+    expect(yTickSteps(100)).toBe(4);
+    expect(yTickSteps(50)).toBe(5);
+    expect(yTickSteps(2)).toBe(2);
+    expect(yTickSteps(1)).toBe(1);
   });
 });
 
@@ -72,6 +85,34 @@ describe("ScoreTimeChart", () => {
     expect(utc).not.toContain("Jul 31");
     const ba = renderToStaticMarkup(<ScoreTimeChart series={series()} timeZone="America/Argentina/Buenos_Aires" />);
     expect(ba).toContain("Jul 31");
+  });
+
+  // The y-axis labels print whole numbers, so every gridline has to sit on
+  // one: a top score of 40 scales to 50, which in 4 steps put lines at 12.5
+  // and 37.5 labelled "13" and "38".
+  it("labels every y gridline with its exact value", () => {
+    const yLabels = (top: number) => {
+      const one: PlayerSeries[] = [
+        {
+          playerId: "id-alice",
+          name: "alice",
+          image: null,
+          points: [
+            { t: "2026-08-01T00:00:00.000Z", score: 1 },
+            { t: "2026-08-01T04:00:00.000Z", score: top },
+          ],
+        },
+      ];
+      const html = renderToStaticMarkup(<ScoreTimeChart series={one} />);
+      return [...html.matchAll(/dominant-baseline="middle"[^>]*>([\d,]+)</g)].map((m) => m[1]);
+    };
+    // Ceilings of 50, 10 and 5 cannot be cut in 4 whole steps.
+    expect(yLabels(40)).toEqual(["0", "10", "20", "30", "40", "50"]);
+    expect(yLabels(8)).toEqual(["0", "2", "4", "6", "8", "10"]);
+    expect(yLabels(4)).toEqual(["0", "1", "2", "3", "4", "5"]);
+    // Ceilings that 4 steps already divide keep their 4 steps.
+    expect(yLabels(80)).toEqual(["0", "25", "50", "75", "100"]);
+    expect(yLabels(1000)).toEqual(["0", "250", "500", "750", "1,000"]);
   });
 
   it("renders nothing for undefined series", () => {

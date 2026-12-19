@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   ATTACHMENT_ID_RE,
+  ATTACHMENT_MAX_BYTES,
+  ATTACHMENTS_EVENT_MAX_BYTES,
   contentDisposition,
+  formatBytes,
   newAttachmentId,
   sanitizeFilename,
   splitChunks,
@@ -63,5 +66,40 @@ describe("splitChunks", () => {
     expect(chunks.map((c) => c.length)).toEqual([1024 * 1024, 1024 * 1024, 5]);
     expect(Buffer.concat(chunks).equals(Buffer.from(bytes))).toBe(true);
     expect(splitChunks(new Uint8Array(0))).toEqual([]);
+  });
+});
+
+describe("formatBytes", () => {
+  it("keeps whole bytes under a kilobyte and exact tenths as they are", () => {
+    expect(formatBytes(0)).toBe("0 B");
+    expect(formatBytes(1023)).toBe("1023 B");
+    expect(formatBytes(1024)).toBe("1.0 KB");
+    expect(formatBytes(2048)).toBe("2.0 KB");
+    expect(formatBytes(ATTACHMENT_MAX_BYTES)).toBe("5.0 MB");
+    expect(formatBytes(ATTACHMENTS_EVENT_MAX_BYTES)).toBe("50.0 MB");
+  });
+
+  // The cap errors print the cap and the size side by side: a size over the
+  // cap must never read as the cap's own figure.
+  it("reads any size over a cap above the cap", () => {
+    for (const cap of [ATTACHMENT_MAX_BYTES, ATTACHMENTS_EVENT_MAX_BYTES]) {
+      for (const over of [1, 1024, 50_000, 52_428]) {
+        expect(formatBytes(cap + over)).not.toBe(formatBytes(cap));
+      }
+    }
+    expect(formatBytes(ATTACHMENT_MAX_BYTES + 1)).toBe("5.1 MB");
+  });
+
+  it("picks the unit after rounding, so just under a megabyte reads 1.0 MB", () => {
+    expect(formatBytes(1024 * 1024 - 1)).toBe("1.0 MB");
+    expect(formatBytes(1024 * 1024 - 103)).toBe("1023.9 KB");
+    expect(formatBytes(1024 * 1024)).toBe("1.0 MB");
+  });
+
+  it("never reads a size below what it is", () => {
+    for (const n of [1025, 1500, 3482, 999_999, 1_048_577, 7_654_321]) {
+      const [value, unit] = formatBytes(n).split(" ");
+      expect(Number(value) * (unit === "MB" ? 1024 * 1024 : 1024)).toBeGreaterThanOrEqual(n);
+    }
   });
 });

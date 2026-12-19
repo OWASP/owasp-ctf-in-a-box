@@ -21,7 +21,7 @@
 # breaks a fresh build ("unable to select packages") every time Alpine
 # rebuilds the package, and the base digest does not freeze the index.
 # Dependabot's docker ecosystem for /scorer bumps this stage like any FROM.
-FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
+FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967 AS docker-cli
 
 FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
 

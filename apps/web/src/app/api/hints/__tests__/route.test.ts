@@ -5,6 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   challenges: [] as Record<string, unknown>[],
+  stories: [] as { id: string; title: string; intro: string; steps: string[] }[],
+  solved: new Set<string>(),
+  classic: { open: "open-hint-text", gone: "Withdrawn-hint-p2" } as Record<string, string>,
+  classicLevels: {} as Record<string, Record<number, string>>,
   fail: false,
   storeReads: 0,
   requireLaunchedApi: vi.fn<(login: string | undefined) => Promise<Response | null>>(),
@@ -15,8 +19,8 @@ vi.mock("@/lib/launch", () => ({ requireLaunchedApi: m.requireLaunchedApi }));
 vi.mock("@/lib/hint-store", () => ({
   getViewerHints: async () => (m.storeReads++, {
     purchased: {},
-    classic: { open: "open-hint-text", gone: "Withdrawn-hint-p2" },
-    classicLevels: {},
+    classic: m.classic,
+    classicLevels: m.classicLevels,
     spent: 20,
     count: 2,
   }),
@@ -28,7 +32,9 @@ vi.mock("@/lib/classic-store", () => ({
     if (m.fail) throw new Error("NOAUTH");
     return m.challenges;
   },
+  listStories: async () => m.stories,
 }));
+vi.mock("@/lib/classic-team", () => ({ getTeamClassicSolvedIds: async () => m.solved }));
 
 import { GET } from "@/app/api/hints/route";
 
@@ -42,6 +48,10 @@ beforeEach(() => {
   m.requireLaunchedApi.mockReset();
   m.requireLaunchedApi.mockResolvedValue(null);
   m.challenges = [{ id: "open" }, { id: "gone", enabled: false }];
+  m.stories = [];
+  m.solved = new Set();
+  m.classic = { open: "open-hint-text", gone: "Withdrawn-hint-p2" };
+  m.classicLevels = {};
 });
 
 describe("GET /api/hints and a hidden challenge", () => {
@@ -55,6 +65,22 @@ describe("GET /api/hints and a hidden challenge", () => {
   it("returns it again once the challenge is visible", async () => {
     m.challenges = [{ id: "open" }, { id: "gone" }];
     expect((await (await GET(req())).json()).classic).toEqual({ open: "open-hint-text", gone: "Withdrawn-hint-p2" });
+  });
+
+  it("withholds a bought hint, including a later rung, when its challenge becomes story-locked", async () => {
+    m.classic = { next: "next-hint" };
+    m.classicLevels = { next: { 2: "next-rung-two" } };
+    m.challenges = [{ id: "open" }, { id: "next" }];
+    m.stories = [{ id: "s1", title: "Story", intro: "", steps: ["open", "next"] }];
+    const locked = await (await GET(req())).json();
+    expect(locked.classic).toEqual({});
+    expect(locked.classicLevels).toEqual({});
+    expect(locked.spent).toBe(20);
+    expect(locked.count).toBe(2);
+    m.solved = new Set(["open"]);
+    const open = await (await GET(req())).json();
+    expect(open.classic).toEqual({ next: "next-hint" });
+    expect(open.classicLevels).toEqual({ next: { 2: "next-rung-two" } });
   });
 
   it("returns no Jeopardy text when the challenges cannot be read", async () => {

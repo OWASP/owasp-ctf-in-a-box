@@ -2110,9 +2110,11 @@ fields the admin form itself collects, flag included — plus the form's two
 optional ones: `caseSensitive` (absent means false) and the hint field: v1-v4
 use a single `hint` string, while v5 uses an ordered `hints` list of
 `{ text, cost }` (both as secret as `flag` itself). An export is v5 only for a
-real ladder (two or more rungs, or any explicit rung price); otherwise it
-writes a single unpriced rung as the legacy `hint` field and selects v2-v4
-from the remaining fields (attachments, files, visibility). For
+real ladder anywhere in the bundle (two or more rungs, or any explicit rung
+price); otherwise it writes a single unpriced rung as the legacy `hint` field
+and selects v2-v4 from the remaining fields (attachments, files, visibility).
+A single rung with an explicit price still needs v5, even when that price
+equals the event-wide default. For
 example, a two-challenge, two-category bundle:
 
 ```json

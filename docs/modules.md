@@ -470,10 +470,11 @@ third module isn't mistaken for a fully general n-module platform:
   fold as secure-development's hints. The anti-burner gate counts solves on
   the whole classic board (categories are display groupings, not progress
   domains). Bundles carry the ladder as version 5's `hints` list; a v1-v4
-  bundle's single `hint` string imports as rung 1, and a one-rung ladder at
-  the event-wide price exports as the legacy `hint` string, with the bundle
-  version selected from the remaining fields (v2-v4) so older boxes can
-  import it.
+  bundle's single `hint` string imports as rung 1, and a bundle with no
+  explicit rung prices exports a one-rung ladder as the legacy `hint` string,
+  with the version selected from the remaining fields (v2-v4) so older boxes
+  can import it. A single rung with an explicit price still needs v5, even
+  when that price equals the event-wide default.
 
 This section remains the contract a *new* module (forensics, api-security,
 cloud, …) must satisfy to plug into the same UI: it is now proven against

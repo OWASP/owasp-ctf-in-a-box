@@ -27,6 +27,7 @@ const RICH = { gross: 1000, spent: 0, net: 1000, rev: "7" };
 const storyMocks = vi.hoisted(() => ({
   listStories: vi.fn(async () => [] as unknown[]),
   teamLockKeys: vi.fn(async () => ({ keys: [] as string[], team: "" })),
+  getTeamClassicSolvedIds: vi.fn(async () => new Set<string>()),
   // The Jeopardy records the reveal builds the visible story chain from.
   readChallengeRecords: vi.fn(async () =>
     ["recon", "web", "web-robots-only"].map((id) => ({ id, title: id, category: "Web", description: "", points: 10, order: 0 }) as Record<string, unknown>),
@@ -37,6 +38,7 @@ vi.mock("@/lib/classic-store", () => ({
   readChallengeRecords: storyMocks.readChallengeRecords,
 }));
 vi.mock("@/lib/classic-team", async (orig) => ({
+  getTeamClassicSolvedIds: storyMocks.getTeamClassicSolvedIds,
   storyLockLua: (await orig<typeof import("@/lib/classic-team")>()).storyLockLua,
   teamLockKeys: storyMocks.teamLockKeys,
 }));
@@ -85,7 +87,17 @@ async function loadStore(enabled = true, { creds = true }: { creds?: boolean } =
 }
 
 beforeEach(() => {
+  // `mockClear` leaves implementations (including a queued `mockResolvedValueOnce`)
+  // in place, so reset the ones these tests queue per case and re-seed the
+  // defaults below — a leftover `Once` reply from a previous test otherwise
+  // answers the next one's call.
   vi.clearAllMocks();
+  for (const fn of [mocks.upstashEval, mocks.upstashPipeline, mocks.getAdminSettings, mocks.isModuleLive, mocks.hintBalance]) {
+    fn.mockReset();
+  }
+  storyMocks.listStories.mockReset();
+  storyMocks.teamLockKeys.mockReset();
+  storyMocks.getTeamClassicSolvedIds.mockReset();
   // Hints belong to the Secure Development module; every test below assumes
   // it is enabled unless it says otherwise.
   mocks.isModuleLive.mockResolvedValue(true);
@@ -93,7 +105,18 @@ beforeEach(() => {
   // override sees only the baked env default (as before this override existed).
   mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS });
   mocks.hintBalance.mockResolvedValue(RICH);
+  storyMocks.listStories.mockResolvedValue([]);
+  storyMocks.teamLockKeys.mockResolvedValue({ keys: [], team: "" });
+  storyMocks.getTeamClassicSolvedIds.mockResolvedValue(new Set());
 });
+
+/** The pipeline reply `classicHintPrice` reads: the rung's field exists and,
+ *  when `cost` is set, its per-rung price. The text itself is never read here
+ *  (CodeRabbit #675): a classic reveal resolves existence and price before
+ *  the gate, so every classic case needs one of these queued first. */
+function classicHintRead(cost: number | null = null) {
+  mocks.upstashPipeline.mockResolvedValueOnce([{ result: 1 }, { result: cost === null ? null : String(cost) }]);
+}
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -113,6 +136,7 @@ describe("revealHint", () => {
   // is the isolation — a classic purchase must never read a scorer hash.
   it("reveals a classic hint from ctf:classic:hints, charged into the shared spend", async () => {
     const store = await loadStore();
+    classicHintRead();
     mocks.upstashEval.mockResolvedValueOnce(["charged", "Look at robots.txt.", 10]);
     const result = await store.revealHint("octocat", "classic", "web-robots-only");
     expect(result).toEqual({ ok: true, hint: "Look at robots.txt.", alreadyOwned: false, spent: 10, cost: 10, balance: 990 });
@@ -127,9 +151,12 @@ describe("revealHint", () => {
       // The settings hash (#566): the script reads the live `paused` flag
       // at the charge boundary.
       "ctf:admin:settings",
-      // The Jeopardy records, for the visibility check. Lock keys, when
-      // any, follow it.
+      // The Jeopardy records, for the visibility check.
       "ctf:classic:challenges",
+      // The ladder's price hash and the per-purchase record of what was
+      // actually charged, ahead of any story-lock keys.
+      "ctf:classic:hintcosts",
+      "ctf:hints:cost:octocat",
     ]);
     expect(argv[1]).toBe("classic/web-robots-only");
   });
@@ -137,12 +164,14 @@ describe("revealHint", () => {
   it("gates classic hints on the CLASSIC module, not secure-development", async () => {
     const store = await loadStore();
     mocks.isModuleLive.mockImplementation(async (id: string) => id === "classic");
+    classicHintRead();
     mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
     // classic on, secure-development off: classic reveals work…
     await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toMatchObject({ ok: true });
     // …and a secure-development reveal is refused.
     await expect(store.revealHint("octocat", "juice-shop", "Challenge-1")).resolves.toMatchObject({ ok: false });
   });
+
 
   it("returns an owned hint for free", async () => {
     const store = await loadStore();
@@ -181,12 +210,10 @@ describe("revealHint", () => {
       // in-progress counter: refused while any score-lowering op is running.
       "ctf:admin:score-rev",
       "ctf:admin:score-lowering",
-      // The settings hash (#566): the script reads the live `paused` flag
-      // at the charge boundary.
       "ctf:admin:settings",
-      // The Jeopardy records, for the visibility check. Lock keys, when
-      // any, follow it.
       "ctf:classic:challenges",
+      "ctf:classic:hintcosts",
+      "ctf:hints:cost:octocat",
     ]);
     expect(args.slice(0, 4)).toEqual([
       "Challenge-5-Admin-Section",
@@ -282,6 +309,7 @@ describe("revealHint", () => {
       expect(await off.getViewerHints("octocat")).toEqual({
         purchased: {},
         classic: {},
+        classicLevels: {},
         spent: 0,
         count: 0,
       });
@@ -427,20 +455,20 @@ describe("revealHint", () => {
     expect(stale).toBeLessThan(textRead);
     expect(insufficient).toBeLessThan(textRead);
     expect(textRead).toBeLessThan(sadd);
-    // Exactly one read on the charge/owned path; any other HGET of KEYS[3]
-    // belongs to the preview branch, which returns before the checks.
+    // Exactly three reads of KEYS[3]: the admin preview (which returns before
+    // any check), the free owned re-view (a branch that returns immediately),
+    // and the charge path's single read. No REFUSAL verdict has read the text.
     const reads = script.split("HGET', KEYS[3]").length - 1;
-    expect(reads).toBeLessThanOrEqual(2);
-    if (reads === 2) {
-      const previewLine = script.split("\n").find((l) => l.includes("'preview'")) ?? "";
-      expect(previewLine).toContain("HGET', KEYS[3]");
-      expect(script.indexOf("HGET', KEYS[3]")).toBe(script.indexOf("HGET', KEYS[3]", script.indexOf(previewLine)));
-    }
-    // Nothing reads the text between the preview return and the last refusal.
-    const afterPreview = script.indexOf("\n", script.indexOf("'preview'"));
-    expect(script.slice(afterPreview, insufficient)).not.toContain("HGET', KEYS[3]");
+    expect(reads).toBe(3);
+    const previewLine = script.split("\n").find((l) => l.includes("'preview'")) ?? "";
+    expect(previewLine).toContain("HGET', KEYS[3]");
+    const ownedBranch = script.slice(script.indexOf("SISMEMBER"), script.indexOf("'stale'"));
+    expect(ownedBranch).toContain("HGET', KEYS[3]");
+    // Nothing reads the text between the owned branch and the last refusal —
+    // the stale/order/repriced/insufficient region is read-free.
+    expect(script.slice(script.indexOf("'stale'"), insufficient)).not.toContain("HGET', KEYS[3]");
     // The refusal verdict carries no text, by shape.
-    expect(script).toMatch(/return \{'insufficient', '', spent\}/);
+    expect(script).toMatch(/return \{'insufficient', '', spent, price\}/);
     expect(script).toMatch(/return \{'stale'\}/);
   });
 
@@ -459,14 +487,16 @@ describe("revealHint", () => {
     expect(keys[4]).toBe("ctf:admin:score-rev");
     expect(keys[5]).toBe("ctf:admin:score-lowering");
     expect(args[8]).toBe(RICH.rev);
-    // Checked before the spend is read or anything is charged: the revision
-    // AND the in-progress counter (a wipe still running on another task).
-    const spendRead = script.indexOf("HGETALL");
+    // Checked before anything is charged: the revision AND the in-progress
+    // counter (a wipe still running on another task), both before the SADD
+    // guard that would charge and before the authoritative price read.
     const stale = script.indexOf("'stale'");
+    const sadd = script.indexOf("SADD");
     expect(stale).toBeGreaterThan(-1);
-    expect(stale).toBeLessThan(spendRead);
-    expect(script.slice(0, spendRead)).toMatch(/GET', KEYS\[5\]/);
-    expect(script.slice(0, spendRead)).toMatch(/GET', KEYS\[6\]/);
+    expect(stale).toBeLessThan(sadd);
+    expect(stale).toBeLessThan(script.indexOf("HINCRBY"));
+    expect(script.slice(0, sadd)).toMatch(/GET', KEYS\[5\]/);
+    expect(script.slice(0, sadd)).toMatch(/GET', KEYS\[6\]/);
   });
 
   it("refuses as busy — closed, no retry — while a score-lowering operation is running", async () => {
@@ -494,6 +524,30 @@ describe("revealHint", () => {
     expect(mocks.hintBalance).toHaveBeenCalledTimes(2);
     expect(mocks.upstashEval).toHaveBeenCalledTimes(2);
     expect(mocks.upstashEval.mock.calls[1][2][8]).toBe("8");
+  });
+
+  it("refuses a free purchase while a score-lowering operation is running", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 0 });
+    mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 0]);
+    await store.revealHint("octocat", "juice-shop", "Challenge-5-Admin-Section");
+    const [script, , args] = mocks.upstashEval.mock.calls[0];
+    expect(args[7]).toBe("");
+    expect(args[8]).toBe("");
+    // The in-progress counter is checked unconditionally, not only when a
+    // revision accompanies a gross: a free rung still writes state a reset
+    // may be deleting.
+    const guard = "if (tonumber(redis.call('GET', KEYS[6]) or '0') or 0) > 0 then return {'stale'} end";
+    expect(script).toContain(guard);
+    expect(script.indexOf(guard)).toBeLessThan(script.indexOf("SADD"));
+  });
+
+  it("asks again when the gate saw a free event price but the live price is paid", async () => {
+    const { REVEAL_SCRIPT } = await loadStore();
+    // The earlier price in ARGV[4] may itself be paid (10 -> 0 -> 10), so the
+    // guard keys on the live price and the absent gate balance alone.
+    expect(REVEAL_SCRIPT).toContain("if price > 0 and (not ARGV[8] or ARGV[8] == '') then");
+    expect(REVEAL_SCRIPT).not.toContain("price > 0 and tonumber(ARGV[4]) == 0");
   });
 
   it("gives up without charging when the second attempt is stale too", async () => {
@@ -571,6 +625,7 @@ describe("revealHint", () => {
       ok: false,
       repriced: true,
       cost: 25,
+      spent: 25,
       error: "This hint now costs 25 points. Confirm again to buy it at the new price.",
     });
   });
@@ -594,6 +649,124 @@ describe("revealHint", () => {
     const result = await store.revealHint("octocat", "juice-shop", "Challenge-5-Admin-Section", { dryRun: true });
     expect(result).toEqual({ ok: true, hint: "text", alreadyOwned: false, spent: 0, cost: 10, dryRun: true });
     expect(mocks.hintBalance).not.toHaveBeenCalled();
+  });
+
+  // A classic rung's price comes from its OWN cost hash field, not the
+  // event-wide fallback, and the level travels as the ladder field and the
+  // previous-rung purchase key.
+  it("prices each classic rung from its own cost hash", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 10 });
+    classicHintRead(7);
+    mocks.upstashEval.mockResolvedValueOnce(["charged", "Second rung.", 7, "7"]);
+    const result = await store.revealHint("octocat", "classic", "web-robots-only", { level: 2 });
+    expect(result).toMatchObject({ ok: true, hint: "Second rung.", cost: 7, spent: 7 });
+    const [script, keys, args] = mocks.upstashEval.mock.calls[0];
+    expect(script).toBeTruthy();
+    expect(keys[8]).toBe("ctf:classic:hintcosts");
+    expect(keys[9]).toBe("ctf:hints:cost:octocat");
+    expect(args[0]).toBe("web-robots-only#2"); // the cost-hash field
+    expect(args[11]).toBe(""); // no confirmed quote -> the script resolves it
+    expect(args[15]).toBe("classic/web-robots-only"); // the previous rung
+  });
+
+  it("judges a rung without an explicit price by the live event price at the gate", async () => {
+    const store = await loadStore();
+    // The page/config read sees 10, the gate's own read sees the organizer's
+    // lowered 5. The rung has no price of its own, so affordability must use 5.
+    mocks.getAdminSettings
+      .mockResolvedValueOnce({ ...BASE_SETTINGS, hintCost: 10 })
+      .mockResolvedValueOnce({ ...BASE_SETTINGS, hintCost: 5 });
+    classicHintRead();
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 7, spent: 0, net: 7, rev: "0" });
+    mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 5, "5"]);
+    await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toMatchObject({
+      ok: true,
+      cost: 5,
+    });
+    expect(mocks.upstashEval).toHaveBeenCalledOnce();
+  });
+
+  it("lets the script refuse an explicit rung the contestant cannot afford", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 5 });
+    classicHintRead(7);
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 6, spent: 0, net: 6, rev: "0" });
+    mocks.upstashEval.mockResolvedValueOnce(["insufficient", "", 0, 7]);
+    await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toEqual({
+      ok: false,
+      forbidden: true,
+      error: "Not enough points: this hint costs 7 and you have 6",
+    });
+    expect(mocks.upstashEval).toHaveBeenCalledOnce();
+  });
+
+  it("does not refuse an explicit rung from the earlier price when the live one was lowered", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 5 });
+    // The request read the rung at 10; the script's live read sees 5. The
+    // short balance must reach the script rather than be refused at 10.
+    classicHintRead(10);
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 6, spent: 0, net: 6, rev: "0" });
+    mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 5, "5"]);
+    await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toMatchObject({
+      ok: true,
+      cost: 5,
+    });
+    expect(mocks.upstashEval).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a stale confirmed quote as repriced, charging nothing", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 10 });
+    classicHintRead(7);
+    mocks.upstashEval.mockResolvedValueOnce(["repriced", "", 0, "7"]);
+    const result = await store.revealHint("octocat", "classic", "web-robots-only", { level: 2, quotedCost: 4 });
+    expect(result).toEqual({
+      ok: false,
+      repriced: true,
+      cost: 7,
+      error: "This hint now costs 7 points. Confirm again to buy it at the new price.",
+    });
+    const [, , args] = mocks.upstashEval.mock.calls[0];
+    expect(args[11]).toBe("4");
+  });
+
+  it("reports the live price when an unquoted rung price rises before EVAL and balance is insufficient", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 10 });
+    classicHintRead(5);
+    // Gate saw price 5 and balance 10; before EVAL, organizer raised rung price to 15.
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 10, spent: 0, net: 10, rev: "0" });
+    mocks.upstashEval.mockResolvedValueOnce(["insufficient", "", "0", "15"]);
+    const result = await store.revealHint("octocat", "classic", "web-robots-only", { level: 2 });
+    expect(result).toEqual({
+      ok: false,
+      forbidden: true,
+      error: "Not enough points: this hint costs 15 and you have 10",
+    });
+  });
+
+  it("maps the script's order verdict to a forbidden refusal", async () => {
+    const store = await loadStore();
+    classicHintRead(7);
+    mocks.upstashEval.mockResolvedValueOnce(["order", "", 0, "0"]);
+    await expect(store.revealHint("octocat", "classic", "web-robots-only", { level: 2 })).resolves.toEqual({
+      ok: false,
+      forbidden: true,
+      error: "Buy the previous hint first",
+    });
+  });
+
+  it("refuses a level above 1 for the single-hint targets, reading nothing", async () => {
+    const store = await loadStore();
+    await expect(store.revealHint("octocat", "juice-shop", "Challenge-1", { level: 2 })).resolves.toEqual({
+      ok: false,
+      missing: true,
+      error: "No hint available for this challenge",
+    });
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
   });
 
   it("degrades to a friendly error when Upstash fails", async () => {
@@ -650,6 +823,7 @@ describe("hintGate", () => {
 
   it("charges nothing when the live-module lookup rejects", async () => {
     const store = await loadStore();
+    classicHintRead();
     mocks.isModuleLive.mockRejectedValueOnce(new Error("settings unreachable"));
     await expect(store.revealHint("alice", "classic", "web-robots-only")).rejects.toThrow(
       "settings unreachable",
@@ -732,6 +906,7 @@ describe("hintGate", () => {
       const store = await loadStore();
       const endsAt = new Date(Date.now() + 3_600_000).toISOString();
       mocks.getAdminSettings.mockResolvedValue(settings({ hintsMinSolves: 0, scoringEndsAt: endsAt }));
+      classicHintRead();
       mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
       await store.revealHint("octocat", "classic", "web-robots-only");
       const [script, keys, args] = mocks.upstashEval.mock.calls[0];
@@ -739,18 +914,21 @@ describe("hintGate", () => {
       expect(keys[6]).toBe(store.HINT_SETTINGS_KEY);
       expect(args[9]).toBe(String(Date.parse(endsAt)));
       // The lock loop starts AFTER the settings key and the records key.
-      expect(script).toContain("for i = 9, #KEYS");
+      expect(script).toContain("for i = 11, #KEYS");
       expect(script).toMatch(/HGET', KEYS\[7\], 'paused'/);
       expect(script).toContain("redis.call('TIME')");
       // Checked before the spend is read and before the text is read.
       const closed = script.indexOf("'closed'");
       expect(closed).toBeGreaterThan(-1);
-      expect(closed).toBeLessThan(script.indexOf("HGETALL"));
+      // The spend read (for an owned re-view's total) precedes it; the text
+      // read and every write follow it.
+      expect(closed).toBeLessThan(script.indexOf("SADD"));
       expect(closed).toBeLessThan(script.lastIndexOf("HGET', KEYS[3]"));
     });
 
     it("hands the script an empty ARGV[10] when no end is scheduled", async () => {
       const store = await loadStore();
+      classicHintRead();
       mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
       await store.revealHint("octocat", "classic", "web-robots-only");
       expect(mocks.upstashEval.mock.calls[0][2][9]).toBe("");
@@ -758,12 +936,14 @@ describe("hintGate", () => {
 
     it("maps the script's `closed` verdict to the same two messages, as forbidden", async () => {
       const store = await loadStore();
+      classicHintRead();
       mocks.upstashEval.mockResolvedValueOnce(["closed", "ended"]);
       expect(await store.revealHint("octocat", "classic", "web-robots-only")).toEqual({
         ok: false,
         forbidden: true,
         error: "Scoring has closed — the event has ended, so hints can no longer be bought",
       });
+      classicHintRead();
       mocks.upstashEval.mockResolvedValueOnce(["closed", "paused"]);
       expect(await store.revealHint("octocat", "classic", "web-robots-only")).toEqual({
         ok: false,
@@ -781,6 +961,7 @@ describe("hintGate", () => {
     it("revealHint words the two closures apart and charges nothing", async () => {
       const store = await loadStore();
       mocks.getAdminSettings.mockResolvedValue(settings({ paused: true, hintsMinSolves: 0, hintCost: 10 }));
+      classicHintRead();
       mocks.upstashPipeline.mockResolvedValueOnce([{ result: 0 }]); // SISMEMBER in the gate: not owned
       const paused = await store.revealHint("octocat", "classic", "web");
       expect(paused).toEqual({ ok: false, forbidden: true, error: "Scoring is paused right now — hints can't be bought until it resumes" });
@@ -792,6 +973,7 @@ describe("hintGate", () => {
           scoringEndsAt: new Date(Date.now() - 60_000).toISOString(),
         }),
       );
+      classicHintRead();
       mocks.upstashPipeline.mockResolvedValueOnce([{ result: 0 }]);
       const ended = await store.revealHint("octocat", "classic", "web");
       expect(ended).toEqual({ ok: false, forbidden: true, error: "Scoring has closed — the event has ended, so hints can no longer be bought" });
@@ -1141,6 +1323,7 @@ describe("getViewerHints", () => {
         dvwa: { "brute-low": "Brute hint." },
       },
       classic: {},
+      classicLevels: {},
       spent: 20,
       count: 2,
     });
@@ -1160,9 +1343,42 @@ describe("getViewerHints", () => {
     expect(result).toEqual({
       purchased: { "juice-shop": { "Challenge-5-Admin-Section": "Admin hint." } },
       classic: { "web-robots-only": "Look at robots.txt." },
+      classicLevels: { "web-robots-only": { 1: "Look at robots.txt." } },
       spent: 20,
       count: 2,
     });
+  });
+
+  it("maps a level-2 classic purchase into classicLevels, keeping classic level-1 only", async () => {
+    const store = await loadStore();
+    mocks.upstashPipeline
+      .mockResolvedValueOnce([{ result: ["classic/web-robots-only", "classic/web-robots-only#2"] }, { result: "15" }])
+      .mockResolvedValueOnce([{ result: "first rung" }, { result: "second rung" }]);
+    const result = await store.getViewerHints("octocat");
+    expect(result).toEqual({
+      purchased: {},
+      classic: { "web-robots-only": "first rung" },
+      classicLevels: { "web-robots-only": { 1: "first rung", 2: "second rung" } },
+      spent: 15,
+      count: 2,
+    });
+  });
+
+  it("keeps __proto__ purchases prototype-free so unowned viewers never inherit owned text", async () => {
+    const store = await loadStore();
+    mocks.upstashPipeline
+      .mockResolvedValueOnce([{ result: ["classic/__proto__", "classic/__proto__#2"] }, { result: "20" }])
+      .mockResolvedValueOnce([{ result: "secret rung 1" }, { result: "secret rung 2" }]);
+    const buyer = await store.getViewerHints("buyer");
+    expect(Object.getPrototypeOf(buyer.classicLevels)).toBeNull();
+    expect(Object.getPrototypeOf(buyer.classicLevels["__proto__"])).toBeNull();
+    expect(Object.hasOwn(Object.prototype, "1")).toBe(false);
+    expect(Object.hasOwn(Object.prototype, "2")).toBe(false);
+
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [] }, { result: null }]);
+    const otherViewer = await store.getViewerHints("other");
+    expect(Object.hasOwn(otherViewer.classicLevels, "__proto__")).toBe(false);
+    expect(otherViewer.classicLevels["__proto__"]).toBeUndefined();
   });
 
   it("still counts a purchase whose hint text was later deleted", async () => {
@@ -1171,7 +1387,7 @@ describe("getViewerHints", () => {
       .mockResolvedValueOnce([{ result: ["juice-shop/Challenge-Gone"] }, { result: "10" }])
       .mockResolvedValueOnce([{ result: null }]);
     const result = await store.getViewerHints("octocat");
-    expect(result).toEqual({ purchased: {}, classic: {}, spent: 10, count: 1 });
+    expect(result).toEqual({ purchased: {}, classic: {}, classicLevels: {}, spent: 10, count: 1 });
   });
 
   it("skips malformed members and unknown apps", async () => {
@@ -1181,7 +1397,7 @@ describe("getViewerHints", () => {
       { result: null },
     ]);
     const result = await store.getViewerHints("octocat");
-    expect(result).toEqual({ purchased: {}, classic: {}, spent: 0, count: 0 });
+    expect(result).toEqual({ purchased: {}, classic: {}, classicLevels: {}, spent: 0, count: 0 });
     expect(mocks.upstashPipeline).toHaveBeenCalledTimes(1);
   });
 
@@ -1190,6 +1406,7 @@ describe("getViewerHints", () => {
     expect(await store.getViewerHints("octocat")).toEqual({
       purchased: {},
       classic: {},
+      classicLevels: {},
       spent: 0,
       count: 0,
     });
@@ -1225,26 +1442,129 @@ describe("getHintPenalties", () => {
   });
 });
 
+describe("classic hint lookups never read the text hash", () => {
+  const textReads = new Set(["HGET", "HMGET", "HGETALL"]);
+
+  function expectNoTextRead(commands: (string | number)[][]) {
+    for (const [op, key] of commands) {
+      if (key === "ctf:classic:hints") expect(textReads.has(String(op))).toBe(false);
+    }
+  }
+
+  it("prices a reveal with HEXISTS and the cost hash alone", async () => {
+    const store = await loadStore();
+    classicHintRead(25);
+    mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 25]);
+    await store.revealHint("octocat", "classic", "web-robots-only");
+    const commands = mocks.upstashPipeline.mock.calls.flatMap(([batch]) => batch);
+    expect(commands).toContainEqual(["HEXISTS", "ctf:classic:hints", "web-robots-only"]);
+    expect(commands).toContainEqual(["HGET", "ctf:classic:hintcosts", "web-robots-only"]);
+    expectNoTextRead(commands);
+  });
+
+  // The price/existence gate runs before the charge script. If it cannot
+  // answer, the reveal closes: no eval, no charge, a retryable refusal.
+  it("fails closed when the price read rejects, without running the charge script", async () => {
+    const store = await loadStore();
+    mocks.upstashPipeline.mockRejectedValueOnce(new Error("NOAUTH"));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toEqual({
+        ok: false,
+        error: "Hint reveal failed. Try again",
+      });
+      expect(mocks.upstashEval).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("fails closed on a resolved per-command price-read error, without running the charge script", async () => {
+    const store = await loadStore();
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "WRONGTYPE" }, { result: null }]);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toEqual({
+        ok: false,
+        error: "Hint reveal failed. Try again",
+      });
+      expect(mocks.upstashEval).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("builds the ladder from presence and per-rung prices, stopping at the first gap", async () => {
+    const store = await loadStore();
+    const reads: { result?: unknown; error?: string }[] = [];
+    for (let level = 1; level <= 10; level += 1) {
+      reads.push({ result: level <= 3 ? 1 : 0 });
+      reads.push({ result: level <= 3 ? [String(level * 10)] : [null] });
+    }
+    mocks.upstashPipeline.mockResolvedValueOnce(reads);
+    await expect(store.getClassicHintLadder("web-robots-only", 5)).resolves.toEqual([
+      { level: 1, price: 10 },
+      { level: 2, price: 20 },
+      { level: 3, price: 30 },
+    ]);
+    const commands = mocks.upstashPipeline.mock.calls.flatMap(([batch]) => batch);
+    expectNoTextRead(commands);
+  });
+
+  it("falls back to the event-wide price when per-rung cost is unpriced, and preserves price 0", async () => {
+    const store = await loadStore();
+    const reads: { result?: unknown; error?: string }[] = [];
+    for (let level = 1; level <= 10; level += 1) {
+      reads.push({ result: level <= 2 ? 1 : 0 });
+      reads.push({ result: level === 1 ? [null] : level === 2 ? ["0"] : [null] });
+    }
+    mocks.upstashPipeline.mockResolvedValueOnce(reads);
+    await expect(store.getClassicHintLadder("web-robots-only", 15)).resolves.toEqual([
+      { level: 1, price: 15 },
+      { level: 2, price: 0 },
+    ]);
+  });
+});
+
 describe("the story lock on classic hints (#463)", () => {
   it("hands the script the prerequisite, the teammates' lock pairs and the team, and reports `locked` exactly as a missing hint", async () => {
     const store = await loadStore();
-    storyMocks.listStories.mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);
-    storyMocks.teamLockKeys.mockResolvedValueOnce({
+    storyMocks.listStories.mockResolvedValue([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);
+    storyMocks.getTeamClassicSolvedIds.mockResolvedValue(new Set(["recon"]));
+    storyMocks.teamLockKeys.mockResolvedValue({
       team: "red",
       keys: ["ctf:classic:solves:alice", "ctf:user:alice", "ctf:classic:solves:bob", "ctf:user:bob"],
     });
+    classicHintRead();
     mocks.upstashEval.mockResolvedValueOnce(["locked"]);
     const result = await store.revealHint("alice", "classic", "web");
     // No oracle (CodeRabbit #470): a locked step's hint is indistinguishable
     // from a challenge with no hint.
     expect(result).toEqual({ ok: false, missing: true, error: "No hint available for this challenge" });
     const [, keys, argv] = mocks.upstashEval.mock.calls.at(-1)!;
-    // After the four fixed keys, the score revision and the in-progress
-    // counter (KEYS[5..6], #553).
+    // After the six fixed reads, settings and the challenge records (#566),
+    // The ladder price hash and the per-purchase cost record, come the
+    // teammates' lock keys.
     expect(keys[7]).toBe("ctf:classic:challenges");
-    expect(keys.slice(8)).toEqual(["ctf:classic:solves:alice", "ctf:user:alice", "ctf:classic:solves:bob", "ctf:user:bob"]);
+    expect(keys[8]).toBe("ctf:classic:hintcosts");
+    expect(keys[9]).toBe("ctf:hints:cost:alice");
+    expect(keys.slice(10)).toEqual(["ctf:classic:solves:alice", "ctf:user:alice", "ctf:classic:solves:bob", "ctf:user:bob"]);
     expect(argv[6]).toBe("recon");
     expect(argv[10]).toBe("red");
+  });
+
+  it("refuses a story-locked challenge as missing before price or balance checks", async () => {
+    const store = await loadStore();
+    storyMocks.listStories.mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 0, spent: 0, net: 0, rev: "0" });
+    expect(await store.revealHint("alice", "classic", "web")).toEqual({
+      ok: false,
+      missing: true,
+      error: "No hint available for this challenge",
+    });
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+    expect(mocks.hintBalance).not.toHaveBeenCalled();
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
   });
 
   it("refuses (closed) when the stories cannot be read, without running the script", async () => {
@@ -1253,6 +1573,22 @@ describe("the story lock on classic hints (#463)", () => {
     mocks.upstashEval.mockClear();
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect((await store.revealHint("alice", "classic", "web")).ok).toBe(false);
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
+  });
+
+  it("re-resolves the story lock after the gate, before the script", async () => {
+    const store = await loadStore();
+    classicHintRead();
+    // The early check saw no story; by the post-gate read the organizer added
+    // one whose prerequisite this contestant has not solved.
+    storyMocks.listStories
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web-robots-only"] }]);
+    expect(await store.revealHint("alice", "classic", "web-robots-only")).toEqual({
+      ok: false,
+      missing: true,
+      error: "No hint available for this challenge",
+    });
     expect(mocks.upstashEval).not.toHaveBeenCalled();
   });
 });
@@ -1327,45 +1663,75 @@ describe("hint-store log redaction (#500)", () => {
 describe("hidden challenges", () => {
   it("asks the script to check visibility for a classic hint, and never for another target", async () => {
     const store = await loadStore();
+    classicHintRead();
     mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
     await store.revealHint("octocat", "classic", "web-robots-only");
-    expect(mocks.upstashEval.mock.calls[0][2][13]).toBe("1");
+    expect(mocks.upstashEval.mock.calls[0][2][13]).toBe("web-robots-only");
     mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
     await store.revealHint("octocat", "juice-shop", "Challenge-5-Admin-Section");
-    expect(mocks.upstashEval.mock.calls[1][2][13]).toBe("0");
+    expect(mocks.upstashEval.mock.calls[1][2][13]).toBe("");
   });
 
   it("checks visibility first in the script: before the lock, the hint read and every write, skipped on a preview", async () => {
     const { REVEAL_SCRIPT } = await loadStore();
-    const check = REVEAL_SCRIPT.indexOf("classicHidden(redis.call('HGET', KEYS[8], ARGV[1]))");
+    const check = REVEAL_SCRIPT.indexOf("if not rec or classicHidden(rec)");
     expect(check).toBeGreaterThan(-1);
-    expect(REVEAL_SCRIPT.slice(0, check)).toContain("ARGV[6] ~= '1' and ARGV[14] == '1'");
-    for (const later of ["for i = 9, #KEYS", "HEXISTS', KEYS[3]", "HGET', KEYS[3]", "SADD", "HINCRBY"]) {
+    const before = REVEAL_SCRIPT.slice(0, check);
+    expect(before).toContain("ARGV[6] ~= '1' and ARGV[14] and ARGV[14] ~= ''");
+    expect(before).toContain("redis.call('HGET', KEYS[8], ARGV[14])");
+    for (const later of ["for i = 11, #KEYS", "HEXISTS', KEYS[3]", "HGET', KEYS[3]", "SADD", "HINCRBY"]) {
       expect(check).toBeLessThan(REVEAL_SCRIPT.indexOf(later));
     }
   });
 
-  it("reports the script's refusal exactly as a missing hint", async () => {
+  it("requires a current challenge record at commit, not just the rung fields", async () => {
+    const { REVEAL_SCRIPT } = await loadStore();
+    // deleteChallenge removes the challenge record before the hint fields;
+    // the absent record must refuse the reveal like a hidden one.
+    expect(REVEAL_SCRIPT).toMatch(/local rec = redis\.call\('HGET', KEYS\[8\], ARGV\[14\]\)/);
+    expect(REVEAL_SCRIPT).toContain("if not rec or classicHidden(rec) then return {'missing'} end");
+    expect(REVEAL_SCRIPT.indexOf("if not rec or classicHidden(rec)")).toBeLessThan(
+      REVEAL_SCRIPT.indexOf("HEXISTS', KEYS[3]"),
+    );
+  });
+
+  it("refuses a hidden challenge as missing before price or balance checks, while previews still read it", async () => {
     const store = await loadStore();
     storyMocks.readChallengeRecords.mockResolvedValueOnce([
       { id: "web-robots-only", title: "w", category: "Web", description: "", points: 10, order: 0, enabled: false },
     ]);
-    mocks.upstashEval.mockResolvedValueOnce(["missing"]);
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 0, spent: 0, net: 0, rev: "0" });
     expect(await store.revealHint("octocat", "classic", "web-robots-only")).toEqual({
       ok: false,
       missing: true,
       error: "No hint available for this challenge",
     });
+    expect(mocks.upstashPipeline).not.toHaveBeenCalled();
+    expect(mocks.hintBalance).not.toHaveBeenCalled();
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
+
+    classicHintRead(7);
+    mocks.upstashEval.mockResolvedValueOnce(["preview", "secret", "0", "7"]);
+    expect(await store.revealHint("octocat", "classic", "web-robots-only", { dryRun: true })).toEqual({
+      ok: true,
+      hint: "secret",
+      alreadyOwned: false,
+      spent: 0,
+      cost: 7,
+      dryRun: true,
+    });
   });
 
   it("closes the story chain around a hidden step", async () => {
     const store = await loadStore();
-    storyMocks.listStories.mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web", "web-robots-only"] }]);
-    storyMocks.readChallengeRecords.mockResolvedValueOnce(
+    storyMocks.listStories.mockResolvedValue([{ id: "op", title: "Op", intro: "", steps: ["recon", "web", "web-robots-only"] }]);
+    storyMocks.readChallengeRecords.mockResolvedValue(
       ["recon", "web", "web-robots-only"].map((id) => ({
         id, title: id, category: "Web", description: "", points: 10, order: 0, ...(id === "web" ? { enabled: false } : {}),
       })),
     );
+    storyMocks.getTeamClassicSolvedIds.mockResolvedValue(new Set(["recon"]));
+    classicHintRead();
     mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
     await store.revealHint("octocat", "classic", "web-robots-only");
     expect(mocks.upstashEval.mock.calls.at(-1)![2][6]).toBe("recon");

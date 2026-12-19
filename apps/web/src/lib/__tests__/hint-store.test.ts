@@ -177,7 +177,7 @@ describe("revealHint", () => {
     const store = await loadStore();
     mocks.upstashEval.mockResolvedValueOnce(["owned", "Check the admin route.", "10"]);
     const result = await store.revealHint("octocat", "juice-shop", "Challenge-5-Admin-Section");
-    expect(result).toEqual({ ok: true, hint: "Check the admin route.", alreadyOwned: true, spent: 10, cost: 10, balance: 990 });
+    expect(result).toEqual({ ok: true, hint: "Check the admin route.", alreadyOwned: true, spent: 10, cost: 10 });
   });
 
   it("checks the hint exists and guards with SADD BEFORE charging (atomic)", async () => {
@@ -361,7 +361,8 @@ describe("revealHint", () => {
   // #553 (absorbing #550's deferred "resulting score"): the reveal reports the
   // contestant's net score AFTER the charge, from the same balance the gate
   // just read, so the page can say "your score is now N" without a second
-  // fold. An owned re-view charges nothing, so it reports the unchanged net.
+  // fold. An owned re-view charges nothing, but its balance is omitted: the
+  // script returns before the revision check, so the gate's gross may be stale.
   it("reports the net score from the spend the SCRIPT saw after the charge, not the gate's earlier read", async () => {
     const store = await loadStore();
     // The gate read net 40 (gross 50, spent 10). By the time the script ran,
@@ -373,12 +374,12 @@ describe("revealHint", () => {
     await expect(store.revealHint("octocat", "juice-shop", "Challenge-5-Admin-Section")).resolves.toMatchObject({
       balance: 20,
     });
-    // An owned re-view charges nothing; the script still reports the
-    // current total, and the net follows it.
+    // An owned re-view charges nothing, and omits a balance that the script's
+    // early return could leave stale.
     mocks.upstashEval.mockResolvedValueOnce(["owned", "text", "30"]);
-    await expect(store.revealHint("octocat", "juice-shop", "Challenge-5-Admin-Section")).resolves.toMatchObject({
-      balance: 20,
-    });
+    const owned = await store.revealHint("octocat", "juice-shop", "Challenge-5-Admin-Section");
+    expect(owned).toMatchObject({ alreadyOwned: true });
+    expect(owned).not.toHaveProperty("balance");
   });
 
   it("the script's spend total is the case-folded sum, taken before the SADD guard", async () => {
@@ -395,7 +396,7 @@ describe("revealHint", () => {
     expect(script.slice(hgetall)).toMatch(/string\.lower/);
   });
 
-  it("re-views an owned hint for free when the balance no longer covers the price, reporting the clamped net", async () => {
+  it("re-views an owned hint for free when the balance no longer covers the price, omitting the balance", async () => {
     const store = await loadStore();
     mocks.hintBalance.mockResolvedValue({ gross: 0, spent: 10, net: -10 });
     mocks.upstashPipeline.mockResolvedValueOnce([{ result: 1 }]); // SISMEMBER: owned
@@ -406,7 +407,6 @@ describe("revealHint", () => {
       alreadyOwned: true,
       spent: 10,
       cost: 10,
-      balance: 0,
     });
   });
 

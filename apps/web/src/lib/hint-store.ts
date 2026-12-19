@@ -820,8 +820,10 @@ async function attemptReveal(
     // The resulting score (#553): the gate's gross less the spend total the
     // SCRIPT saw after this reveal (post-charge, case-folded) — not the gate's
     // own earlier read, which a parallel reveal may have outdated. Clamped
-    // like the board. Absent when no balance was read (a free hint).
-    const balance = gate.balance ? Math.max(0, gate.balance.gross - (Number(spent) || 0)) : undefined;
+    // like the board. Absent when no balance was read (a free hint), and for
+    // an owned re-view: the script returns before its revision check, so the
+    // gate's gross may already be stale.
+    const balance = gate.balance && !alreadyOwned ? Math.max(0, gate.balance.gross - (Number(spent) || 0)) : undefined;
     return {
       ok: true,
       hint,

@@ -1,0 +1,1 @@
+- **Fixed: the points left after a hint purchase read as a score (#948).** The acknowledgement under a revealed hint printed a balance of 1 as "1 pts left" and a balance of 1250 as "1250 pts left". It now reads "1 pt left" and "1,250 pts left", grouped the way the leaderboard and profile print a score. Nothing to change on the box.

@@ -26,7 +26,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { HintTarget } from "@/lib/hint-store";
-import { hintConfirmCopy, hintPriceTag, hintRepricedCopy } from "@/lib/hint-defaults";
+import { hintBalanceTag, hintConfirmCopy, hintPriceTag, hintRepricedCopy } from "@/lib/hint-defaults";
 
 export default function HintRevealButton({
   app,
@@ -160,7 +160,7 @@ export default function HintRevealButton({
         {shown}
         {chargedCost !== null && (
           <span className="mt-1 block text-xs text-[#d4a017]/70">
-            {hintPriceTag(chargedCost)} spent{balance !== null && <> · {balance} pts left</>}
+            {hintPriceTag(chargedCost)} spent{balance !== null && <> · {hintBalanceTag(balance)}</>}
           </span>
         )}
       </p>

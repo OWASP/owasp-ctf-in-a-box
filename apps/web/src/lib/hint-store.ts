@@ -516,7 +516,11 @@ export async function hintGate(
       console.error("hint gate: balance lookup failed:", errorLabel(err));
       return { allowed: false, reason: "unavailable" };
     }
-    if (balance.net < price) {
+    // An explicit rung price is re-checked by REVEAL_SCRIPT against the live
+    // price, which can move between this read and the charge; refusing here
+    // would use the earlier figure. The event-price path keeps this gate
+    // because the script receives no confirmed rung price for it.
+    if (balance.net < price && opts.cost === undefined) {
       const key = opts.ownedKey ?? (opts.id ? `${target}/${opts.id}` : null);
       if (key && (await ownsPurchase(login, key))) return { allowed: true, balance };
       return { allowed: false, reason: "insufficient", needed: price, have: Math.max(0, balance.net) };

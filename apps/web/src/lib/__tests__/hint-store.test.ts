@@ -679,17 +679,33 @@ describe("revealHint", () => {
     expect(mocks.upstashEval).toHaveBeenCalledOnce();
   });
 
-  it("still gates on an explicit rung price over a lower live event price", async () => {
+  it("lets the script refuse an explicit rung the contestant cannot afford", async () => {
     const store = await loadStore();
     mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 5 });
     classicHintRead(7);
     mocks.hintBalance.mockResolvedValueOnce({ gross: 6, spent: 0, net: 6, rev: "0" });
+    mocks.upstashEval.mockResolvedValueOnce(["insufficient", "", 0, 7]);
     await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toEqual({
       ok: false,
       forbidden: true,
       error: "Not enough points: this hint costs 7 and you have 6",
     });
-    expect(mocks.upstashEval).not.toHaveBeenCalled();
+    expect(mocks.upstashEval).toHaveBeenCalledOnce();
+  });
+
+  it("does not refuse an explicit rung from the earlier price when the live one was lowered", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 5 });
+    // The request read the rung at 10; the script's live read sees 5. The
+    // short balance must reach the script rather than be refused at 10.
+    classicHintRead(10);
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 6, spent: 0, net: 6, rev: "0" });
+    mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 5, "5"]);
+    await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toMatchObject({
+      ok: true,
+      cost: 5,
+    });
+    expect(mocks.upstashEval).toHaveBeenCalledOnce();
   });
 
   it("refuses a stale confirmed quote as repriced, charging nothing", async () => {

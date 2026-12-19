@@ -187,11 +187,14 @@ export function isHintTarget(value: string): value is HintTarget {
 // Exported for the live suite only.
 export const REVEAL_SCRIPT = `
 ${CLASSIC_HIDDEN_LUA}
--- Visibility comes first: a hidden Jeopardy challenge's hint is refused like
--- an unknown one, before the lock, the text or any write. The admin preview
--- (dry run) skips it, like the lock.
-if ARGV[6] ~= '1' and ARGV[14] and ARGV[14] ~= '' and classicHidden(redis.call('HGET', KEYS[8], ARGV[14])) then
-  return {'missing'}
+-- Visibility comes first: a hint is refused like an unknown one when the
+-- challenge record is gone or hidden, before the lock, the text or any write.
+-- A deletion pipeline removes the record before the hint fields, so the
+-- record must still exist at commit; a preview (dry run) skips this, like
+-- the lock.
+if ARGV[6] ~= '1' and ARGV[14] and ARGV[14] ~= '' then
+  local rec = redis.call('HGET', KEYS[8], ARGV[14])
+  if not rec or classicHidden(rec) then return {'missing'} end
 end
 -- The story lock (#463) comes next: a locked step's hint is never read.
 if ARGV[6] ~= '1' and ARGV[7] and ARGV[7] ~= '' then
@@ -257,14 +260,16 @@ end
 if price > 0 and tonumber(ARGV[4]) == 0 and (not ARGV[8] or ARGV[8] == '') then
   return {'repriced', '', spent, price}
 end
--- The gross in ARGV[8] was folded under the score revision in ARGV[9]. A
--- score-lowering operation on ANY app task bumps KEYS[5] before its first
--- write and after its last, and holds KEYS[6] up in between; if the revision
--- has moved, or an operation is running, that gross may be too high — refuse
--- before reading the spend or charging, and let the caller re-read and retry.
-if ARGV[9] and ARGV[9] ~= '' then
-  if (tonumber(redis.call('GET', KEYS[6]) or '0') or 0) > 0 then return {'stale'} end
-  if (redis.call('GET', KEYS[5]) or '0') ~= ARGV[9] then return {'stale'} end
+-- A score-lowering operation on ANY app task bumps KEYS[5] before its first
+-- write and after its last, and holds KEYS[6] up in between. An operation
+-- running NOW refuses every purchase, even a free one (no gross or revision
+-- to compare), so a reveal cannot interleave with a reset's multi-step
+-- cleanup. When ARGV[8] carries a gross folded under ARGV[9], a moved
+-- revision also refuses it. Refuse before reading the spend or charging, and
+-- let the caller re-read and retry.
+if (tonumber(redis.call('GET', KEYS[6]) or '0') or 0) > 0 then return {'stale'} end
+if ARGV[9] and ARGV[9] ~= '' and (redis.call('GET', KEYS[5]) or '0') ~= ARGV[9] then
+  return {'stale'}
 end
 -- Ordered ladder: level N exists only after N-1 was bought. The
 -- previous key is the legacy bare key for level 2 and the canonical key

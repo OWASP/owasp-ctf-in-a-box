@@ -346,6 +346,16 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       // The current revision, but an operation in progress: still refused.
       await pipeline([["SET", lowering, "1"]]);
       expect(await revealWithRev("5")).toEqual(["stale"]);
+      // A free purchase carries no gross or revision, yet must still refuse
+      // while an operation is rewriting the state it would write.
+      await pipeline([["DEL", set, spent, at]]);
+      expect(
+        await upstashEval(
+          REVEAL_SCRIPT,
+          [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
+          ["web", "classic/web", "alice", 0, "2026-10-01T00:00:00Z", "0", "", "", "", ""],
+        ),
+      ).toEqual(["stale"]);
       const [s1, sp1] = await pipeline([["SCARD", set], ["HGET", spent, "alice"]]);
       expect(s1.result).toBe(0);
       expect(sp1.result).toBeNull();

@@ -526,6 +526,22 @@ describe("revealHint", () => {
     expect(mocks.upstashEval.mock.calls[1][2][8]).toBe("8");
   });
 
+  it("refuses a free purchase while a score-lowering operation is running", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 0 });
+    mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 0]);
+    await store.revealHint("octocat", "juice-shop", "Challenge-5-Admin-Section");
+    const [script, , args] = mocks.upstashEval.mock.calls[0];
+    expect(args[7]).toBe("");
+    expect(args[8]).toBe("");
+    // The in-progress counter is checked unconditionally, not only when a
+    // revision accompanies a gross: a free rung still writes state a reset
+    // may be deleting.
+    const guard = "if (tonumber(redis.call('GET', KEYS[6]) or '0') or 0) > 0 then return {'stale'} end";
+    expect(script).toContain(guard);
+    expect(script.indexOf(guard)).toBeLessThan(script.indexOf("SADD"));
+  });
+
   it("gives up without charging when the second attempt is stale too", async () => {
     const store = await loadStore();
     mocks.upstashEval.mockResolvedValue(["stale"]);
@@ -1635,12 +1651,25 @@ describe("hidden challenges", () => {
 
   it("checks visibility first in the script: before the lock, the hint read and every write, skipped on a preview", async () => {
     const { REVEAL_SCRIPT } = await loadStore();
-    const check = REVEAL_SCRIPT.indexOf("classicHidden(redis.call('HGET', KEYS[8], ARGV[14]))");
+    const check = REVEAL_SCRIPT.indexOf("if not rec or classicHidden(rec)");
     expect(check).toBeGreaterThan(-1);
-    expect(REVEAL_SCRIPT.slice(0, check)).toContain("ARGV[6] ~= '1' and ARGV[14] and ARGV[14] ~= ''");
+    const before = REVEAL_SCRIPT.slice(0, check);
+    expect(before).toContain("ARGV[6] ~= '1' and ARGV[14] and ARGV[14] ~= ''");
+    expect(before).toContain("redis.call('HGET', KEYS[8], ARGV[14])");
     for (const later of ["for i = 11, #KEYS", "HEXISTS', KEYS[3]", "HGET', KEYS[3]", "SADD", "HINCRBY"]) {
       expect(check).toBeLessThan(REVEAL_SCRIPT.indexOf(later));
     }
+  });
+
+  it("requires a current challenge record at commit, not just the rung fields", async () => {
+    const { REVEAL_SCRIPT } = await loadStore();
+    // deleteChallenge removes the challenge record before the hint fields;
+    // the absent record must refuse the reveal like a hidden one.
+    expect(REVEAL_SCRIPT).toMatch(/local rec = redis\.call\('HGET', KEYS\[8\], ARGV\[14\]\)/);
+    expect(REVEAL_SCRIPT).toContain("if not rec or classicHidden(rec) then return {'missing'} end");
+    expect(REVEAL_SCRIPT.indexOf("if not rec or classicHidden(rec)")).toBeLessThan(
+      REVEAL_SCRIPT.indexOf("HEXISTS', KEYS[3]"),
+    );
   });
 
   it("refuses a hidden challenge as missing before price or balance checks, while previews still read it", async () => {

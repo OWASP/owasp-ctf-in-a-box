@@ -81,6 +81,11 @@ describe("GET /api/hints and a hidden challenge", () => {
     const open = await (await GET(req())).json();
     expect(open.classic).toEqual({ next: "next-hint" });
     expect(open.classicLevels).toEqual({ next: { 2: "next-rung-two" } });
+    // A solved step stays open when its prerequisite is later unsolved.
+    m.solved = new Set(["next"]);
+    const solvedStep = await (await GET(req())).json();
+    expect(solvedStep.classic).toEqual({ next: "next-hint" });
+    expect(solvedStep.classicLevels).toEqual({ next: { 2: "next-rung-two" } });
   });
 
   it("returns no Jeopardy text when the challenges cannot be read", async () => {

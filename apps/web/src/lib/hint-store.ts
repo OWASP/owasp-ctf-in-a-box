@@ -174,6 +174,8 @@ export function isHintTarget(value: string): value is HintTarget {
 //       charges it; a blank one falls through to KEYS[7] `hintCost`.
 //       [16]=the previous rung's purchase key ("" for level 1). Level N is
 //       buyable only once N-1 is in KEYS[1], so the ladder cannot be skipped.
+//       [17]="1" when this viewer already solved the challenge: a solved story
+//       step stays open even if its prerequisite is now unsolved.
 //
 // THE PRICE is resolved here, most specific first: the rung's cost-hash
 // field ([15]), then the settings hash's `hintCost` (KEYS[7]), then the
@@ -197,8 +199,9 @@ if ARGV[6] ~= '1' and ARGV[14] and ARGV[14] ~= '' then
   local rec = redis.call('HGET', KEYS[8], ARGV[14])
   if not rec or classicHidden(rec) then return {'missing'} end
 end
--- The story lock (#463) comes next: a locked step's hint is never read.
-if ARGV[6] ~= '1' and ARGV[7] and ARGV[7] ~= '' then
+-- The story lock (#463) comes next: a locked step's hint is never read. A
+-- step this viewer already solved is never locked (matching isLocked).
+if ARGV[6] ~= '1' and ARGV[7] and ARGV[7] ~= '' and ARGV[17] ~= '1' then
 ${storyLockLua(11, 7, 11)}
   if not open then return {'locked'} end
 end
@@ -543,9 +546,9 @@ export async function hintGate(
   return { allowed: true };
 }
 
-type ClassicLock = { prereq: string; lockKeys: string[]; lockTeam: string };
+type ClassicLock = { prereq: string; lockKeys: string[]; lockTeam: string; selfSolved: boolean };
 
-const NO_CLASSIC_LOCK: ClassicLock = { prereq: "", lockKeys: [], lockTeam: "" };
+const NO_CLASSIC_LOCK: ClassicLock = { prereq: "", lockKeys: [], lockTeam: "", selfSolved: false };
 
 /** Resolves classic visibility and story-lock state before `classicHintPrice`
  *  and `hintGate` run, so hidden, story-locked, and unknown ids all answer
@@ -565,10 +568,11 @@ async function resolveClassicAccess(
     const pos = storyPositions(stories, visible).get(id);
     if (!pos?.prereq) return { ok: true, lock: NO_CLASSIC_LOCK };
     const [solved, lock] = await Promise.all([getTeamClassicSolvedIds(login), teamLockKeys(login)]);
-    if (!solved.has(pos.prereq)) {
+    const selfSolved = solved.has(id);
+    if (!selfSolved && !solved.has(pos.prereq)) {
       return { ok: false, result: { ok: false, missing: true, error: "No hint available for this challenge" } };
     }
-    return { ok: true, lock: { prereq: pos.prereq, lockKeys: lock.keys, lockTeam: lock.team } };
+    return { ok: true, lock: { prereq: pos.prereq, lockKeys: lock.keys, lockTeam: lock.team, selfSolved } };
   } catch (err) {
     console.error("Hint reveal: story lock lookup failed (failing closed):", errorLabel(err));
     return { ok: false, result: { ok: false, error: "Hint reveal failed. Try again" } };
@@ -716,7 +720,7 @@ async function attemptReveal(
     attemptLock = access.lock;
   }
 
-  const { prereq, lockKeys, lockTeam } = attemptLock;
+  const { prereq, lockKeys, lockTeam, selfSolved } = attemptLock;
 
   const field = target === "classic" ? hintField(id, level) : id;
   const previous = level > 1 ? hintPurchaseKey(target, id, level - 1) : "";
@@ -772,9 +776,11 @@ async function attemptReveal(
         // ARGV[14]: check the Jeopardy challenge's visibility (the challenge id, or "" for non-classic).
         target === "classic" ? id : "",
         // ARGV[15]: the rung's cost-hash field, "" for targets without
-        // per-hint prices; ARGV[16]: the previous rung, "" for level 1.
+        // per-hint prices; ARGV[16]: the previous rung, "" for level 1;
+        // ARGV[17]: this viewer already solved the challenge.
         costField,
         previous,
+        selfSolved ? "1" : "0",
       ],
     );
   } catch (err) {

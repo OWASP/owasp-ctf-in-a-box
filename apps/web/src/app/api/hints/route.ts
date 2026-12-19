@@ -27,7 +27,9 @@ async function visibleClassicHints(
     const solved = needsSolved ? await getTeamClassicSolvedIds(playerId) : new Set<string>();
     const allowed = new Set([...visible].filter((id) => {
       const prereq = positions.get(id)?.prereq;
-      return !prereq || solved.has(prereq);
+      // A solved step stays open even if its prerequisite is now unsolved,
+      // matching the challenge page's isLocked exception.
+      return solved.has(id) || !prereq || solved.has(prereq);
     }));
     return {
       classic: Object.fromEntries(Object.entries(texts).filter(([id]) => allowed.has(id))),

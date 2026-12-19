@@ -1569,6 +1569,19 @@ describe("the story lock on classic hints (#463)", () => {
     expect(argv[10]).toBe("red");
   });
 
+  it("keeps a solved story step open when its prerequisite is unsolved", async () => {
+    const store = await loadStore();
+    storyMocks.listStories.mockResolvedValue([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);
+    storyMocks.getTeamClassicSolvedIds.mockResolvedValue(new Set(["web"]));
+    storyMocks.teamLockKeys.mockResolvedValue({ team: "red", keys: [] });
+    classicHintRead();
+    mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
+    await expect(store.revealHint("alice", "classic", "web")).resolves.toMatchObject({ ok: true });
+    const [, , argv] = mocks.upstashEval.mock.calls.at(-1)!;
+    expect(argv[6]).toBe("recon");
+    expect(argv[16]).toBe("1");
+  });
+
   it("refuses a story-locked challenge as missing before price or balance checks", async () => {
     const store = await loadStore();
     storyMocks.listStories.mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);

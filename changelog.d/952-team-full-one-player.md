@@ -1,0 +1,1 @@
+- **Fixed: a full team with a cap of 1 reads "1 player", not "1 players" (#952).** With **Players per team** set to 1, a player joining a full team read "Team is full (1 players max)", and an admin adding one from Support read "… is full (1 players)". Both now say "1 player"; larger caps read as before. Nothing to change on the box.

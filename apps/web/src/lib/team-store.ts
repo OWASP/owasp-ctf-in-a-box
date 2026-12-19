@@ -3,7 +3,7 @@ import { randomInt } from "node:crypto";
 import { cookies } from "next/headers";
 import { assertPipelineOk, parseScanPage, upstashEval, upstashPipeline } from "@/lib/upstash";
 import { logActivity } from "@/lib/activity-log";
-import { TEAM_MAX_MEMBERS } from "@/lib/team-limits";
+import { TEAM_MAX_MEMBERS, playersLabel } from "@/lib/team-limits";
 import { ADMIN_SETTINGS_KEY, outsideWindow } from "@/lib/admin-store";
 import { errorLabel } from "@/lib/error-label";
 import { joinCodeKey, membersKey, TEAM_NAMES_KEY, teamKey, userKey } from "@/lib/team-keys";
@@ -609,7 +609,7 @@ export async function joinTeam(playerId: string, code: string): Promise<TeamActi
   }
   if (verdict === "already-on-team") return { ok: false, error: "Leave your current team before joining another" };
   if (verdict === "not-found") return { ok: false, error: "That team no longer exists" };
-  if (verdict === "full") return { ok: false, error: `Team is full (${maxMembers} players max)` };
+  if (verdict === "full") return { ok: false, error: `Team is full (${playersLabel(maxMembers)} max)` };
   if (verdict !== "ok") return { ok: false, error: "Team update failed. Try again" };
   await logActivity("team-join", playerId, slug);
   return { ok: true, team: slug };

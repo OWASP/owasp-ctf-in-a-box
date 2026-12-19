@@ -282,4 +282,12 @@ describe("ChallengeDetail solve count", () => {
       /teams? solved/,
     );
   });
+
+  it("groups thousands in the points badge", () => {
+    const html = renderToStaticMarkup(
+      <ChallengeDetail challenge={{ ...web, points: 1500 }} authenticated submitPath="/api/classic/submit" />,
+    );
+    expect(html).toMatch(/>1,500 pts(?!\w)/);
+    expect(html).not.toContain("1500");
+  });
 });

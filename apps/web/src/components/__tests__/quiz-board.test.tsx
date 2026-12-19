@@ -52,6 +52,15 @@ const multiChoiceQuestion: QuizQuestionView = {
 };
 
 describe("QuizBoard", () => {
+  it("words a 1-point question in the singular and groups a large one", () => {
+    const html = renderToStaticMarkup(
+      <QuizBoard questions={[{ ...singleChoiceQuestion, points: 1 }, { ...multiChoiceQuestion, points: 1500 }]} maxAttempts={3} authenticated />,
+    );
+    expect(html).toMatch(/>1 pt(?!s)/);
+    expect(html).toMatch(/>1,500 pts(?!\w)/);
+    expect(html).not.toMatch(/>1 pts<|1500/);
+  });
+
   it("renders each question's prompt, points, and choices", () => {
     const html = renderToStaticMarkup(<QuizBoard questions={[singleChoiceQuestion]} maxAttempts={3} authenticated />);
     expect(html).toMatch(/Which HTTP header mitigates clickjacking\?/);

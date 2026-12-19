@@ -46,4 +46,11 @@ describe("StoryLanes first blood", () => {
     const html = renderToStaticMarkup(<StoryLanes stories={[{ ...lane, steps: [{ ...open, firstBlood: null }] }]} basePath="/flags" />);
     expect(html).not.toMatch(/first blood/i);
   });
+
+  it("words a 1-point step in the singular, on screen and in its accessible name", () => {
+    const html = renderToStaticMarkup(<StoryLanes stories={[{ ...lane, steps: [{ ...open, points: 1 }] }]} basePath="/flags" />);
+    expect(html).toMatch(/>1 pt(?!s)/);
+    expect(html).toContain("Recon, 1 point");
+    expect(html).not.toMatch(/1 pts|1 points/);
+  });
 });

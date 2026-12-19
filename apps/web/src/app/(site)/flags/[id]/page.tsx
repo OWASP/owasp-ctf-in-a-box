@@ -48,6 +48,7 @@ import { getResolvedModules } from "@/lib/resolved-modules";
 import { redirectIfTeamless } from "@/lib/require-team";
 import TeamlessNotice from "@/components/teamless-notice";
 import { hintPriceTag } from "@/lib/hint-defaults";
+import { pointsPhrase } from "@/lib/points-label";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   // #464/#463: metadata renders on its own path (a flight response can carry
@@ -72,7 +73,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
     title: challenge.title,
     // The description is challenge CONTENT (may carry markdown, links, the
     // organizer's phrasing) — the meta description stays a neutral frame.
-    description: `${challenge.category} · ${challenge.points} points.`,
+    description: `${challenge.category} · ${pointsPhrase(challenge.points)}.`,
   };
 }
 

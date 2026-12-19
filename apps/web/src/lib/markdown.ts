@@ -51,15 +51,72 @@ export function safeHref(raw: string): string | null {
   }
 }
 
-/** Inline pass. Ordered so `code` wins over emphasis — backticks in markdown
- *  suppress other markup inside them, and a payload written as `` `**x**` ``
- *  must render literally. */
+/** One code span or link, masked out of the emphasis pass as `ATOM`. */
+const CODE_RE = /^`([^`]+)`/;
+// The destination allows one level of balanced parentheses, as CommonMark
+// does, so `Salt_(cryptography)` stays inside the URL instead of ending it.
+// Each alternative starts on a different character, so the match stays linear
+// on hostile input.
+const LINK_RE = /^\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\)/;
+
+/** Stands in for one code span or link while emphasis is matched. A private-use
+ *  character: not `*`, not whitespace, so a span next to a marker counts as
+ *  the non-space text the flanking rule asks for. */
+const ATOM = "\uE000";
+
+function buildLink(label: string, rawHref: string): MdInline | null {
+  const href = safeHref(rawHref);
+  // No href we will link to: keep the LABEL as text. Dropping it would
+  // silently delete organizer copy over a link problem.
+  if (!href) return label ? { kind: "text", text: label } : null;
+  return { kind: "link", href, children: parseInline(label) };
+}
+
+/** Inline pass, in two steps.
+ *
+ *  First, every code span and link is built and replaced by one `ATOM`, left
+ *  to right, so whichever opens first wins. Code and links bind tighter than
+ *  emphasis, as in CommonMark: a `*` inside `` `x*y` `` or a link label is
+ *  never an emphasis marker, and an emphasis match can never cut a span in
+ *  two. A literal `ATOM` in the source is masked too, as plain text, so every
+ *  `ATOM` in the masked string maps to exactly one entry in `atoms`.
+ *
+ *  Then emphasis is matched on the masked string, and each `ATOM` is put back
+ *  in order. Every builder below reads its groups left to right, so the
+ *  shared cursor hands each `ATOM` its own node. */
 function parseInline(src: string): MdInline[] {
+  const atoms: (MdInline | null)[] = [];
+  let masked = "";
+  for (let i = 0; i < src.length; ) {
+    const rest = src.slice(i);
+    const code = rest[0] === "`" ? CODE_RE.exec(rest) : null;
+    const link = !code && rest[0] === "[" ? LINK_RE.exec(rest) : null;
+    if (code) {
+      atoms.push({ kind: "code", text: code[1] });
+      i += code[0].length;
+    } else if (link) {
+      atoms.push(buildLink(link[1], link[2]));
+      i += link[0].length;
+    } else if (rest[0] === ATOM) {
+      atoms.push({ kind: "text", text: ATOM });
+      i += 1;
+    } else {
+      masked += rest[0];
+      i += 1;
+      continue;
+    }
+    masked += ATOM;
+  }
+  const cursor = { next: 0 };
+  return parseEmphasis(masked, atoms, cursor);
+}
+
+function parseEmphasis(src: string, atoms: (MdInline | null)[], cursor: { next: number }): MdInline[] {
   const out: MdInline[] = [];
   let rest = src;
+  const inner = (s: string) => parseEmphasis(s, atoms, cursor);
 
-  const PATTERNS: { re: RegExp; build: (m: RegExpExecArray) => MdInline | null }[] = [
-    { re: /^`([^`]+)`/, build: (m) => ({ kind: "code", text: m[1] }) },
+  const PATTERNS: { re: RegExp; build: (m: RegExpExecArray) => MdInline }[] = [
     // Emphasis needs non-space text right inside both markers, as CommonMark
     // asks of an opening and closing `*`, so `p * q * r` and `2 ** 8 ** 2`
     // keep their asterisks instead of italicising or bolding the middle term.
@@ -71,40 +128,28 @@ function parseInline(src: string): MdInline[] {
     // which run first: `**bold *italic***` closes the italic and then the
     // bold, and `***bold** italic*` opens the italic and then the bold. The
     // general patterns would take the first `**` of the run and leave the
-    // inner marker as literal text. Their text runs hold no `*`, so each
-    // boundary is fixed and the match stays linear.
+    // inner marker as literal text. The bold text before a closing run may
+    // hold whole `*...*` spans (`**a *b* and *c***`), and the italic text
+    // after an opening run whole `**...**` spans, each alternative again
+    // starting on its own character.
     {
-      re: /^\*\*(?!\s)([^*]*)\*(?![\s*])([^*]*?)(?<!\s)\*\*\*/,
-      build: (m) => ({
-        kind: "strong",
-        children: [...parseInline(m[1]), { kind: "em", children: parseInline(m[2]) }],
-      }),
+      re: /^\*\*(?!\s)((?:[^*]|\*[^*\s](?:[^*]*[^*\s])?\*(?!\*))*?)\*(?![\s*])([^*]*?)(?<!\s)\*\*\*/,
+      build: (m) => {
+        const bold = inner(m[1]);
+        return { kind: "strong", children: [...bold, { kind: "em", children: inner(m[2]) }] };
+      },
     },
     {
-      re: /^\*\*\*(?![\s*])([^*]+?)(?<!\s)\*\*([^*]*?)(?<!\s)\*(?!\*)/,
-      build: (m) => ({
-        kind: "em",
-        children: [{ kind: "strong", children: parseInline(m[1]) }, ...parseInline(m[2])],
-      }),
+      re: /^\*\*\*(?![\s*])([^*]+?)(?<!\s)\*\*((?:[^*]|\*\*[^*\s](?:[^*]*[^*\s])?\*\*)*?)(?<!\s)\*(?!\*)/,
+      build: (m) => {
+        const bold = inner(m[1]);
+        return { kind: "em", children: [{ kind: "strong", children: bold }, ...inner(m[2])] };
+      },
     },
-    { re: /^\*\*(?!\s)((?:[^*]|\*(?!\*))+?)(?<!\s)\*\*/, build: (m) => ({ kind: "strong", children: parseInline(m[1]) }) },
+    { re: /^\*\*(?!\s)((?:[^*]|\*(?!\*))+?)(?<!\s)\*\*/, build: (m) => ({ kind: "strong", children: inner(m[1]) }) },
     {
       re: /^\*(?![\s*])((?:[^*]|\*\*[^*\s](?:[^*]*[^*\s])?\*\*)+)(?<!\s)\*/,
-      build: (m) => ({ kind: "em", children: parseInline(m[1]) }),
-    },
-    {
-      // The destination allows one level of balanced parentheses, as
-      // CommonMark does, so `Salt_(cryptography)` stays inside the URL
-      // instead of ending it. Each alternative starts on a different
-      // character, so the match stays linear on hostile input.
-      re: /^\[([^\]]*)\]\(((?:[^()]|\([^()]*\))*)\)/,
-      build: (m) => {
-        const href = safeHref(m[2]);
-        // No href we will link to: keep the LABEL as text. Dropping it would
-        // silently delete organizer copy over a link problem.
-        if (!href) return m[1] ? { kind: "text", text: m[1] } : null;
-        return { kind: "link", href, children: parseInline(m[1]) };
-      },
+      build: (m) => ({ kind: "em", children: inner(m[1]) }),
     },
   ];
 
@@ -117,13 +162,19 @@ function parseInline(src: string): MdInline[] {
   };
 
   while (rest.length > 0) {
+    if (rest[0] === ATOM) {
+      flush();
+      const node = atoms[cursor.next++];
+      if (node) out.push(node);
+      rest = rest.slice(1);
+      continue;
+    }
     let matched = false;
     for (const { re, build } of PATTERNS) {
       const m = re.exec(rest);
       if (!m) continue;
       flush();
-      const node = build(m);
-      if (node) out.push(node);
+      out.push(build(m));
       rest = rest.slice(m[0].length);
       matched = true;
       break;

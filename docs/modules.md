@@ -471,7 +471,8 @@ third module isn't mistaken for a fully general n-module platform:
   the whole classic board (categories are display groupings, not progress
   domains). Bundles carry the ladder as version 5's `hints` list; a v1-v4
   bundle's single `hint` string imports as rung 1, and a one-rung ladder at
-  the event-wide price exports back as a v4 `hint` string so older boxes can
+  the event-wide price exports as the legacy `hint` string, with the bundle
+  version selected from the remaining fields (v2-v4) so older boxes can
   import it.
 
 This section remains the contract a *new* module (forensics, api-security,

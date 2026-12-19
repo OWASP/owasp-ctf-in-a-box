@@ -285,7 +285,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     ].map(k);
     await pipeline([["HSET", hints, "web", "look at the cookie"], ["HSET", bob, "team", "t", "joinedAt", "2026-09-30T00:00:00.000Z"]]);
     const reveal = () =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, teammate, bob], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "", "", "", "t"]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, teammate, bob], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "100", "0", "", "t"]);
 
     expect(await reveal()).toEqual(["locked"]);
     const [s1, sp1] = await pipeline([["SCARD", set], ["HGET", spent, "alice"]]);
@@ -430,6 +430,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
         ["HSET", hints, "web#2", "rung two"],
         ["HSET", costs, "web", "5"],
         ["HSET", costs, "web#2", "7"],
+        ["HSET", recs, "web", JSON.stringify({ id: "web", title: "Web", points: 10 })],
         ["SET", rev, "0"],
       ]);
       // ARGV[4] is the fallback price (10); ARGV[12] the confirmed quote;
@@ -438,7 +439,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
         upstashEval(
           REVEAL_SCRIPT,
           [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
-          [field, purchase, "alice", 10, "2026-10-01T00:00:00Z", "0", "", "100", "0", "", "", confirmed, "", "0", field, previous],
+          [field, purchase, "alice", 10, "2026-10-01T00:00:00Z", "0", "", "100", "0", "", "", confirmed, "", "web", field, previous],
         );
       // Level 2 before level 1: refused, no text, nothing charged.
       expect(await call("web#2", "classic/web#2", "classic/web", "7")).toEqual(["order", "", 0]);
@@ -469,7 +470,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const k = (n: string) => `ctf-test:hint-window:${RUN}:${n}`;
     const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
     const call = (endsAtMs: string) =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "", "", endsAtMs]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "100", "0", endsAtMs]);
     try {
       await pipeline([["HSET", hints, "web", "the text"]]);
       // Scheduled end a minute ago: ended, nothing written.
@@ -503,7 +504,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const k = (n: string) => `ctf-test:hint-quote:${RUN}:${n}`;
     const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
     const call = (quoted: string) =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 25, "2026-10-01T00:00:00Z", "0", "", "", "", "", "", quoted]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 25, "2026-10-01T00:00:00Z", "0", "", "100", "0", "", "", quoted]);
     try {
       await pipeline([["HSET", hints, "web", "the text"]]);
       expect(await call("10")).toEqual(["repriced", "", 0, 25]);
@@ -531,7 +532,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-live-price:${RUN}:${n}`;
     const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
-    const call = (quoted: string, gross = "", fallback = "") =>
+    const call = (quoted: string, gross = "100", fallback = "") =>
       upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", gross, gross ? "0" : "", "", "", quoted, fallback]);
     try {
       await pipeline([["HSET", hints, "web", "the text"], ["HSET", cfg, "hintCost", "25"]]);
@@ -545,7 +546,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       expect(sp.result).toBe("25");
       // No price in the hash: the default stands in, then the caller's figure.
       await pipeline([["DEL", set, spent], ["HDEL", cfg, "hintCost"]]);
-      expect(await call("", "", "7")).toEqual(["charged", "the text", 7, 7]);
+      expect(await call("", "100", "7")).toEqual(["charged", "the text", 7, 7]);
       await pipeline([["DEL", set, spent]]);
       expect(await call("")).toEqual(["charged", "the text", 10, 10]);
     } finally {
@@ -654,7 +655,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const k = (n: string) => `ctf-test:hint-release:${RUN}:${n}`;
     const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
     const call = () =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "", "", "", "", "", "", "web"]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "100", "0", "", "", "", "", "web"]);
     const record = (releaseAtMs: number) =>
       JSON.stringify({ id: "web", title: "Web", points: 10, enabled: false, releaseAt: new Date(releaseAtMs).toISOString(), releaseAtMs });
     try {

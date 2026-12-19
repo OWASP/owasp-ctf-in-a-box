@@ -161,8 +161,9 @@ export function isHintTarget(value: string): value is HintTarget {
 //       A purchase is charged that price or not at all: a quote that differs
 //       from the live price (an organizer repriced hints after the page
 //       rendered) is answered `repriced` with the live price, before any
-//       write and without the text. An owned hint is exempt (a re-view
-//       charges nothing).
+//       write and without the text. A later rung (ARGV[16] non-empty) also
+//       requires a quote — no legacy client knows a ladder. An owned hint is
+//       exempt (a re-view charges nothing).
 //       [13]=the default hint cost, "" to fall back to [4].
 //       [14]="1" when [1] is a Jeopardy challenge: its record in KEYS[8] is
 //       read and a HIDDEN challenge's hint is refused as `missing`, the same
@@ -239,6 +240,10 @@ end
 if redis.call('SISMEMBER', KEYS[1], ARGV[2]) == 1 then
   return {'owned', redis.call('HGET', KEYS[3], ARGV[1]), spent}
 end
+-- The live event-wide switch: an organizer can disable hints after the gate
+-- passed. An owned re-view above is free; a new purchase must not charge.
+-- Absent is the configured default (on), so only an explicit '0' refuses.
+if redis.call('HGET', KEYS[7], 'hintsEnabled') == '0' then return {'disabled'} end
 -- Scoring window (#566), enforced at the charge boundary: the gate's own
 -- check was a separate round-trip, so a reveal that passed it just before
 -- the scheduled end (or the freeze) could still charge after it. Redis's
@@ -251,6 +256,11 @@ if ARGV[10] and ARGV[10] ~= '' then
 end
 if redis.call('HGET', KEYS[7], 'paused') == '1' then return {'closed', 'paused'} end
 -- The price on the contestant's confirm button: charge it or nothing.
+-- A later rung requires the quote (zero is valid); older level-1 clients
+-- still omit it. An owned re-view returned above before this check.
+if ARGV[16] and ARGV[16] ~= '' and (not ARGV[12] or ARGV[12] == '') then
+  return {'repriced', '', spent, price}
+end
 if ARGV[12] and ARGV[12] ~= '' and tonumber(ARGV[12]) ~= price then
   return {'repriced', '', spent, price}
 end
@@ -279,7 +289,7 @@ end
 if ARGV[16] and ARGV[16] ~= '' and redis.call('SISMEMBER', KEYS[1], ARGV[16]) == 0 then
   return {'order', '', spent}
 end
-if ARGV[8] and ARGV[8] ~= '' and tonumber(ARGV[8]) - spent < price then
+if price > 0 and ARGV[8] and ARGV[8] ~= '' and tonumber(ARGV[8]) - spent < price then
   return {'insufficient', '', spent, price}
 end
 -- Every check that can refuse has passed: only now is the text read.
@@ -806,6 +816,7 @@ async function attemptReveal(
   if (status === "closed") {
     return { ok: false, forbidden: true, error: hint === "ended" ? HINTS_ENDED_MESSAGE : HINTS_PAUSED_MESSAGE };
   }
+  if (status === "disabled") return { ok: false, error: "Hints are not enabled" };
   // The script's own re-check lost a race to a parallel purchase (ARGV[8]):
   // the same refusal the gate gives, from the spend the script actually saw.
   if (status === "insufficient") {

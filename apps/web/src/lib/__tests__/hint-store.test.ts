@@ -558,6 +558,22 @@ describe("revealHint", () => {
     expect(mocks.upstashEval).toHaveBeenCalledTimes(2);
   });
 
+  it("enforces the live hint switch, later-rung quote and zero-price exemption in Lua", async () => {
+    const { REVEAL_SCRIPT } = await loadStore();
+    expect(REVEAL_SCRIPT).toContain("if redis.call('HGET', KEYS[7], 'hintsEnabled') == '0' then return {'disabled'} end");
+    expect(REVEAL_SCRIPT).toContain("if ARGV[16] and ARGV[16] ~= '' and (not ARGV[12] or ARGV[12] == '') then");
+    expect(REVEAL_SCRIPT).toContain("if price > 0 and ARGV[8] and ARGV[8] ~= '' and tonumber(ARGV[8]) - spent < price then");
+  });
+
+  it("maps the script's disabled verdict to Hints are not enabled", async () => {
+    const store = await loadStore();
+    mocks.upstashEval.mockResolvedValueOnce(["disabled"]);
+    await expect(store.revealHint("octocat", "juice-shop", "Challenge-5-Admin-Section")).resolves.toEqual({
+      ok: false,
+      error: "Hints are not enabled",
+    });
+  });
+
   it("hands the script no gross when hints are free, so it skips the balance check", async () => {
     const store = await loadStore();
     mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 0 });

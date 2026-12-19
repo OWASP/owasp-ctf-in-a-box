@@ -158,9 +158,8 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       alreadyOwned: true,
       spent: COST,
       cost: COST,
-      // A re-view charges nothing: the script reports the same total as the
-      // charge did, so the net is unchanged from after the purchase.
-      balance: BALANCE.gross - COST,
+      // Owned re-views return before the script's revision check, so no
+      // balance is reported.
     });
     const [spent] = await pipeline([["HGET", "ctf:hints:spent", PLAYER]]);
     expect(Number(spent.result)).toBe(COST);
@@ -450,7 +449,8 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       expect(await call("web", "classic/web", "", "5")).toEqual(["charged", "rung one", 5, 5]);
       const [cost] = await pipeline([["HGET", costrec, "classic/web"]]);
       expect(cost.result).toBe("5");
-      // Predecessor owned: level 2 orders and charges its own price.
+      // Predecessor owned: level 2 requires a quote, then charges its own price.
+      expect(await call("web#2", "classic/web#2", "classic/web", "")).toEqual(["repriced", "", 5, 7]);
       expect(await call("web#2", "classic/web#2", "classic/web", "7")).toEqual(["charged", "rung two", 12, 7]);
       const [spentNow] = await pipeline([["HGET", spent, "alice"]]);
       expect(Number(spentNow.result)).toBe(12);
@@ -486,8 +486,11 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       // An owned hint is exempt even then — a re-view charges nothing.
       await pipeline([["SADD", set, "classic/web"]]);
       expect(await call(String(Date.now() - 60_000))).toEqual(["owned", "the text", 0]);
-      // Freeze off, end an hour ahead, not owned: charges as before.
-      await pipeline([["DEL", set], ["HSET", cfg, "paused", "0"]]);
+      // Freeze off, end an hour ahead, not owned: the live hints switch can
+      // still refuse; absent it uses the default (on) and charges.
+      await pipeline([["DEL", set], ["HSET", cfg, "paused", "0"], ["HSET", cfg, "hintsEnabled", "0"]]);
+      expect(await call(String(Date.now() + 3_600_000))).toEqual(["disabled"]);
+      await pipeline([["HDEL", cfg, "hintsEnabled"]]);
       expect(await call(String(Date.now() + 3_600_000))).toEqual(["charged", "the text", 10, 10]);
     } finally {
       await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
@@ -575,6 +578,27 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       // Still free in the hash: the free path charges 0, as before.
       await pipeline([["HSET", cfg, "hintCost", "0"]]);
       expect(await call("0")).toEqual(["charged", "the text", 0, 0]);
+    } finally {
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
+    }
+  });
+
+  it("REVEAL_SCRIPT skips affordability when the live price is zero", async () => {
+    const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
+    const { upstashEval } = await import("@/lib/upstash");
+    const k = (n: string) => `ctf-test:hint-zero-live:${RUN}:${n}`;
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
+    const call = () =>
+      upstashEval(
+        REVEAL_SCRIPT,
+        [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
+        ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "10", "0", "", "", "0", "0", "web", ""],
+      );
+    try {
+      await pipeline([["HSET", hints, "web", "the text"], ["HSET", spent, "alice", "15"], ["HSET", cfg, "hintCost", "0"]]);
+      // The earlier gross (10) is below current spend (15), but the live
+      // rung is free, so affordability must not refuse it.
+      expect(await call()).toEqual(["charged", "the text", 15, 0]);
     } finally {
       await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
     }

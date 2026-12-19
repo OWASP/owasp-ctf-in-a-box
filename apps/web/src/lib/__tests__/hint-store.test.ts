@@ -646,6 +646,36 @@ describe("revealHint", () => {
     expect(args[15]).toBe("classic/web-robots-only"); // the previous rung
   });
 
+  it("judges a rung without an explicit price by the live event price at the gate", async () => {
+    const store = await loadStore();
+    // The page/config read sees 10, the gate's own read sees the organizer's
+    // lowered 5. The rung has no price of its own, so affordability must use 5.
+    mocks.getAdminSettings
+      .mockResolvedValueOnce({ ...BASE_SETTINGS, hintCost: 10 })
+      .mockResolvedValueOnce({ ...BASE_SETTINGS, hintCost: 5 });
+    classicHintRead();
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 7, spent: 0, net: 7, rev: "0" });
+    mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 5, "5"]);
+    await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toMatchObject({
+      ok: true,
+      cost: 5,
+    });
+    expect(mocks.upstashEval).toHaveBeenCalledOnce();
+  });
+
+  it("still gates on an explicit rung price over a lower live event price", async () => {
+    const store = await loadStore();
+    mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 5 });
+    classicHintRead(7);
+    mocks.hintBalance.mockResolvedValueOnce({ gross: 6, spent: 0, net: 6, rev: "0" });
+    await expect(store.revealHint("octocat", "classic", "web-robots-only")).resolves.toEqual({
+      ok: false,
+      forbidden: true,
+      error: "Not enough points: this hint costs 7 and you have 6",
+    });
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
+  });
+
   it("refuses a stale confirmed quote as repriced, charging nothing", async () => {
     const store = await loadStore();
     mocks.getAdminSettings.mockResolvedValue({ ...BASE_SETTINGS, hintCost: 10 });
@@ -1504,6 +1534,23 @@ describe("the story lock on classic hints (#463)", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect((await store.revealHint("alice", "classic", "web")).ok).toBe(false);
     expect(mocks.upstashEval).not.toHaveBeenCalled();
+  });
+
+  it("re-resolves the story lock on a stale-score retry", async () => {
+    const store = await loadStore();
+    classicHintRead();
+    // First attempt saw no story; by the retry the organizer added one whose
+    // prerequisite this contestant has not solved.
+    storyMocks.listStories
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web-robots-only"] }]);
+    mocks.upstashEval.mockResolvedValueOnce(["stale"]);
+    expect(await store.revealHint("alice", "classic", "web-robots-only")).toEqual({
+      ok: false,
+      missing: true,
+      error: "No hint available for this challenge",
+    });
+    expect(mocks.upstashEval).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -391,7 +391,7 @@ async function classicHintPrice(
   id: string,
   level: number,
   fallback: number,
-): Promise<{ present: boolean; price: number }> {
+): Promise<{ present: boolean; price: number; explicit: boolean }> {
   const field = hintField(id, level);
   // Presence is a FIELD check: the text is the protected thing and this runs
   // before the purchase checks, so it must never be read here. Fails CLOSED:
@@ -404,12 +404,10 @@ async function classicHintPrice(
   ]);
   if (existsRes.error !== undefined) throw new Error(existsRes.error);
   if (costRes.error !== undefined) throw new Error(costRes.error);
-  if (Number(existsRes.result) !== 1) return { present: false, price: fallback };
+  if (Number(existsRes.result) !== 1) return { present: false, price: fallback, explicit: false };
   const raw = Number(costRes.result);
-  return {
-    present: true,
-    price: typeof costRes.result === "string" && Number.isInteger(raw) && raw >= 0 ? raw : fallback,
-  };
+  const explicit = typeof costRes.result === "string" && Number.isInteger(raw) && raw >= 0;
+  return { present: true, price: explicit ? raw : fallback, explicit };
 }
 
 /** Decides whether `login` may buy a hint on `app` right now. Every gate is
@@ -584,6 +582,12 @@ export async function revealHint(
   }
 
   let price = cost;
+  // Only an explicit rung price is authoritative enough to override the gate's
+  // own fresh settings read. A rung without one falls back to the event price,
+  // and passing the earlier read here would freeze affordability at a price
+  // the organizer may have since lowered. The script resolves the live price
+  // itself for the charge; the gate must judge the same one.
+  let gateCost: number | undefined;
   let classicLock: ClassicLock = NO_CLASSIC_LOCK;
   if (target === "classic") {
     if (!dryRun) {
@@ -591,7 +595,7 @@ export async function revealHint(
       if (!access.ok) return access.result;
       classicLock = access.lock;
     }
-    let resolved: { present: boolean; price: number };
+    let resolved: { present: boolean; price: number; explicit: boolean };
     try {
       resolved = await classicHintPrice(id, level, cost);
     } catch (err) {
@@ -602,6 +606,7 @@ export async function revealHint(
       return { ok: false, missing: true, error: "No hint available for this challenge" };
     }
     price = resolved.price;
+    if (resolved.explicit) gateCost = resolved.price;
   }
   // The scheduled end as the script will compare it (#566): epoch ms, or
   // null when none is set / it does not parse (no end = no end, as
@@ -614,7 +619,7 @@ export async function revealHint(
   // the gate's fold and the charge): the second attempt folds afresh under
   // the new revision. Twice stale is an event in the middle of a reset — tell
   // the contestant to try again rather than spin.
-  return attemptReveal(login, target, id, level, price, dryRun, endsAtMs, quoted, classicLock, false);
+  return attemptReveal(login, target, id, level, price, gateCost, dryRun, endsAtMs, quoted, classicLock, false);
 }
 
 /** The refusal for a purchase whose confirmed price is no longer the price:
@@ -635,6 +640,7 @@ async function attemptReveal(
   id: string,
   level: number,
   price: number,
+  gateCost: number | undefined,
   dryRun: boolean,
   endsAtMs: number | null,
   quoted: string,
@@ -642,10 +648,18 @@ async function attemptReveal(
   retried: boolean,
 ): Promise<RevealResult> {
   const purchase = hintPurchaseKey(target, id, level);
+  // A retry re-resolves the story lock: an organizer who added a prerequisite
+  // between attempts must not be bypassed by the earlier attempt's decision.
+  let attemptLock = classicLock;
+  if (retried && target === "classic" && !dryRun) {
+    const access = await resolveClassicAccess(login, id);
+    if (!access.ok) return access.result;
+    attemptLock = access.lock;
+  }
   // Gate BEFORE the charge script. Enforced here (not just in the route) so
   // every caller goes through it — the UI hides locked hints, but the API is
   // the boundary that actually decides.
-  const gate = await hintGate(login, target, { dryRun, cost: price, ownedKey: purchase });
+  const gate = await hintGate(login, target, { dryRun, cost: gateCost, ownedKey: purchase });
   if (!gate.allowed) {
     // #566/#567: a closed event, worded apart — a pause is temporary, the
     // end is final — and `forbidden` so the route answers 403 like a submit.
@@ -678,7 +692,7 @@ async function attemptReveal(
     return { ok: false, error: "Hints are not enabled" };
   }
 
-  const { prereq, lockKeys, lockTeam } = classicLock;
+  const { prereq, lockKeys, lockTeam } = attemptLock;
 
   const field = target === "classic" ? hintField(id, level) : id;
   const previous = level > 1 ? hintPurchaseKey(target, id, level - 1) : "";
@@ -759,7 +773,7 @@ async function attemptReveal(
   // the gross may be too high. Fold again under the new revision, once.
   if (status === "stale") {
     if (!retried) {
-      return attemptReveal(login, target, id, level, price, dryRun, endsAtMs, quoted, classicLock, true);
+      return attemptReveal(login, target, id, level, price, gateCost, dryRun, endsAtMs, quoted, classicLock, true);
     }
     return { ok: false, error: "Your score changed while buying this hint. Try again" };
   }

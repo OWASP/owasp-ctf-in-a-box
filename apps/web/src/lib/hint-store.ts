@@ -659,14 +659,7 @@ async function attemptReveal(
   retried: boolean,
 ): Promise<RevealResult> {
   const purchase = hintPurchaseKey(target, id, level);
-  // A retry re-resolves the story lock: an organizer who added a prerequisite
-  // between attempts must not be bypassed by the earlier attempt's decision.
   let attemptLock = classicLock;
-  if (retried && target === "classic" && !dryRun) {
-    const access = await resolveClassicAccess(login, id);
-    if (!access.ok) return access.result;
-    attemptLock = access.lock;
-  }
   // Gate BEFORE the charge script. Enforced here (not just in the route) so
   // every caller goes through it — the UI hides locked hints, but the API is
   // the boundary that actually decides.
@@ -701,6 +694,16 @@ async function attemptReveal(
       return { ok: false, error: "Couldn't check your score right now. Try again" };
     }
     return { ok: false, error: "Hints are not enabled" };
+  }
+
+  // The early access check before the gate prevents existence and price
+  // disclosure, but the gate's round trips leave a window for a story edit.
+  // Re-read after the gate, immediately before the script, so the prerequisite
+  // sent to Lua is current; a retry therefore re-resolves too.
+  if (target === "classic" && !dryRun) {
+    const access = await resolveClassicAccess(login, id);
+    if (!access.ok) return access.result;
+    attemptLock = access.lock;
   }
 
   const { prereq, lockKeys, lockTeam } = attemptLock;

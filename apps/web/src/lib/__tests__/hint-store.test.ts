@@ -1529,9 +1529,9 @@ describe("classic hint lookups never read the text hash", () => {
 describe("the story lock on classic hints (#463)", () => {
   it("hands the script the prerequisite, the teammates' lock pairs and the team, and reports `locked` exactly as a missing hint", async () => {
     const store = await loadStore();
-    storyMocks.listStories.mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);
-    storyMocks.getTeamClassicSolvedIds.mockResolvedValueOnce(new Set(["recon"]));
-    storyMocks.teamLockKeys.mockResolvedValueOnce({
+    storyMocks.listStories.mockResolvedValue([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);
+    storyMocks.getTeamClassicSolvedIds.mockResolvedValue(new Set(["recon"]));
+    storyMocks.teamLockKeys.mockResolvedValue({
       team: "red",
       keys: ["ctf:classic:solves:alice", "ctf:user:alice", "ctf:classic:solves:bob", "ctf:user:bob"],
     });
@@ -1576,21 +1576,20 @@ describe("the story lock on classic hints (#463)", () => {
     expect(mocks.upstashEval).not.toHaveBeenCalled();
   });
 
-  it("re-resolves the story lock on a stale-score retry", async () => {
+  it("re-resolves the story lock after the gate, before the script", async () => {
     const store = await loadStore();
     classicHintRead();
-    // First attempt saw no story; by the retry the organizer added one whose
-    // prerequisite this contestant has not solved.
+    // The early check saw no story; by the post-gate read the organizer added
+    // one whose prerequisite this contestant has not solved.
     storyMocks.listStories
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web-robots-only"] }]);
-    mocks.upstashEval.mockResolvedValueOnce(["stale"]);
     expect(await store.revealHint("alice", "classic", "web-robots-only")).toEqual({
       ok: false,
       missing: true,
       error: "No hint available for this challenge",
     });
-    expect(mocks.upstashEval).toHaveBeenCalledTimes(1);
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
   });
 });
 
@@ -1725,13 +1724,13 @@ describe("hidden challenges", () => {
 
   it("closes the story chain around a hidden step", async () => {
     const store = await loadStore();
-    storyMocks.listStories.mockResolvedValueOnce([{ id: "op", title: "Op", intro: "", steps: ["recon", "web", "web-robots-only"] }]);
-    storyMocks.readChallengeRecords.mockResolvedValueOnce(
+    storyMocks.listStories.mockResolvedValue([{ id: "op", title: "Op", intro: "", steps: ["recon", "web", "web-robots-only"] }]);
+    storyMocks.readChallengeRecords.mockResolvedValue(
       ["recon", "web", "web-robots-only"].map((id) => ({
         id, title: id, category: "Web", description: "", points: 10, order: 0, ...(id === "web" ? { enabled: false } : {}),
       })),
     );
-    storyMocks.getTeamClassicSolvedIds.mockResolvedValueOnce(new Set(["recon"]));
+    storyMocks.getTeamClassicSolvedIds.mockResolvedValue(new Set(["recon"]));
     classicHintRead();
     mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
     await store.revealHint("octocat", "classic", "web-robots-only");

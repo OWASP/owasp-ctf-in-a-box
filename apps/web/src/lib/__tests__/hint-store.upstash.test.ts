@@ -595,7 +595,12 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
         ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "10", "0", "", "", "0", "0", "web", ""],
       );
     try {
-      await pipeline([["HSET", hints, "web", "the text"], ["HSET", spent, "alice", "15"], ["HSET", cfg, "hintCost", "0"]]);
+      await pipeline([
+        ["HSET", hints, "web", "the text"],
+        ["HSET", spent, "alice", "15"],
+        ["HSET", cfg, "hintCost", "0"],
+        ["HSET", recs, "web", JSON.stringify({ id: "web", title: "Web", points: 10 })],
+      ]);
       // The earlier gross (10) is below current spend (15), but the live
       // rung is free, so affordability must not refuse it.
       expect(await call()).toEqual(["charged", "the text", 15, 0]);

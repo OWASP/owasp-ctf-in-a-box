@@ -193,10 +193,40 @@ describe("parseMarkdown", () => {
   // Code spans and links bind tighter than emphasis: a `*` inside one is
   // never an emphasis marker, so no match can cut the span in two.
   it("keeps a code span whole when it holds an asterisk next to a *** run", () => {
-    const [para] = parseMarkdown("***bold** `x*y`");
-    const children = para.kind === "paragraph" ? para.children : [];
-    expect(children.at(-1)).toEqual({ kind: "code", text: "x*y" });
-    expect(JSON.stringify(children)).not.toContain("`");
+    expect(parseMarkdown("***bold** `x*y`")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "text", text: "*" },
+          { kind: "strong", children: [{ kind: "text", text: "bold" }] },
+          { kind: "text", text: " " },
+          { kind: "code", text: "x*y" },
+        ],
+      },
+    ]);
+  });
+
+  it("leaves the first star of an unclosed *** run outside the bold", () => {
+    expect(parseMarkdown("***bold**")).toEqual([
+      {
+        kind: "paragraph",
+        children: [{ kind: "text", text: "*" }, { kind: "strong", children: [{ kind: "text", text: "bold" }] }],
+      },
+    ]);
+  });
+
+  it("still opens bold on a whole italic span", () => {
+    expect(parseMarkdown("***a* b**")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "strong",
+            children: [{ kind: "em", children: [{ kind: "text", text: "a" }] }, { kind: "text", text: " b" }],
+          },
+        ],
+      },
+    ]);
   });
 
   it("keeps a link whole when its label holds an asterisk inside a *** run", () => {

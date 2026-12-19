@@ -146,7 +146,13 @@ function parseEmphasis(src: string, atoms: (MdInline | null)[], cursor: { next: 
         return { kind: "em", children: [{ kind: "strong", children: bold }, ...inner(m[2])] };
       },
     },
-    { re: /^\*\*(?!\s)((?:[^*]|\*(?!\*))+?)(?<!\s)\*\*/, build: (m) => ({ kind: "strong", children: inner(m[1]) }) },
+    // Bold text may open with `*` only when that `*` starts a whole italic
+    // span (`***a* b**`). Otherwise the first `*` of a `***` run is left over,
+    // as in `***bold**`: it stays literal text before the bold, not inside it.
+    {
+      re: /^\*\*(?!\s)(?!\*(?![^*\s](?:[^*]*[^*\s])?\*(?!\*)))((?:[^*]|\*(?!\*))+?)(?<!\s)\*\*/,
+      build: (m) => ({ kind: "strong", children: inner(m[1]) }),
+    },
     {
       re: /^\*(?![\s*])((?:[^*]|\*\*[^*\s](?:[^*]*[^*\s])?\*\*)+)(?<!\s)\*/,
       build: (m) => ({ kind: "em", children: inner(m[1]) }),

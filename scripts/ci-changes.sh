@@ -78,7 +78,9 @@ emit() {
 #   to the values next.config.ts sends, and the app job runs `caddy validate`.
 # - The vendored rubric catalogues are here because apps-catalogue.test.ts
 #   pins apps.ts's static fallback counts to them.
-emit app '^apps/web/|^caddy/|^setup/targets\.tsv$|^scripts/acceptance-app\.sh|^test/fixtures/((scoring-)?window|pause-interval)-corpus\.json$|^test/fixtures/v1-fingerprints\.json$|^test/fixtures/secure-dev-targets-corpus\.json$|^scorer/rubric\.owasp/[^/]+/tests/challenges/catalogue\.[^/]+\.json$'"$CI"
+# - scripts/lib/acceptance-lib.sh is here because acceptance-app.sh, which
+#   only this job runs, sources it.
+emit app '^apps/web/|^caddy/|^setup/targets\.tsv$|^scripts/acceptance-app\.sh|^scripts/lib/acceptance-lib\.sh$|^test/fixtures/((scoring-)?window|pause-interval)-corpus\.json$|^test/fixtures/v1-fingerprints\.json$|^test/fixtures/secure-dev-targets-corpus\.json$|^scorer/rubric\.owasp/[^/]+/tests/challenges/catalogue\.[^/]+\.json$'"$CI"
 
 # scorer
 # sync/src/parse.js rides the scorer filter: acceptance-scorer.sh imports the

@@ -75,6 +75,7 @@ replaces.** Rough `us-east-1` on-demand, per month, at the defaults:
 | ElastiCache `cache.t4g.micro` × 2 (primary + replica) | 24 |
 | KMS key for the event's secrets | 1 |
 | CloudWatch Logs, ECR storage | a few |
+| Route 53 health check + alarm, only with `alert_email` | a few |
 | **total** | **~135–150** |
 | *the EC2 box this replaced (t3.medium + EBS)* | *~35* |
 
@@ -92,6 +93,15 @@ need to. A CPU/memory pair Fargate does not run is refused at plan, and
 `srh_desired_count` cannot go below 2. `scorer_desired_count = 2` keeps
 scoring up while a scorer task is replaced; sync always runs one task, since
 it is the single poller.
+
+**Uptime alarm.** Set `alert_email` and the module adds a Route 53 health
+check on `https://<domain>/health/deep` (it must answer `"status":"ok"`,
+checked every 30 s) and a CloudWatch alarm that e-mails that address through
+SNS after 2 minutes of failures, and again on recovery. The alarm and the
+topic live in `us-east-1` whatever `region` is, because that is the only
+region with Route 53 health-check metrics. AWS e-mails a confirmation link
+first: follow it before the event, or no alert arrives. `terraform output
+uptime_alarm` names what was made.
 
 Turn the dials if that is too much: `app_desired_count = 1` (loses zero-downtime
 deploys), `cache_replica_count = 0` (loses automatic failover, single-AZ). What

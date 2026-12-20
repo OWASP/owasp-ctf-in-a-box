@@ -1616,3 +1616,153 @@ run "without_behind_cloudflare_the_task_names_no_origin_secret" {
     error_message = "Without behind_cloudflare the app task must not name CLOUDFLARE_ORIGIN_SECRET (a missing SSM parameter stops the task)."
   }
 }
+
+
+// --- uptime alarm (#593) -----------------------------------------------------
+//
+// Off unless alert_email is set. When set, the check must be the one the first
+// event built by hand (HTTPS string match on /health/deep through the public
+// name, SNI on), and the alarm and topic must be in us-east-1, the only region
+// with Route 53 health-check metrics, whatever the stack's region is.
+
+run "no_alert_email_creates_no_alarm" {
+  command = plan
+
+  assert {
+    condition = (
+      length(aws_route53_health_check.deep) == 0 &&
+      length(aws_sns_topic.alerts) == 0 &&
+      length(aws_sns_topic_subscription.alert_email) == 0 &&
+      length(aws_cloudwatch_metric_alarm.uptime) == 0
+    )
+    error_message = "Without alert_email the module must create no health check, topic, subscription or alarm."
+  }
+
+  assert {
+    condition     = output.uptime_alarm == null
+    error_message = "uptime_alarm must be null when no alarm is created."
+  }
+}
+
+run "alert_email_builds_the_deep_health_check" {
+  command = plan
+
+  variables {
+    alert_email = "ops@example.org"
+  }
+
+  assert {
+    condition = (
+      aws_route53_health_check.deep[0].fqdn == "ctf.example.org" &&
+      aws_route53_health_check.deep[0].port == 443 &&
+      aws_route53_health_check.deep[0].type == "HTTPS_STR_MATCH" &&
+      aws_route53_health_check.deep[0].resource_path == "/health/deep" &&
+      aws_route53_health_check.deep[0].enable_sni
+    )
+    error_message = "The health check must request https://<domain>/health/deep with SNI."
+  }
+
+  assert {
+    condition     = aws_route53_health_check.deep[0].search_string == "\"status\":\"ok\""
+    error_message = "The health check must pass only on \"status\":\"ok\", the body /health/deep gives when every dependency is up."
+  }
+
+  assert {
+    condition = (
+      aws_route53_health_check.deep[0].request_interval == 30 &&
+      aws_route53_health_check.deep[0].failure_threshold == 3
+    )
+    error_message = "The health check must poll every 30 s and fail after 3 misses."
+  }
+}
+
+run "the_alarm_reads_the_check_in_us_east_1_and_mails_both_ways" {
+  command = plan
+
+  // The image refs must be this region's ECR registry (variables.tf).
+  variables {
+    region       = "eu-west-1"
+    alert_email  = "ops@example.org"
+    app_image    = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/owasp-ctf-app:v1"
+    scorer_image = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/owasp-ctf-scorer:mirror-0123456789ab"
+    sync_image   = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/owasp-ctf-sync:0123456789ab"
+  }
+
+  // The check's id and the topic's ARN are only known after apply; pin them at
+  // plan so the wiring between the three resources can be asserted.
+  override_resource {
+    target          = aws_route53_health_check.deep[0]
+    override_during = plan
+    values = {
+      id = "abcdef01-2345-6789-abcd-ef0123456789"
+    }
+  }
+
+  override_resource {
+    target          = aws_sns_topic.alerts[0]
+    override_during = plan
+    values = {
+      arn = "arn:aws:sns:us-east-1:123456789012:owasp-ctf-alerts"
+    }
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.uptime[0].region == "us-east-1" &&
+      aws_sns_topic.alerts[0].region == "us-east-1" &&
+      aws_sns_topic_subscription.alert_email[0].region == "us-east-1"
+    )
+    error_message = "Route 53 health-check metrics exist only in us-east-1, so the alarm, topic and subscription must be there even when region is eu-west-1."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.uptime[0].namespace == "AWS/Route53" &&
+      aws_cloudwatch_metric_alarm.uptime[0].metric_name == "HealthCheckStatus" &&
+      aws_cloudwatch_metric_alarm.uptime[0].dimensions["HealthCheckId"] == aws_route53_health_check.deep[0].id
+    )
+    error_message = "The alarm must watch this stack's health check."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.uptime[0].statistic == "Minimum" &&
+      aws_cloudwatch_metric_alarm.uptime[0].period == 60 &&
+      aws_cloudwatch_metric_alarm.uptime[0].evaluation_periods == 2 &&
+      aws_cloudwatch_metric_alarm.uptime[0].comparison_operator == "LessThanThreshold" &&
+      aws_cloudwatch_metric_alarm.uptime[0].threshold == 1
+    )
+    error_message = "The alarm must fire after 2 minutes with the check below healthy."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.uptime[0].treat_missing_data == "breaching"
+    error_message = "A check that stopped reporting must count as down, not as healthy."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.uptime[0].alarm_actions == toset([aws_sns_topic.alerts[0].arn]) &&
+      aws_cloudwatch_metric_alarm.uptime[0].ok_actions == toset([aws_sns_topic.alerts[0].arn])
+    )
+    error_message = "The alarm must notify the topic when it fires and when it recovers."
+  }
+
+  assert {
+    condition = (
+      aws_sns_topic_subscription.alert_email[0].protocol == "email" &&
+      aws_sns_topic_subscription.alert_email[0].endpoint == "ops@example.org"
+    )
+    error_message = "The topic must e-mail alert_email."
+  }
+}
+
+run "an_alert_email_that_is_not_one_address_is_refused_at_plan" {
+  command = plan
+
+  variables {
+    alert_email = "ops@example.org, oncall@example.org"
+  }
+
+  expect_failures = [var.alert_email]
+}

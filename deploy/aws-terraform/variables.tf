@@ -378,6 +378,17 @@ variable "cache_snapshot_retention_days" {
   }
 }
 
+variable "alert_email" {
+  description = "Where uptime alerts go. Empty (the default) creates no alarm. Set, it adds a Route 53 health check on https://<domain>/health/deep and a CloudWatch alarm in us-east-1 that e-mails this address through SNS when the check has failed for 2 minutes, and again when it recovers. AWS first e-mails a confirmation link; nothing is delivered until it is followed."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.alert_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.alert_email))
+    error_message = "alert_email must be one e-mail address (name@example.org), or empty for no alarm."
+  }
+}
+
 variable "log_retention_days" {
   description = "CloudWatch Logs retention for every service."
   type        = number

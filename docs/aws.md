@@ -274,6 +274,13 @@ Every command below uses these names:
   [docs/hosting.md](hosting.md#monitoring) describes. It is the one check
   that sees a dead dependency, because every read in the app fails open.
   The ALB checks only `/health`, which is liveness and never reads Redis.
+  Setting `alert_email` makes the module build that monitor: a Route 53
+  health check and a CloudWatch alarm that e-mails you (see
+  [the module README](../deploy/aws-terraform/README.md#what-it-costs)).
+  Follow the confirmation link AWS e-mails before the event. If you built
+  the alarm by hand for an earlier event (tagged
+  `ManagedBy=cli-not-terraform`), delete the hand-built health check,
+  alarm and topic once the module's are in place, so you are not paged twice.
 - **There is no per-IP rate limit in front of the ALB.** The Fly box gets
   one from the Cloudflare rule in
   [docs/hosting.md](hosting.md#cloudflare-in-front-of-the-box). This module

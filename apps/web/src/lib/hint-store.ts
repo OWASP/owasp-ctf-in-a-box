@@ -174,8 +174,6 @@ export function isHintTarget(value: string): value is HintTarget {
 //       charges it; a blank one falls through to KEYS[7] `hintCost`.
 //       [16]=the previous rung's purchase key ("" for level 1). Level N is
 //       buyable only once N-1 is in KEYS[1], so the ladder cannot be skipped.
-//       [17]="1" when this viewer already solved the challenge: a solved story
-//       step stays open even if its prerequisite is now unsolved.
 //
 // THE PRICE is resolved here, most specific first: the rung's cost-hash
 // field ([15]), then the settings hash's `hintCost` (KEYS[7]), then the
@@ -200,10 +198,19 @@ if ARGV[6] ~= '1' and ARGV[14] and ARGV[14] ~= '' then
   if not rec or classicHidden(rec) then return {'missing'} end
 end
 -- The story lock (#463) comes next: a locked step's hint is never read. A
--- step this viewer already solved is never locked (matching isLocked).
-if ARGV[6] ~= '1' and ARGV[7] and ARGV[7] ~= '' and ARGV[17] ~= '1' then
+-- step the team already solved stays open even if its prerequisite is
+-- unsolved (matching isLocked); decided inside the script so a teammate
+-- leaving before EVAL cannot keep the exemption alive.
+if ARGV[6] ~= '1' and ARGV[7] and ARGV[7] ~= '' then
+  local solved = false
+  if ARGV[14] and ARGV[14] ~= '' then
+${storyLockLua(11, 14, 11)}
+    solved = open
+  end
+  if not solved then
 ${storyLockLua(11, 7, 11)}
-  if not open then return {'locked'} end
+    if not open then return {'locked'} end
+  end
 end
 -- Existence is a FIELD check, not a read: the text is the protected thing,
 -- and a buyer the checks below refuse must not have read it on the way —
@@ -546,9 +553,9 @@ export async function hintGate(
   return { allowed: true };
 }
 
-type ClassicLock = { prereq: string; lockKeys: string[]; lockTeam: string; selfSolved: boolean };
+type ClassicLock = { prereq: string; lockKeys: string[]; lockTeam: string };
 
-const NO_CLASSIC_LOCK: ClassicLock = { prereq: "", lockKeys: [], lockTeam: "", selfSolved: false };
+const NO_CLASSIC_LOCK: ClassicLock = { prereq: "", lockKeys: [], lockTeam: "" };
 
 /** Resolves classic visibility and story-lock state before `classicHintPrice`
  *  and `hintGate` run, so hidden, story-locked, and unknown ids all answer
@@ -568,11 +575,10 @@ async function resolveClassicAccess(
     const pos = storyPositions(stories, visible).get(id);
     if (!pos?.prereq) return { ok: true, lock: NO_CLASSIC_LOCK };
     const [solved, lock] = await Promise.all([getTeamClassicSolvedIds(login), teamLockKeys(login)]);
-    const selfSolved = solved.has(id);
-    if (!selfSolved && !solved.has(pos.prereq)) {
+    if (!solved.has(id) && !solved.has(pos.prereq)) {
       return { ok: false, result: { ok: false, missing: true, error: "No hint available for this challenge" } };
     }
-    return { ok: true, lock: { prereq: pos.prereq, lockKeys: lock.keys, lockTeam: lock.team, selfSolved } };
+    return { ok: true, lock: { prereq: pos.prereq, lockKeys: lock.keys, lockTeam: lock.team } };
   } catch (err) {
     console.error("Hint reveal: story lock lookup failed (failing closed):", errorLabel(err));
     return { ok: false, result: { ok: false, error: "Hint reveal failed. Try again" } };
@@ -720,7 +726,7 @@ async function attemptReveal(
     attemptLock = access.lock;
   }
 
-  const { prereq, lockKeys, lockTeam, selfSolved } = attemptLock;
+  const { prereq, lockKeys, lockTeam } = attemptLock;
 
   const field = target === "classic" ? hintField(id, level) : id;
   const previous = level > 1 ? hintPurchaseKey(target, id, level - 1) : "";
@@ -776,11 +782,9 @@ async function attemptReveal(
         // ARGV[14]: check the Jeopardy challenge's visibility (the challenge id, or "" for non-classic).
         target === "classic" ? id : "",
         // ARGV[15]: the rung's cost-hash field, "" for targets without
-        // per-hint prices; ARGV[16]: the previous rung, "" for level 1;
-        // ARGV[17]: this viewer already solved the challenge.
+        // per-hint prices; ARGV[16]: the previous rung, "" for level 1.
         costField,
         previous,
-        selfSolved ? "1" : "0",
       ],
     );
   } catch (err) {

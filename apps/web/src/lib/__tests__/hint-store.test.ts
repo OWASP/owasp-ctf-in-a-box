@@ -1573,13 +1573,19 @@ describe("the story lock on classic hints (#463)", () => {
     const store = await loadStore();
     storyMocks.listStories.mockResolvedValue([{ id: "op", title: "Op", intro: "", steps: ["recon", "web"] }]);
     storyMocks.getTeamClassicSolvedIds.mockResolvedValue(new Set(["web"]));
-    storyMocks.teamLockKeys.mockResolvedValue({ team: "red", keys: [] });
+    storyMocks.teamLockKeys.mockResolvedValue({
+      team: "red",
+      keys: ["ctf:classic:solves:alice", "ctf:user:alice", "ctf:classic:solves:bob", "ctf:user:bob"],
+    });
     classicHintRead();
     mocks.upstashEval.mockResolvedValueOnce(["charged", "text", 10]);
     await expect(store.revealHint("alice", "classic", "web")).resolves.toMatchObject({ ok: true });
-    const [, , argv] = mocks.upstashEval.mock.calls.at(-1)!;
+    const [, keys, argv] = mocks.upstashEval.mock.calls.at(-1)!;
+    expect(keys.slice(10)).toEqual(["ctf:classic:solves:alice", "ctf:user:alice", "ctf:classic:solves:bob", "ctf:user:bob"]);
     expect(argv[6]).toBe("recon");
-    expect(argv[16]).toBe("1");
+    expect(argv[10]).toBe("red");
+    expect(argv[13]).toBe("web");
+    expect(argv).toHaveLength(16);
   });
 
   it("refuses a story-locked challenge as missing before price or balance checks", async () => {

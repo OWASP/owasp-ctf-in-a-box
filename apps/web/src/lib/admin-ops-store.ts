@@ -30,6 +30,7 @@ import {
   HINTS_SPENT_KEY,
   membersKey,
   teamKey,
+  userHintCostsKey,
   userHintTimesKey,
   userHintsKey,
   userKey,
@@ -491,6 +492,7 @@ async function resetProgressOf(player: string, actor: AuditActor): Promise<Reset
       ["HDEL", QUIZ_ANSWERED_KEY, player],
       ["DEL", userHintsKey(player)],
       ["DEL", userHintTimesKey(player)],
+      ["DEL", userHintCostsKey(player)],
       ["HDEL", HINTS_SPENT_KEY, player],
       // Last, so the counts below keep their positions.
       ["HDEL", QUIZ_LAST_AT_KEY, player],
@@ -510,7 +512,7 @@ async function resetProgressOf(player: string, actor: AuditActor): Promise<Reset
     classicAttempts: classicReset.attemptsRemoved,
     classicAggregates: classicReset.aggregatesRemoved,
     classicSolveCountsDecremented: classicReset.solveCountsDecremented,
-    hints: n(4) + n(5) + n(6),
+    hints: n(4) + n(5) + n(6) + n(7),
     secureDevSolves: secureDev,
   };
 

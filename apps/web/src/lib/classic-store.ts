@@ -18,17 +18,33 @@ import { CLASSIC_COOLDOWN_SEC } from "./classic-defaults";
 import { getAdminSettings } from "@/lib/admin-store";
 import { scoringClosure } from "@/lib/schedule-window";
 import { errorLabel } from "@/lib/error-label";
+import { HINT_TIMES_PREFIX } from "@/lib/team-keys";
 import { readLastAt } from "@/lib/last-at";
-import { bundleVersionFor, carriesVisibility, type ClassicBundle, type ClassicBundleChallenge } from "@/lib/classic-io";
+import {
+  bundleVersionFor,
+  carriesLadder,
+  carriesVisibility,
+  type ClassicBundle,
+  type ClassicBundleChallenge,
+} from "@/lib/classic-io";
+import { HINT_COST_MAX } from "@/lib/hint-defaults";
+import {
+  HINT_LEVELS_MAX,
+  hintField,
+  parseHintPurchaseKey,
+  type HintLevelConfig,
+  validateHintLevels,
+} from "@/lib/hint-ladder";
 import { isChallengeVisible, isReleaseInstant } from "@/lib/classic-release";
 import { foldTeamItems } from "@/lib/leaderboard/team-fold";
 import { MARKDOWN_MAX } from "@/lib/markdown";
-import { upstashEval, upstashPipeline } from "@/lib/upstash";
+import { parseScanPage, upstashEval, upstashPipeline } from "@/lib/upstash";
 import { ANNOUNCE_FIRST_KEY, ANNOUNCE_RELEASE_REV_KEY } from "@/lib/announce/keys";
 import { ATTEMPT_ROW_LUA, parseCounterHash, parseHashEntries, parseJsonValue } from "@/lib/redis-decode";
 import {
   CLASSIC_CHALLENGES_KEY as CHALLENGES_KEY,
   CLASSIC_HINTS_KEY as HINTS_KEY,
+  CLASSIC_HINT_COSTS_KEY as HINT_COSTS_KEY,
   CLASSIC_HINT_MAX,
   CLASSIC_FLAG_KEY as FLAG_KEY,
   CLASSIC_FLAGNORM_KEY as FLAGNORM_KEY,
@@ -214,9 +230,10 @@ export type Challenge = {
 export type AdminChallenge = {
   /** Byte-for-byte what `listChallenges` would have returned for this id. */
   challenge: Challenge;
-  /** Paid-hint text as authored (trimmed), or null when the challenge has no
-   *  hint. ADMIN SURFACES ONLY — contestants buy it through hint-store. */
-  hint: string | null;
+  /** Ordered paid-hint ladder as authored, empty when the challenge
+   *  has none. ADMIN SURFACES ONLY — contestants buy it through hint-store.
+   *  Level 1 is the bare challenge-id field; later rungs are `<id>#<n>`. */
+  hints: HintLevelConfig[];
   /** The flag AS AUTHORED (trimmed), exactly as `ctf:classic:flag` stores it.
    *  Empty only if the flag row is missing — a challenge in that state can
    *  never be solved, which is worth seeing in the edit form rather than
@@ -340,6 +357,54 @@ export async function listChallenges(): Promise<Challenge[]> {
   return challenges;
 }
 
+/** A flat Redis hash reply as a field -> string map. */
+function flatHashMap(flat: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!Array.isArray(flat)) return out;
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    if (typeof flat[i + 1] === "string") out.set(String(flat[i]), flat[i + 1] as string);
+  }
+  return out;
+}
+
+/** One challenge's contiguous ladder, level 1 first. A hole ends the ladder:
+ *  level N is only purchasable after N-1, so a later rung with no earlier one
+ *  is unreachable data, not a hint. */
+function hintLadderFor(id: string, texts: Map<string, string>, costs: Map<string, string>): HintLevelConfig[] {
+  const out: HintLevelConfig[] = [];
+  for (let level = 1; level <= HINT_LEVELS_MAX; level += 1) {
+    const field = hintField(id, level);
+    const text = texts.get(field);
+    if (text === undefined) break;
+    const rawCost = costs.get(field);
+    const cost = rawCost !== undefined && Number.isInteger(Number(rawCost)) ? Number(rawCost) : null;
+    out.push({ text, cost });
+  }
+  return out;
+}
+
+/** Writes or clears one challenge's ladder. Every field from `levels.length+1`
+ *  through the cap is explicitly removed, so shortening a ladder cannot leave
+ *  a stale later rung (and its price) purchasable. */
+export function hintWriteCommands(id: string, levels: readonly HintLevelConfig[]): (string | number)[][] {
+  const commands: (string | number)[][] = [];
+  levels.forEach((hint, i) => {
+    const field = hintField(id, i + 1);
+    commands.push(["HSET", HINTS_KEY, field, hint.text.trim()]);
+    if (hint.cost === null || hint.cost === undefined) {
+      commands.push(["HDEL", HINT_COSTS_KEY, field]);
+    } else {
+      commands.push(["HSET", HINT_COSTS_KEY, field, String(hint.cost)]);
+    }
+  });
+  for (let level = levels.length + 1; level <= HINT_LEVELS_MAX; level += 1) {
+    const field = hintField(id, level);
+    commands.push(["HDEL", HINTS_KEY, field]);
+    commands.push(["HDEL", HINT_COSTS_KEY, field]);
+  }
+  return commands;
+}
+
 /** Every stored challenge record, hidden ones included, THROWING on a read
  *  error rather than reading it as an empty board. For the graders' JS side
  *  (submitFlag, the hint reveal), which must tell "hidden" from "unknown"
@@ -364,10 +429,11 @@ export async function readChallengeRecords(): Promise<Challenge[]> {
  *  Both hashes are read in ONE pipeline, so the challenges and their flags
  *  come from the same instant. */
 export async function listChallengesForAdmin(): Promise<AdminChallenge[]> {
-  const [challengesRes, flagRes, hintRes] = await upstashPipeline([
+  const [challengesRes, flagRes, hintRes, costRes] = await upstashPipeline([
     ["HGETALL", CHALLENGES_KEY],
     ["HGETALL", FLAG_KEY],
     ["HGETALL", HINTS_KEY],
+    ["HGETALL", HINT_COSTS_KEY],
   ]);
   // Throws on any of the three failures: an edit form or an export built
   // from a half-read board would write the gap back as missing challenges,
@@ -375,24 +441,77 @@ export async function listChallengesForAdmin(): Promise<AdminChallenge[]> {
   const failed = challengesRes.error ?? flagRes.error ?? hintRes.error;
   if (failed) throw new Error(`classic admin challenge read failed: ${failed}`);
 
-  const flagFlat = Array.isArray(flagRes.result) ? (flagRes.result as string[]) : [];
-  const flagById = new Map<string, string>();
-  for (let i = 0; i < flagFlat.length; i += 2) {
-    if (typeof flagFlat[i + 1] === "string") flagById.set(flagFlat[i], flagFlat[i + 1]);
+  // `upstashPipeline` reports a per-command failure as a VALUE. Reading a
+  // failed hash as "none yet" would show an organizer an empty flag or ladder
+  // and then let the next save write that emptiness back over the board.
+  for (const [label, res] of [
+    ["challenges", challengesRes],
+    ["flags", flagRes],
+    ["hints", hintRes],
+    ["hint costs", costRes],
+  ] as const) {
+    if (res?.error) throw new Error(`Upstash HGETALL failed (${label}): ${res.error}`);
   }
-  const hintFlat = Array.isArray(hintRes.result) ? (hintRes.result as string[]) : [];
-  const hintById = new Map<string, string>();
-  for (let i = 0; i < hintFlat.length; i += 2) {
-    if (typeof hintFlat[i + 1] === "string") hintById.set(hintFlat[i], hintFlat[i + 1]);
-  }
+  const flagById = flatHashMap(flagRes?.result);
+  const hintById = flatHashMap(hintRes?.result);
+  const costById = flatHashMap(costRes?.result);
 
-  const rows = parseChallengeHash(challengesRes.result).map((challenge) => ({
+  const rows = parseChallengeHash(challengesRes?.result).map((challenge) => ({
     challenge,
     flag: flagById.get(challenge.id) ?? "",
-    hint: hintById.get(challenge.id) ?? null,
+    hints: hintLadderFor(challenge.id, hintById, costById),
   }));
   rows.sort((a, b) => compareChallenges(a.challenge, b.challenge));
   return rows;
+}
+
+export type ClassicHintPurchaseSummary = { count: number; maxLevel: number };
+
+/** Count and highest purchased level per classic challenge, from the purchase
+ *  timestamps every reveal writes (the `userHintTimesKey` hashes, field
+ *  `<target>/<id>[#<n>]`). The admin editor uses it only to warn before a
+ *  ladder is reordered, shortened, or appended past an already-purchased
+ *  rung: purchases are position-based, so a changed shape or reused level
+ *  makes an owned rung point at a different text. Returns null when the read
+ *  fails, so the editor can say the history is unknown rather than claim
+ *  there are none. */
+export async function countClassicHintPurchases(): Promise<Record<string, ClassicHintPurchaseSummary> | null> {
+  const prefix = HINT_TIMES_PREFIX;
+  try {
+    const keys = new Set<string>();
+    let cursor = "0";
+    do {
+      const [scan] = await upstashPipeline([["SCAN", cursor, "MATCH", `${prefix}*`, "COUNT", 1000]]);
+      const [next, found] = parseScanPage(scan, "classic hint purchases");
+      for (const key of found) {
+        if (key.startsWith(prefix)) keys.add(key);
+      }
+      cursor = next;
+    } while (cursor !== "0");
+
+    const keyList = [...keys];
+    const counts = Object.create(null) as Record<string, ClassicHintPurchaseSummary>;
+    for (let i = 0; i < keyList.length; i += 100) {
+      const replies = await upstashPipeline(keyList.slice(i, i + 100).map((key) => ["HGETALL", key]));
+      const failed = replies.find((reply) => reply?.error);
+      if (failed) throw new Error(failed.error);
+      for (const reply of replies) {
+        for (const [slot] of flatHashMap(reply.result)) {
+          const parsed = parseHintPurchaseKey(slot);
+          if (parsed?.target !== "classic") continue;
+          const current = Object.hasOwn(counts, parsed.id) ? counts[parsed.id] : undefined;
+          counts[parsed.id] = {
+            count: (current?.count ?? 0) + 1,
+            maxLevel: Math.max(current?.maxLevel ?? 0, parsed.level),
+          };
+        }
+      }
+    }
+    return counts;
+  } catch (err) {
+    console.error("classic: hint purchase history unavailable:", errorLabel(err));
+    return null;
+  }
 }
 
 /** The organizer's category list, in the display order they chose. Stored as
@@ -558,7 +677,11 @@ export async function renameCategory(from: string, to: string): Promise<Category
  *
  *  Returns what was STORED, as an `AdminChallenge`. Contestant-facing code
  *  never sees this value. */
-export async function upsertChallenge(c: Challenge, flag: string, hint?: string | null): Promise<AdminChallenge> {
+export async function upsertChallenge(
+  c: Challenge,
+  flag: string,
+  hints: HintLevelConfig[] | null = null,
+): Promise<AdminChallenge> {
   if (!CLASSIC_ID_RE.test(c.id)) throw new ClassicValidationError("id", `Invalid challenge id: ${c.id}`);
   if (typeof c.title !== "string" || !c.title.trim()) {
     throw new ClassicValidationError("title", "Challenge title is required");
@@ -583,24 +706,26 @@ export async function upsertChallenge(c: Challenge, flag: string, hint?: string 
   if (typeof flag !== "string" || !flag.trim()) {
     throw new ClassicValidationError("flag", "Flag is required");
   }
-  if (hint != null && (typeof hint !== "string" || hint.length > CLASSIC_HINT_MAX)) {
-    throw new ClassicValidationError("hint", `Hint must be at most ${CLASSIC_HINT_MAX} characters`);
-  }
+  const parsedHints = validateHintLevels(hints ?? [], {
+    maxTextLength: CLASSIC_HINT_MAX,
+    maxCost: HINT_COST_MAX,
+  });
+  if (!parsedHints.ok) throw new ClassicValidationError("hints", parsedHints.error);
+  const authoredHints = parsedHints.levels;
   if (c.releaseAt !== undefined && (typeof c.releaseAt !== "string" || !isReleaseInstant(c.releaseAt))) {
     throw new ClassicValidationError("releaseAt", "Release time must be an ISO 8601 date and time ending in Z or an offset such as -03:00");
   }
 
   const authored = flag.trim();
   const record = canonicalChallenge(c, Date.now());
-  // The hint is written (or CLEARED — an empty/absent hint deletes the row)
-  // in the same pipeline as the challenge, into its own SECRET hash: the
+  // The ladder is written (or CLEARED — an empty array deletes every rung)
+  // in the same pipeline as the challenge, into its own SECRET hashes: the
   // public record must never carry it, same storage rule as the flag pair.
-  const authoredHint = typeof hint === "string" && hint.trim() ? hint.trim() : null;
   const results = await upstashPipeline([
     ["HSET", CHALLENGES_KEY, c.id, serializeRecord(record)],
     ["HSET", FLAG_KEY, c.id, authored],
     ["HSET", FLAGNORM_KEY, c.id, flagComparisonForm(flag, c.caseSensitive)],
-    authoredHint ? ["HSET", HINTS_KEY, c.id, authoredHint] : ["HDEL", HINTS_KEY, c.id],
+    ...hintWriteCommands(c.id, authoredHints),
     // Moves the Discord release pass off its stored next instant (announce/
     // keys.ts ANNOUNCE_RELEASE_REV_KEY): this write may bring a release earlier.
     ["INCR", ANNOUNCE_RELEASE_REV_KEY],
@@ -608,7 +733,7 @@ export async function upsertChallenge(c: Challenge, flag: string, hint?: string 
   const failed = results.find((r) => r.error);
   if (failed) throw new Error(`Upstash HSET failed: ${failed.error}`);
 
-  return { challenge: record, flag: authored, hint: authoredHint };
+  return { challenge: record, flag: authored, hints: authoredHints };
 }
 
 /** Result of a bulk import: how many bundle rows were brand new vs. already
@@ -804,11 +929,10 @@ export async function importBundle(bundle: ClassicBundle): Promise<ImportSummary
     };
     commands.push(["HSET", CHALLENGES_KEY, c.id, serializeChallenge(record)]);
     commands.push(["HSET", FLAG_KEY, c.id, c.flag.trim()]);
-    // Hint written-or-cleared, same as upsertChallenge: re-importing a bundle
-    // without the field removes a hint the earlier import created, so the
-    // round-trip stays faithful in both directions.
-    const hint = typeof c.hint === "string" && c.hint.trim() ? c.hint.trim() : null;
-    commands.push(hint ? ["HSET", HINTS_KEY, c.id, hint] : ["HDEL", HINTS_KEY, c.id]);
+    // Ladder written-or-cleared, same as upsertChallenge: re-importing a
+    // bundle without the field removes every hint the earlier import created,
+    // so the round-trip stays faithful in both directions.
+    commands.push(...hintWriteCommands(c.id, c.hints ?? []));
     // The comparison form follows the record that was just built, NOT the raw
     // bundle field — they are the same value, and reading it from the record
     // is what keeps them the same value if either ever gains a default.
@@ -845,7 +969,8 @@ export async function exportBundle(): Promise<ClassicBundle> {
     listStories(),
     listAllAttachments("classic"),
   ]);
-  const challenges: ClassicBundleChallenge[] = rows.map(({ challenge, flag, hint }) => ({
+  const ladderBundle = rows.some(({ hints }) => carriesLadder(hints));
+  const challenges: ClassicBundleChallenge[] = rows.map(({ challenge, flag, hints }) => ({
     id: challenge.id,
     title: challenge.title,
     category: challenge.category,
@@ -859,15 +984,16 @@ export async function exportBundle(): Promise<ClassicBundle> {
     // appeared on every row.
     ...(challenge.caseSensitive ? { caseSensitive: true as const } : {}),
     // Same only-when-set rule as caseSensitive: a hint-less board exports
-    // byte-identically to one that predates hints.
-    ...(hint ? { hint } : {}),
+    // without a hint field. A single rung at the event-wide price is written
+    // as v4's `hint` string; only a real ladder needs v5's ordered `hints`.
+    ...(hints.length === 0 ? {} : ladderBundle ? { hints } : { hint: hints[0].text }),
     // Visibility, only when it says something (v4): a backup restores a
     // hidden challenge hidden, never live.
     ...(challenge.enabled === false ? { enabled: false } : {}),
     ...(challenge.releaseAt ? { releaseAt: challenge.releaseAt } : {}),
-    // Metadata only (the bytes ride the event archive, or a panel export
-    // with "Include files"), and only when there is some — the same
-    // byte-identical rule as hint.
+    // Metadata only (the bytes ride the event archive, or a panel
+    // export with "Include files"), and only when there is some — the same
+    // byte-identical rule as hints.
     ...(files.get(challenge.id)?.length ? { attachments: files.get(challenge.id)!.map(attachmentMeta) } : {}),
   }));
   // A stored step can outlive its challenge (deleteChallenge updates the story
@@ -876,7 +1002,16 @@ export async function exportBundle(): Promise<ClassicBundle> {
   // would be a backup that does not restore — prune to the exported ids.
   const exported = new Set(challenges.map((c) => c.id));
   const kept = stories.map((st) => ({ ...st, steps: st.steps.filter((step) => exported.has(step)) }));
-  return { version: bundleVersionFor(false, challenges.some(carriesVisibility)), categories, challenges, stories: kept };
+  return {
+    version: bundleVersionFor(
+      false,
+      challenges.some(carriesVisibility),
+      ladderBundle,
+    ),
+    categories,
+    challenges,
+    stories: kept,
+  };
 }
 
 /** Removes a challenge and both of its flag rows together — nothing else.
@@ -900,11 +1035,16 @@ export async function exportBundle(): Promise<ClassicBundle> {
  *  "solved / total" denominator for exactly that reason. */
 export async function deleteChallenge(id: string): Promise<void> {
   if (!CLASSIC_ID_RE.test(id)) throw new ClassicValidationError("id", `Invalid challenge id: ${id}`);
+  const hintDeletes: (string | number)[][] = [];
+  for (let level = 1; level <= HINT_LEVELS_MAX; level += 1) {
+    const field = hintField(id, level);
+    hintDeletes.push(["HDEL", HINTS_KEY, field], ["HDEL", HINT_COSTS_KEY, field]);
+  }
   const results = await upstashPipeline([
     ["HDEL", CHALLENGES_KEY, id],
     ["HDEL", FLAG_KEY, id],
     ["HDEL", FLAGNORM_KEY, id],
-    ["HDEL", HINTS_KEY, id],
+    ...hintDeletes,
     ["INCR", ANNOUNCE_RELEASE_REV_KEY],
   ]);
   const failed = results.find((r) => r.error);
@@ -937,6 +1077,7 @@ export async function clearChallenges(): Promise<void> {
     ["DEL", CATEGORIES_KEY],
     ["DEL", CLASSIC_STORIES_KEY],
     ["DEL", HINTS_KEY],
+    ["DEL", HINT_COSTS_KEY],
     ["INCR", ANNOUNCE_RELEASE_REV_KEY],
   ]);
   // This runs on the destructive replace-all path (event-store's

@@ -77,6 +77,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       ["HDEL", "ctf:hints:spent", PLAYER],
       ["DEL", `ctf:user:${PLAYER}:hints`],
       ["DEL", `ctf:hints:at:${PLAYER}`],
+      ["DEL", `ctf:hints:cost:${PLAYER}`],
     ]);
   }
 
@@ -157,9 +158,8 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       alreadyOwned: true,
       spent: COST,
       cost: COST,
-      // A re-view charges nothing: the script reports the same total as the
-      // charge did, so the net is unchanged from after the purchase.
-      balance: BALANCE.gross - COST,
+      // Owned re-views return before the script's revision check, so no
+      // balance is reported.
     });
     const [spent] = await pipeline([["HGET", "ctf:hints:spent", PLAYER]]);
     expect(Number(spent.result)).toBe(COST);
@@ -227,6 +227,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
         ["HDEL", "ctf:hints:spent", P2],
         ["DEL", `ctf:user:${P2}:hints`],
         ["DEL", `ctf:hints:at:${P2}`],
+        ["DEL", `ctf:hints:cost:${P2}`],
       ]);
     }
   });
@@ -274,13 +275,16 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-lock:${RUN}:${n}`;
     // KEYS[5..6] are the score revision and the in-progress counter (#553),
-    // KEYS[7] the settings hash (#566), KEYS[8] the Jeopardy records; the
-    // lock keys follow them, as (solves hash, user record) pairs, with the
-    // team slug in ARGV[11] (#602).
-    const [set, spent, hints, at, rev, lowering, cfg, recs, teammate, bob] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "bob", "user-bob"].map(k);
+    // KEYS[7] the settings hash (#566), KEYS[8] the Jeopardy records,
+    // KEYS[9..10] the ladder price hash and the per-purchase cost record
+    // The story-lock keys follow at KEYS[11..], as (solves hash,
+    // user record) pairs, with the team slug in ARGV[11] (#602).
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, teammate, bob] = [
+      "set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec", "bob", "user-bob",
+    ].map(k);
     await pipeline([["HSET", hints, "web", "look at the cookie"], ["HSET", bob, "team", "t", "joinedAt", "2026-09-30T00:00:00.000Z"]]);
     const reveal = () =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, teammate, bob], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "", "", "", "t"]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, teammate, bob], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "100", "0", "", "t"]);
 
     expect(await reveal()).toEqual(["locked"]);
     const [s1, sp1] = await pipeline([["SCARD", set], ["HGET", spent, "alice"]]);
@@ -289,7 +293,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
 
     await pipeline([["HSET", teammate, "recon", '{"points":1,"at":"2026-09-30T12:00:00.000Z"}']]);
     expect(await reveal()).toEqual(["charged", "look at the cookie", 10, 10]);
-    await pipeline([["DEL", set, spent, hints, at, rev, lowering, teammate, bob]]);
+    await pipeline([["DEL", set, spent, hints, at, rev, lowering, costs, costrec, teammate, bob]]);
   });
 
   // #602: a prerequisite solved on another team, before the member joined
@@ -298,7 +302,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-carry:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg, recs, xSolves, x] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "x", "user-x"].map(k);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, xSolves, x] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec", "x", "user-x"].map(k);
     try {
       await pipeline([
         ["HSET", hints, "web", "look at the cookie"],
@@ -306,13 +310,54 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
         ["HSET", x, "team", "b", "joinedAt", "2026-09-30T13:00:00.000Z"],
       ]);
       const reveal = () =>
-        upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, xSolves, x], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "", "", "", "b"]);
+        upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, xSolves, x], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "", "", "", "b"]);
       expect(await reveal()).toEqual(["locked"]);
       const [s1, sp1] = await pipeline([["SCARD", set], ["HGET", spent, "alice"]]);
       expect(s1.result).toBe(0);
       expect(sp1.result).toBeNull();
     } finally {
-      await pipeline([["DEL", set, spent, hints, at, rev, lowering, xSolves, x]]);
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, costs, costrec, xSolves, x]]);
+    }
+  });
+
+  it("REVEAL_SCRIPT verifies solved-step exemption against live team membership and refuses when the qualifying teammate leaves", async () => {
+    const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
+    const { upstashEval } = await import("@/lib/upstash");
+    const k = (n: string) => `ctf-test:hint-self-solved:${RUN}:${n}`;
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, bobSolves, bob] = [
+      "set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec", "bob", "user-bob",
+    ].map(k);
+    const reveal = () =>
+      upstashEval(
+        REVEAL_SCRIPT,
+        [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, bobSolves, bob],
+        ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "100", "0", "", "red", "10", "10", "web", "web", ""],
+      );
+    try {
+      await pipeline([
+        ["HSET", hints, "web", "look at the cookie"],
+        ["HSET", recs, "web", JSON.stringify({ id: "web", title: "Web", points: 10 })],
+        ["HSET", bobSolves, "web", '{"points":10,"at":"2026-09-30T12:00:00.000Z"}'],
+        ["HSET", bob, "team", "red", "joinedAt", "2026-09-30T13:00:00.000Z"],
+      ]);
+      // Target solve predates joinedAt (carried in from another team): still locked.
+      expect(await reveal()).toEqual(["locked"]);
+      // Qualifying solve on the team opens the step even with prerequisite "recon" unsolved.
+      await pipeline([["HSET", bob, "joinedAt", "2026-09-30T00:00:00.000Z"]]);
+      expect(await reveal()).toEqual(["charged", "look at the cookie", 10, 10]);
+
+      // Reset alice's purchase state and remove the qualifying teammate from the
+      // team before EVAL: the same lock-key snapshot must now be refused.
+      await pipeline([
+        ["DEL", set, spent, at, costrec],
+        ["HDEL", bob, "team", "joinedAt"],
+      ]);
+      expect(await reveal()).toEqual(["locked"]);
+      const [s1, sp1] = await pipeline([["SCARD", set], ["HGET", spent, "alice"]]);
+      expect(s1.result).toBe(0);
+      expect(sp1.result).toBeNull();
+    } finally {
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, bobSolves, bob]]);
     }
   });
 
@@ -325,16 +370,32 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-rev:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg"].map(k);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = [
+      "set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec",
+    ].map(k);
     try {
       await pipeline([["HSET", hints, "web", "x"], ["SET", rev, "5"]]);
       // ARGV[8] = gross 100 (affordable), ARGV[9] = the revision the gross was folded under.
       const revealWithRev = (revSeen: string) =>
-        upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "100", revSeen, ""]);
+        upstashEval(
+          REVEAL_SCRIPT,
+          [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
+          ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "100", revSeen, ""],
+        );
       expect(await revealWithRev("4")).toEqual(["stale"]);
       // The current revision, but an operation in progress: still refused.
       await pipeline([["SET", lowering, "1"]]);
       expect(await revealWithRev("5")).toEqual(["stale"]);
+      // A free purchase carries no gross or revision, yet must still refuse
+      // while an operation is rewriting the state it would write.
+      await pipeline([["DEL", set, spent, at]]);
+      expect(
+        await upstashEval(
+          REVEAL_SCRIPT,
+          [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
+          ["web", "classic/web", "alice", 0, "2026-10-01T00:00:00Z", "0", "", "", "", ""],
+        ),
+      ).toEqual(["stale"]);
       const [s1, sp1] = await pipeline([["SCARD", set], ["HGET", spent, "alice"]]);
       expect(s1.result).toBe(0);
       expect(sp1.result).toBeNull();
@@ -345,7 +406,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       await pipeline([["DEL", rev, lowering, set, spent, at]]);
       expect(await revealWithRev("0")).toEqual(["charged", "x", 10, 10]);
     } finally {
-      await pipeline([["DEL", set, spent, hints, at, rev, lowering]]);
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, costs, costrec]]);
     }
   });
 
@@ -360,13 +421,19 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-secrecy:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg"].map(k);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = [
+      "set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec",
+    ].map(k);
     try {
       await pipeline([["HSET", hints, "web", "the secret text"]]);
       const call = (id: string, gross: string) =>
-        upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg], [id, `classic/${id}`, "alice", 10, "2026-10-01T00:00:00Z", "0", "", gross, "0", ""]);
+        upstashEval(
+          REVEAL_SCRIPT,
+          [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
+          [id, `classic/${id}`, "alice", 10, "2026-10-01T00:00:00Z", "0", "", gross, "0", ""],
+        );
       // Gross 5 against cost 10: refused, verdict text EMPTY, nothing written.
-      expect(await call("web", "5")).toEqual(["insufficient", "", 0]);
+      expect(await call("web", "5")).toEqual(["insufficient", "", 0, 10]);
       // Same empty balance, hint that does not exist: `missing`, not a
       // balance answer — existence is checked first, without reading text.
       expect(await call("nohint", "5")).toEqual(["missing"]);
@@ -380,7 +447,56 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       // did not break the happy path.
       expect(await call("web", "100")).toEqual(["charged", "the secret text", 10, 10]);
     } finally {
-      await pipeline([["DEL", set, spent, hints, at]]);
+      await pipeline([["DEL", set, spent, hints, at, costs, costrec]]);
+    }
+  });
+
+  // The ordered ladder, the per-rung price hash (KEYS[7]) and the
+  // client-confirmed quote all live in the script. A level-2 rung is refused
+  // until its predecessor is owned; the confirmed quote is checked against the
+  // AUTHORITATIVE hash field and a mismatch answers `repriced` with no text
+  // read and no charge; and the price actually charged is recorded per
+  // purchase (KEYS[10]) so Insights can price every level.
+  it("REVEAL_SCRIPT enforces the ordered ladder, the per-rung price hash and the confirmed quote", async () => {
+    const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
+    const { upstashEval } = await import("@/lib/upstash");
+    const k = (n: string) => `ctf-test:hint-ladder:${RUN}:${n}`;
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = [
+      "set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec",
+    ].map(k);
+    try {
+      await pipeline([
+        ["HSET", hints, "web", "rung one"],
+        ["HSET", hints, "web#2", "rung two"],
+        ["HSET", costs, "web", "5"],
+        ["HSET", costs, "web#2", "7"],
+        ["HSET", recs, "web", JSON.stringify({ id: "web", title: "Web", points: 10 })],
+        ["SET", rev, "0"],
+      ]);
+      // ARGV[4] is the fallback price (10); ARGV[12] the confirmed quote;
+      // ARGV[15] the cost field read from KEYS[9]; ARGV[16] the previous rung.
+      const call = (field: string, purchase: string, previous: string, confirmed: string) =>
+        upstashEval(
+          REVEAL_SCRIPT,
+          [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
+          [field, purchase, "alice", 10, "2026-10-01T00:00:00Z", "0", "", "100", "0", "", "", confirmed, "", "web", field, previous],
+        );
+      // Level 2 before level 1: refused, no text, nothing charged.
+      expect(await call("web#2", "classic/web#2", "classic/web", "7")).toEqual(["order", "", 0]);
+      // A stale quote: repriced to the authoritative 5, no text read.
+      expect(await call("web", "classic/web", "", "4")).toEqual(["repriced", "", 0, 5]);
+      // Confirming the current price charges at the PER-RUNG price, not the
+      // event-wide fallback.
+      expect(await call("web", "classic/web", "", "5")).toEqual(["charged", "rung one", 5, 5]);
+      const [cost] = await pipeline([["HGET", costrec, "classic/web"]]);
+      expect(cost.result).toBe("5");
+      // Predecessor owned: level 2 requires a quote, then charges its own price.
+      expect(await call("web#2", "classic/web#2", "classic/web", "")).toEqual(["repriced", "", 5, 7]);
+      expect(await call("web#2", "classic/web#2", "classic/web", "7")).toEqual(["charged", "rung two", 12, 7]);
+      const [spentNow] = await pipeline([["HGET", spent, "alice"]]);
+      expect(Number(spentNow.result)).toBe(12);
+    } finally {
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
     }
   });
 
@@ -393,9 +509,9 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-window:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg"].map(k);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
     const call = (endsAtMs: string) =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "", "", endsAtMs]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "100", "0", endsAtMs]);
     try {
       await pipeline([["HSET", hints, "web", "the text"]]);
       // Scheduled end a minute ago: ended, nothing written.
@@ -411,11 +527,14 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       // An owned hint is exempt even then — a re-view charges nothing.
       await pipeline([["SADD", set, "classic/web"]]);
       expect(await call(String(Date.now() - 60_000))).toEqual(["owned", "the text", 0]);
-      // Freeze off, end an hour ahead, not owned: charges as before.
-      await pipeline([["DEL", set], ["HSET", cfg, "paused", "0"]]);
+      // Freeze off, end an hour ahead, not owned: the live hints switch can
+      // still refuse; absent it uses the default (on) and charges.
+      await pipeline([["DEL", set], ["HSET", cfg, "paused", "0"], ["HSET", cfg, "hintsEnabled", "0"]]);
+      expect(await call(String(Date.now() + 3_600_000))).toEqual(["disabled"]);
+      await pipeline([["HDEL", cfg, "hintsEnabled"]]);
       expect(await call(String(Date.now() + 3_600_000))).toEqual(["charged", "the text", 10, 10]);
     } finally {
-      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg]]);
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
     }
   });
 
@@ -427,12 +546,12 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-quote:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg"].map(k);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
     const call = (quoted: string) =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg], ["web", "classic/web", "alice", 25, "2026-10-01T00:00:00Z", "0", "", "", "", "", "", quoted]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 25, "2026-10-01T00:00:00Z", "0", "", "100", "0", "", "", quoted]);
     try {
       await pipeline([["HSET", hints, "web", "the text"]]);
-      expect(await call("10")).toEqual(["repriced", "", 25]);
+      expect(await call("10")).toEqual(["repriced", "", 0, 25]);
       const [s1, sp1] = await pipeline([["SCARD", set], ["HGET", spent, "alice"]]);
       expect(s1.result).toBe(0);
       expect(sp1.result).toBeNull();
@@ -443,7 +562,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       await pipeline([["DEL", set, spent]]);
       expect(await call("")).toEqual(["charged", "the text", 25, 25]);
     } finally {
-      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg]]);
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
     }
   });
 
@@ -456,26 +575,26 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-live-price:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg"].map(k);
-    const call = (quoted: string, gross = "", fallback = "") =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", gross, gross ? "0" : "", "", "", quoted, fallback]);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
+    const call = (quoted: string, gross = "100", fallback = "") =>
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", gross, gross ? "0" : "", "", "", quoted, fallback]);
     try {
       await pipeline([["HSET", hints, "web", "the text"], ["HSET", cfg, "hintCost", "25"]]);
       // The caller read 10; the hash says 25. A quote of 10 is stale.
-      expect(await call("10")).toEqual(["repriced", "", 25]);
+      expect(await call("10")).toEqual(["repriced", "", 0, 25]);
       // Affordability is checked against 25: gross 20 is not enough.
-      expect(await call("25", "20")).toEqual(["insufficient", "", 0]);
+      expect(await call("25", "20")).toEqual(["insufficient", "", 0, 25]);
       // Charged at 25, and the verdict says so.
       expect(await call("25", "100")).toEqual(["charged", "the text", 25, 25]);
       const [sp] = await pipeline([["HGET", spent, "alice"]]);
       expect(sp.result).toBe("25");
       // No price in the hash: the default stands in, then the caller's figure.
       await pipeline([["DEL", set, spent], ["HDEL", cfg, "hintCost"]]);
-      expect(await call("", "", "7")).toEqual(["charged", "the text", 7, 7]);
+      expect(await call("", "100", "7")).toEqual(["charged", "the text", 7, 7]);
       await pipeline([["DEL", set, spent]]);
       expect(await call("")).toEqual(["charged", "the text", 10, 10]);
     } finally {
-      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg]]);
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
     }
   });
 
@@ -487,13 +606,13 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-free-to-paid:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg"].map(k);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
     const call = (quoted: string) =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg], ["web", "classic/web", "alice", 0, "2026-10-01T00:00:00Z", "0", "", "", "", "", "", quoted, "10"]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 0, "2026-10-01T00:00:00Z", "0", "", "", "", "", "", quoted, "10"]);
     try {
       await pipeline([["HSET", hints, "web", "the text"], ["HSET", cfg, "hintCost", "25"]]);
-      expect(await call("")).toEqual(["repriced", "", 25]);
-      expect(await call("25")).toEqual(["repriced", "", 25]);
+      expect(await call("")).toEqual(["repriced", "", 0, 25]);
+      expect(await call("25")).toEqual(["repriced", "", 0, 25]);
       const [s1, sp1] = await pipeline([["SCARD", set], ["HGET", spent, "alice"]]);
       expect(s1.result).toBe(0);
       expect(sp1.result).toBeNull();
@@ -501,7 +620,55 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       await pipeline([["HSET", cfg, "hintCost", "0"]]);
       expect(await call("0")).toEqual(["charged", "the text", 0, 0]);
     } finally {
-      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg]]);
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
+    }
+  });
+
+  it("REVEAL_SCRIPT skips affordability when the live price is zero", async () => {
+    const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
+    const { upstashEval } = await import("@/lib/upstash");
+    const k = (n: string) => `ctf-test:hint-zero-live:${RUN}:${n}`;
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
+    const call = () =>
+      upstashEval(
+        REVEAL_SCRIPT,
+        [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
+        ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "10", "0", "", "", "0", "0", "web", ""],
+      );
+    try {
+      await pipeline([
+        ["HSET", hints, "web", "the text"],
+        ["HSET", spent, "alice", "15"],
+        ["HSET", cfg, "hintCost", "0"],
+        ["HSET", recs, "web", JSON.stringify({ id: "web", title: "Web", points: 10 })],
+      ]);
+      // The earlier gross (10) is below current spend (15), but the live
+      // rung is free, so affordability must not refuse it.
+      expect(await call()).toEqual(["charged", "the text", 15, 0]);
+    } finally {
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
+    }
+  });
+
+  it("REVEAL_SCRIPT re-asks when the live price is paid but the gate read it free", async () => {
+    const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
+    const { upstashEval } = await import("@/lib/upstash");
+    const k = (n: string) => `ctf-test:hint-free-again:${RUN}:${n}`;
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
+    try {
+      await pipeline([["HSET", hints, "web", "the text"], ["HSET", cfg, "hintCost", "10"]]);
+      // The request resolved 10 (ARGV[4] = 10) but the gate then saw a free
+      // event price and read no balance (ARGV[8] = ""). The script's live
+      // price is 10 again, so it must not charge unchecked.
+      expect(
+        await upstashEval(
+          REVEAL_SCRIPT,
+          [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec],
+          ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "", "", ""],
+        ),
+      ).toEqual(["repriced", "", 0, 10]);
+    } finally {
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
     }
   });
 
@@ -509,9 +676,13 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-lock2:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg, recs, teammate, bob] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "bob", "user-bob"].map(k);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, teammate, bob] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec", "bob", "user-bob"].map(k);
     expect(
-      await upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, teammate, bob], ["nohint", "classic/nohint", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "", "", "", ""]),
+      await upstashEval(
+        REVEAL_SCRIPT,
+        [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, teammate, bob],
+        ["nohint", "classic/nohint", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "", "", "", ""],
+      ),
     ).toEqual(["locked"]);
   });
   // A hidden Jeopardy challenge's hint is refused as `missing` (the answer an
@@ -521,9 +692,9 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-hidden:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg, recs] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs"].map(k);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
     const call = (dry = "0") =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", dry, "", "", "", "", "", "", "", "1"]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", dry, "", "", "", "", "", "", "", "web"]);
     try {
       await pipeline([
         ["HSET", hints, "web", "look at the cookie"],
@@ -538,12 +709,12 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       await pipeline([["SADD", set, "classic/web"]]);
       expect(await call()).toEqual(["missing"]);
       // The admin preview still reads it, and writes nothing.
-      expect(await call("1")).toEqual(["preview", "look at the cookie", "0"]);
+      expect(await call("1")).toEqual(["preview", "look at the cookie", "0", 10]);
       // Visible again: the owned hint is re-viewed for free.
       await pipeline([["HSET", recs, "web", JSON.stringify({ id: "web", title: "Web", points: 10 })]]);
       expect(await call()).toEqual(["owned", "look at the cookie", 0]);
     } finally {
-      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs]]);
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
     }
   });
   // A scheduled Jeopardy challenge's hint: refused before its release instant
@@ -552,9 +723,9 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
     const { upstashEval } = await import("@/lib/upstash");
     const k = (n: string) => `ctf-test:hint-release:${RUN}:${n}`;
-    const [set, spent, hints, at, rev, lowering, cfg, recs] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs"].map(k);
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec] = ["set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec"].map(k);
     const call = () =>
-      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "", "", "", "", "", "", "1"]);
+      upstashEval(REVEAL_SCRIPT, [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec], ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "", "100", "0", "", "", "", "", "web"]);
     const record = (releaseAtMs: number) =>
       JSON.stringify({ id: "web", title: "Web", points: 10, enabled: false, releaseAt: new Date(releaseAtMs).toISOString(), releaseAtMs });
     try {
@@ -566,7 +737,7 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
       await pipeline([["HSET", recs, "web", record(Date.now() - 2_000)]]);
       expect(await call()).toEqual(["charged", "look at the cookie", 10, 10]);
     } finally {
-      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs]]);
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec]]);
     }
   });
 });

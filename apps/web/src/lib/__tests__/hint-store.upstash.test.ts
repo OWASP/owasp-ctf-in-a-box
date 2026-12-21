@@ -320,6 +320,47 @@ describe.skipIf(!liveConfigured)("hint store against a live Redis (throwaway key
     }
   });
 
+  it("REVEAL_SCRIPT verifies solved-step exemption against live team membership and refuses when the qualifying teammate leaves", async () => {
+    const { REVEAL_SCRIPT } = await import("@/lib/hint-store");
+    const { upstashEval } = await import("@/lib/upstash");
+    const k = (n: string) => `ctf-test:hint-self-solved:${RUN}:${n}`;
+    const [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, bobSolves, bob] = [
+      "set", "spent", "hints", "at", "rev", "lowering", "cfg", "recs", "costs", "costrec", "bob", "user-bob",
+    ].map(k);
+    const reveal = () =>
+      upstashEval(
+        REVEAL_SCRIPT,
+        [set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, bobSolves, bob],
+        ["web", "classic/web", "alice", 10, "2026-10-01T00:00:00Z", "0", "recon", "100", "0", "", "red", "10", "10", "web", "web", ""],
+      );
+    try {
+      await pipeline([
+        ["HSET", hints, "web", "look at the cookie"],
+        ["HSET", recs, "web", JSON.stringify({ id: "web", title: "Web", points: 10 })],
+        ["HSET", bobSolves, "web", '{"points":10,"at":"2026-09-30T12:00:00.000Z"}'],
+        ["HSET", bob, "team", "red", "joinedAt", "2026-09-30T13:00:00.000Z"],
+      ]);
+      // Target solve predates joinedAt (carried in from another team): still locked.
+      expect(await reveal()).toEqual(["locked"]);
+      // Qualifying solve on the team opens the step even with prerequisite "recon" unsolved.
+      await pipeline([["HSET", bob, "joinedAt", "2026-09-30T00:00:00.000Z"]]);
+      expect(await reveal()).toEqual(["charged", "look at the cookie", 10, 10]);
+
+      // Reset alice's purchase state and remove the qualifying teammate from the
+      // team before EVAL: the same lock-key snapshot must now be refused.
+      await pipeline([
+        ["DEL", set, spent, at, costrec],
+        ["HDEL", bob, "team", "joinedAt"],
+      ]);
+      expect(await reveal()).toEqual(["locked"]);
+      const [s1, sp1] = await pipeline([["SCARD", set], ["HGET", spent, "alice"]]);
+      expect(s1.result).toBe(0);
+      expect(sp1.result).toBeNull();
+    } finally {
+      await pipeline([["DEL", set, spent, hints, at, rev, lowering, cfg, recs, costs, costrec, bobSolves, bob]]);
+    }
+  });
+
   // #553 review: the gross the gate folded can be outdated by a write on
   // ANOTHER app task while the fold ran. The gross therefore travels with the
   // score revision it was folded under, and the script refuses — before it

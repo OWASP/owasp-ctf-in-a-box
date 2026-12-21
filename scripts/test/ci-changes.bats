@@ -152,3 +152,11 @@ areas() {
   echo "$output"
   grep -qx 'shell=true' <<< "$output"
 }
+
+@test "the shared acceptance lib runs app (acceptance-app.sh sources it)" {
+  areas scripts/lib/acceptance-lib.sh
+  echo "$output"
+  grep -qx 'quiz=true' <<< "$output" || { echo "quiz did not run"; return 1; }
+  grep -qx 'classic=true' <<< "$output" || { echo "classic did not run"; return 1; }
+  grep -qx 'app=true' <<< "$output"
+}

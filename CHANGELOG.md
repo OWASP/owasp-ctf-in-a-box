@@ -8,6 +8,183 @@ repo-level — `apps/web/package.json` tracks the current tag; `scorer` and
 
 ## Unreleased
 
+## v2.1.0 — 2026-12-21
+
+A hardening release on top of v2.0.0, with no data migration: a v2.0.0 box
+upgrades in place. Secure Development scores again on public forks once the
+event org has an Actions policy, and verdicts are timed by when they were
+judged. Teams, accounts and the GitHub link close several races, Discord
+announcements survive webhook outages and gain release and close posts, a
+failed Jeopardy or quiz read no longer shows an empty board, and every page
+sends a Report-Only Content Security Policy. The AWS module gains a scorer
+task count and a final cache snapshot on destroy.
+
+### Upgrade notes
+
+- **Required for Secure Development: re-run `./setup/ctf-setup.sh org` (#883).**
+  An already provisioned event does not get the new Actions policy from
+  `upgrade`, and without it GitHub blocks `pull_request_target`, so contestant
+  PRs score nothing. Run it before launch; after launch, run it and have each
+  affected PR push again. `doctor` now fails while the policy is missing.
+- **Rebuild the scorer image with its revision label (#844).** Images built
+  before this release carry no label, so both deploy scripts warn that its age
+  is unknown until it is rebuilt with
+  `--build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh)`.
+- **Fly: build the scorer as a Docker v2 manifest (#962).** Current buildx
+  pushes an OCI manifest that Fly's registry refuses when `deploy.sh` mirrors
+  it (`HEAD .../manifests/scorer: 400`). Add
+  `--output type=registry,oci-mediatypes=false` to the build in place of
+  `--push` until #962 lands.
+- **AWS: `terraform destroy` now keeps a billed final snapshot (#593).** Delete
+  `<name>-redis-final` when you no longer need it; a stack applied before this
+  release needs one `terraform apply` first.
+
+### Changes
+
+- **Changed: `docs/aws.md` says what to do when a `terraform plan` on the AWS module removes a
+  security group from the cache (#593).** A group attached to the replication
+  group by hand shows up as drift. `docs/aws.md` → "A plan removes a security
+  group from the cache" says how to check that srh keeps its path to Redis
+  before applying, and `stack.tftest.hcl` now checks that the cache sits only in
+  the module's own security group (ADR 41).
+- **Fixed: `terraform destroy` on the AWS module leaves a final ElastiCache
+  snapshot (#593).** It is named `<name>-redis-final`, holds the whole event
+  store (flags, logins and sessions), and is billed until you delete it with
+  `aws elasticache delete-snapshot --region <region> --snapshot-name
+  <name>-redis-final`. A stack applied before this change needs one
+  `terraform apply` before `terraform destroy`, or it takes no snapshot. A later
+  destroy of a stack with the same `name` fails while the snapshot still
+  exists; see `docs/aws.md` → Tear down. It does not replace the event archive
+  export.
+- **Added: `scorer_desired_count` on the AWS module (#593).** Configure the
+  scorer task count with `scorer_desired_count`. Set it to 2 to keep scoring
+  up while a scorer task is replaced. The default stays 1, so an
+  existing stack plans no change, and sync still runs one task, since it is
+  the single poller.
+- **Security: every page sends a nonce-based Content Security Policy in Report-Only mode (#690).** Each page response now carries `Content-Security-Policy-Report-Only` with a fresh nonce per request (`script-src 'nonce-…' 'strict-dynamic'`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'` and the rest). It blocks nothing: a browser only logs violations to its console. The enforced `Content-Security-Policy: frame-ancestors 'none'` header is unchanged. Before an event, open the main pages with the browser console open and look for Report-Only messages, especially from Cloudflare features that inject scripts (Rocket Loader, Email Address Obfuscation, Web Analytics). `docs/hosting.md` ("Content Security Policy") covers the check and how to switch the policy to enforcement.
+- **Security: a player can no longer swap their GitHub link by racing two link flows (#769).** The one-link rule is now also checked when a profile link's GitHub callback completes, not only when the link starts: the callback is refused with `GITHUB_ALREADY_LINKED` when the player already has a link or any other GitHub account on their kit account. Callbacks that complete at the same moment are decided one at a time through a short claim in `ctf:link:pending:<player id>`, released as soon as the account is written; the account write itself is fenced on that claim, so a callback that stalls past it writes nothing. A player who opens *Link GitHub account* in two tabs with two GitHub accounts ends up with exactly one link and one GitHub account, and no link key moves. A player whose link was refused because another player holds that GitHub login can retry with the same GitHub account, but not link a different one until an organizer unlinks the first. GitHub sign-in is unchanged: a player who renames their GitHub account keeps following the rename. Support now offers **Unlink GitHub** for that player too: a refused link leaves a GitHub account with no link, and the button used to show only for a recorded link. Nothing to do on upgrade; a player stuck after a refused link needs **Unlink GitHub** in Support.
+- **Fixed: a failed quiz question read no longer breaks pages or shows the quiz as empty (#801).** When Redis returns an error for the quiz question list, `/quiz` shows its header with a "questions are unavailable right now" notice, `/profile` keeps your account, team and other module sections and marks only the quiz as unavailable (with no quiz progress bar or overall points ceiling; a failed quiz points read also leaves quiz points out of your total, as the public leaderboard does), and an expanded leaderboard row still lists its Jeopardy flags. The admin quiz panel gets an error instead of an empty question bank, so nobody re-authors or exports over questions that are still stored.
+- **Fixed: no Discord time check after the close, and no "resumed" for a pause that never posted (#803).**
+  A remaining-time check carries the time left from the moment it was queued,
+  and the retry backoff can hold a failed one for up to about 50 minutes; one
+  still waiting when scoring closes is now dropped instead of posting a
+  countdown to a closed window. Turning the pause switch off, or clearing the
+  webhook, before a queued pause posts now also forgets the resume that pause
+  owed, so a later unfreeze no longer announces "Scoring resumed" for a hold
+  the channel never heard about. Launch, pause and resume posts were already
+  kept in order.
+- **Fixed: scorer readiness and configuration validation (#817).** The judge requires the configured readiness endpoint to return 2xx directly. Juice Shop uses `/rest/admin/application-version`, DVWA uses `/login.php`, WebGoat uses `/login`, and VulnerableApp uses `/allEndPointJson`; Security Shepherd, VAMPI, and targets without a configured health path use `APP_URL` itself. Redirects no longer count as ready, and invalid retry settings are rejected. **Breaking:** before upgrading, replace non-integer or out-of-range retry settings and confirm readiness URLs return 2xx. For a custom target, keep `APP_URL` as the rubric base and make that root URL answer 2xx directly; do not set it to a sub-path such as `/login`, because rubric probe paths are joined to `APP_URL`. Otherwise scoring stops with a configuration or readiness error. `APP_READY_TRIES=0` remains an organizer-controlled workflow setting for bring-up paths that verify readiness themselves.
+- **Fixed: sign-up and sign-in rate limits behind Cloudflare key on each player's public address, not on Cloudflare's edge (#820).** With the domain proxied by Cloudflare, every player reached the box from a Cloudflare edge address and shared one sign-up and one sign-in budget. Set `CLOUDFLARE_ORIGIN_SECRET` (`.env`, `.env.fly`; on AWS `behind_cloudflare = true` and the value in SSM) and add a Cloudflare Transform Rule that sets the `x-ctf-origin-secret` request header to the same value (`docs/hosting.md`, "Cloudflare in front of the box"). The app then keys those limits on `CF-Connecting-IP`, only for requests that carry the secret from a Cloudflare edge address, so a client reaching the origin directly, or through another account's Cloudflare Worker, cannot pick its own budget. A value shorter than 32 characters or with whitespace stops the app at startup. The per-address budgets are raised for a room of about 650 people sharing one venue NAT address: account creation from 300 to 1000, and sign-in from 600 to 2000, per 10 minutes.
+- **Fixed: a Secure Development verdict judged while frozen, before the scoring start or before a master reset no longer counts after a later comment edit (#821).** sync scored a PR by its score comment's last edit time, and the scoring workflow also edits that comment without judging when a push lands inside the re-run cooldown, so the old verdict was re-dated into a live window and counted. The judge now writes the verdict's own time (`judgedAt`) into the score marker, and sync times the score by it: the freeze, the scoring window and the master-reset epoch are judged at the time the PR was actually judged. A solve now keeps its earliest time whatever order verdicts arrive in, instead of the first one written. A marker without `judgedAt`, from an older judge image, keeps the comment's time. To pick it up, upgrade the box (sync and the scorer service) and rebuild the scorer image from this release, then publish it where the forks pull it from: build and push your `SCORE_IMAGE` (`docs/scorer.md`), then run `ctf-setup.sh org`, which mirrors that image into the event org. The fork workflow file does not change.
+- **Fixed: a deleted player can no longer write anything from a browser that is still signed in (#822).** The session is cached in a signed cookie for up to five minutes, so after an organizer deleted a contestant, that contestant's open browser still passed as signed in and could, for example, create a team tied to an account that no longer existed. Every player write (team create, join, leave, rename, remove, transfer, disband, new join code and solo; flag and quiz submits; hint buys; username and password; linking GitHub) now checks that the account still exists and answers 401 when it does not. Pages can still render from the cache until it expires. A Redis error on that check refuses the write.
+- **Fixed: a deleted contestant can no longer sign straight back in with the same GitHub account (#823).** Deleting a contestant already put their GitHub login on the re-link blocklist, so it could not link to any account for Secure Development, but "Sign in with GitHub" still created a brand-new account for it. A GitHub sign-in that would create an account for a released, blocklisted login is now refused (`GITHUB_BLOCKED`, no account created) until the next master reset. An unreadable blocklist refuses the sign-in. The player can still create a username and password account.
+- **Fixed: teams are final once scoring closes (#824).** After the scoring close (`scoringEndsAt`) had passed, a player could still leave their team, a captain could still remove a member or disband, and a teamless player could still join or create a team carrying their banked Secure Development solves, changing the final standings after the results were out. Once scoring has closed, leaving, joining, creating a team, playing solo, removing a member, disbanding, renaming and issuing a new join code are refused ("Scoring has closed: teams are final"), even when confirmed. An organizer can still move people from `/admin` → Support. Before launch and during play nothing changes. A failed settings read fails open, as the registration check does, so a Redis blip never traps a player on a team.
+- **Fixed: the scorer and sync stop cleanly, and a slow Redis start no longer reads like the v1-data refusal (#825).** Both ran as PID 1 with no signal handler, so `docker stop` or a redeploy waited the full timeout and then killed them mid-poll or mid-score. On SIGTERM sync now ends the tick in progress at its next comment or held score (the cursor stops just before the first comment not handled, so nothing is dropped), saves its cursor and exits (at once if it is idle), retrying a cursor save that failed up to twice before it exits; only if every attempt fails does it exit on the older cursor and log `the last poll cursor was not saved`, and the next start re-reads from there, and the scorer stops accepting connections, lets a score already being judged finish its write (up to 35 seconds), answers a score that arrives after the stop began with a 503 that sync retries, and exits. So that drain is not cut off at the platform's default, `docker-compose.yml` gives the scorer a 40-second stop grace period and sync 120 seconds, the ECS task definitions set the same `stopTimeout`, and `deploy/fly/fly.toml` sets `kill_timeout = 120` (Fly's default is 5 seconds). At startup, the app, the scorer and sync used to log `Redis compatibility check failed: fetch failed` while srh was still starting, the same words as the v1-data refusal; they now log `waiting for Redis (…), retrying` and keep trying (30 tries, two seconds apart), then exit with `Redis did not answer after N tries`. A real refusal still logs `Redis compatibility check failed` once and exits. Sync's GitHub reads now time out after 15 seconds and its score submissions after 40, so a stalled request cannot hold a tick.
+- **Fixed: a failing Discord webhook and a held Secure Development score are visible in `/admin` (#827).** **Send test** now says what Discord answered (a `404` reads "Discord rejected the webhook (404): the URL is wrong or the webhook was deleted") instead of a bare 502, and the Discord card shows a red "Last post failed at HH:MM — N pending" line while deliveries are failing, from the existing status hash; the webhook URL is never shown. A score held for a PR author with no linked account is listed under **Support** when you search their GitHub login, and the Activity tab records each hold and release (new types `sd-held` and `sd-released`, with the login and PR). Sync logs each hold and release by target, challenge count and reason, never the login or the PR.
+- **Changed: the rules page and `docs/operations.md` say the reference fixes are public (#828).**
+  Secure Development's fair-play rules note that reference fixes for some
+  challenges, and the checks the kit ships, are public in the kit's repository,
+  and `docs/operations.md` points competitive events at Jeopardy or a private
+  rubric. **Play solo** now says it makes a team of one that someone can still
+  join, and while registration is open a one-player team reads "You're on
+  your own team". The **Hints** admin warns when the Jeopardy board has no
+  more challenges than **Hints: solves required**, since a player who has
+  solved nothing else could then not buy a hint for a challenge they haven't
+  solved yet, and the hint docs explain the rule.
+- **Fixed: prevent team join-code collisions (#839).** Team creation and join-code regeneration now reserve codes without overwriting an existing team's mapping. If a generated code is already taken, the operation retries; if all five attempts collide, the organizer or player receives a clear error and the existing team codes remain unchanged.
+- **Fixed: behind Cloudflare, Send test shows what Discord answered (#842).** A refused test post now answers `424` instead of `502`, which Cloudflare replaced with its own error page, so the Discord card showed `Request failed (502)` instead of, for example, "Discord rejected the webhook (404): the URL is wrong or the webhook was deleted". Support's empty search for a GitHub login now says no kit account matches it and points at the held scores listed below.
+- **Fixed: a failing Discord webhook no longer drops announcements within a minute (#843).** A failed announcement used its three attempts on consecutive 30-second ticks, so a webhook outage of more than about a minute lost everything queued in it, and the card's red failure line then stopped saying anything was waiting. Retries now back off (1, 5, 15 and 30 minutes, five attempts in all), so a webhook fixed within about 50 minutes still delivers what queued (launch, pause and resume in their order), and an announcement that runs out of attempts is counted on the card ("… N pending, M dropped") until a later post gets through.
+- **Added: the deploy scripts warn when the scorer image is older than the code (#844).**
+  The scorer image now carries the commit it was built from
+  (`--build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh)`, in every build
+  command in the docs). `deploy/fly/deploy.sh` and
+  `deploy/aws-terraform/deploy.sh` read it from the image they mirror and
+  print a warning naming both commits when `scorer/` has changed since, and
+  one saying the image's age is unknown when it has no such label. The
+  revision is HEAD only while `scorer/` matches it; a build from uncommitted
+  `scorer/` changes gets no label. The deploy still runs; rebuild and push
+  `SCORE_IMAGE` when it warns. Images built before this release carry no label
+  and warn until rebuilt.
+- **Fixed: a failed Jeopardy challenge read no longer shows the board as empty (#856).** When Redis returns an error for the challenge list or the category list, `/flags` and each challenge page show a "challenges are unavailable right now" notice instead of "no challenges yet" or a 404, `/profile` keeps your account, team and other module sections and marks only Jeopardy as unavailable (with no Jeopardy progress bar or overall points ceiling; a failed Jeopardy points read also leaves those points out of your total, as the public leaderboard does), an expanded leaderboard row still lists its quiz questions, and the landing card drops its flag count rather than showing 0. The admin Jeopardy panel gets an error instead of an empty board, saving a challenge or renaming a category during such an error reports a server problem instead of "unknown category", and its category and story editors stay disabled until the board has loaded, so nobody saves or exports over challenges, categories or stories that are still stored.
+- **Fixed: team names stay unique when a team renames (#870).** A renamed
+  team's new name is now reserved, so no other team can rename to it or be
+  created with it, and its old name is free for a new team to take. A team
+  renamed before this upgrade keeps its current name unprotected until it
+  renames again; nothing needs to be done otherwise.
+- **Fixed: sync refuses a score whose target is not its repo's (#871).** A
+  score comment is credited only to the target of the repo it was posted in.
+  One naming another target, which happens when a scoring workflow is copied
+  into a repo with `<TARGET>` unchanged, now counts as dropped, and `/admin`'s
+  last drop reads `scores target <x>, not <y>`: fix that repo's workflow and
+  re-run the affected PRs. A score held for an unlinked author that was
+  misfiled this way before upgrading is dropped when it would be released,
+  never scored.
+- **Fixed: the Activity tab no longer shows a row twice after an unreadable
+  log entry (#873).** The admin Activity tab skips a log row it cannot read,
+  but it used to page by the rows it showed, so each skipped row made the next
+  page repeat the row before it, and "Load more" could stay on screen with
+  everything loaded. It now pages by the rows the server read, and the
+  "of N loaded" count leaves out the rows it skipped.
+- **Fixed: the admin Disband team action can no longer strand players on a
+  deleted team (#875).** It read the team's members and deleted the team in
+  two separate steps, without checking either for a Redis error, so a failed
+  read or a player joining in between left players on a team that no longer
+  existed, and the action still reported success. It is now one atomic step:
+  a Redis error refuses the disband with nothing changed.
+- **Fixed: `ctf-setup.sh` works with a GitHub org whose name has capital letters (#877).** Docker refuses an image name with capitals, so an org such as `My-CTF-Org` failed the wizard's scorer image step with `repository name must be lowercase`. The scorer image is now named with the org lowercased (`ghcr.io/my-ctf-org/score:latest`): in the wizard's default `SCORE_IMAGE`, in the image mirror, in each fork's scoring workflow and in the setup messages. `GITHUB_ORG` keeps the spelling you typed. The scoring workflow's version stamp moved to 4, so forks provisioned before this change get the lowercase owner on the next `ctf-setup.sh upgrade`; until then, an org with capitals cannot pull the scorer image in those forks.
+- **Fixed: the Activity tab's "to" time keeps the rows from the minute it names (#879).** The "to" box picks a time to the minute, but it was read as the first instant of that minute, so "to 15:03" hid every row from 15:03:00 to 15:03:59, such as a sign-in shown as 15:03:27. It now includes the whole minute.
+- **Security: the app no longer reads a DNS name starting with `127.` as a local address (#881).** In production the app refuses to serve a plain `http://` `EVENT_URL` unless the host is local, because the session cookie would travel unencrypted: the container stays up and every request returns 500. A name such as `http://127.ctf.example.org` was treated as local and served without a warning. A `127.` host now counts as local only as a numeric `127.x.x.x` address; `localhost`, `*.localhost` and `[::1]` still count. The app checks the host after URL parsing, so `http://127.1` and `http://0x7f.0.0.1` still count as local, where `scripts/dev-stack` checks the host as written and refuses those spellings. **Breaking:** if your `EVENT_URL` is such a name over plain HTTP, the app returns 500 after the upgrade until you switch it to `https://`, or set `ALLOW_INSECURE_EVENT_URL=1` if you mean to run without TLS.
+- **Fixed: Secure Development scoring on public forks (#883).** GitHub blocks
+  `pull_request_target` on public repositories without an Actions policy, so
+  contestant PRs scored nothing after launch. `./setup/ctf-setup.sh org` now
+  creates the policy, and `doctor` fails without it or when another policy
+  blocks the event. **Breaking:** an event that is already provisioned does not
+  get the policy from `upgrade`: run `./setup/ctf-setup.sh org` before launch.
+  After launch, run it and have each affected PR push again.
+- **Fixed: a cooldown no longer reads "try again in 0s" while the form is still locked (#884).** In the last second of a Classic or Quiz cooldown the message showed "0s" while the answer input stayed disabled, and the landing countdown showed all zeroes before "The CTF is live." Countdowns now round the time left up, so the last second reads "1s" and the form unlocks as the cooldown ends. Nothing to change on the box.
+- **Fixed: Validate quiz choice data on every write path (#891).** The admin API rejects duplicate choice IDs and blank choice labels, and trims surrounding whitespace from choice labels before saving.
+- **Fixed: a challenge description link whose URL contains parentheses now points at the whole URL (#892).** `[salts](https://en.wikipedia.org/wiki/Salt_(cryptography))` linked to `…/Salt_(cryptography`, a missing page, and left a stray `)` in the text. A link destination now keeps one level of balanced parentheses, as CommonMark does. Nothing to change on the box.
+- **Fixed: `scripts/dev-stack` says when docker is not usable, and `down` removes the scorer (#896).** `dev-stack up` used to exit with no message when docker could not be reached, as on WSL without Docker Desktop's integration; it now fails with docker's own message and how to turn the integration on, and a failed scorer build names that step. `dev-stack down` and `down --wipe` left the locally built scorer running, holding the `frontend` network; they now remove it with everything else. Nothing to change on the box.
+- **Fixed: numbered steps in a challenge description keep counting after a code block (#898).** A code block between steps ended the list, and every ordered list started at 1, so steps 1, 2, then 3 after the code read 1, 2, 1. A list now starts at its first item's number, as CommonMark does. Nothing to change on the box.
+- **Fixed: the projector board's clock no longer reads "starts in 00:00:00" before launch (#902).** In the last second before scoring opened, `/leaderboard?display=1` showed all zeroes while the event was not live yet, and its countdown ran one second behind the landing page's. The board now rounds the time left up, as the landing countdown does, so the two show the same time and the last second reads "00:00:01". Nothing to change on the box.
+- **Fixed: the leaderboard counts one contestant or one team in the singular (#904).** The line under the board read "Showing 1 of 1 contestants" (or "1 of 1 teams") whenever the board had a single row. It now reads "Showing 1 of 1 contestant" and "1 of 1 team", and keeps the plural from two up. Nothing to change on the box.
+- **Added: Discord posts for scheduled Jeopardy releases and the scoring close (#906).**
+  `/admin` → Event → Discord announcements has two new switches, both off by
+  default. **Scheduled Jeopardy releases** posts one message per wave when
+  challenges with a release time go live, naming each one with its category
+  and points; a story step still locked behind an earlier step is counted,
+  never named. Releases that passed before the switch was on, or while the
+  event was not live, are never posted. **Scoring closed** posts "Scoring is
+  closed" with a leaderboard link when the scheduled end passes; a manual
+  freeze is never reported as a close. A box with the release switch off does
+  no extra work.
+- **Fixed: a spaced asterisk in a challenge description stays an asterisk (#909).** `p * q * r` and `2 ** 8 ** 2` lost their asterisks and showed the middle term in italics or bold. Emphasis now needs text right inside its markers, as CommonMark does, so a formula reads as typed and `*word*` and `**word**` still format. Nothing to change on the box.
+- **Fixed: the leaderboard's score chart labels each y gridline with its value (#911).** With a top score of 21 to 50, the axis read 0, 13, 25, 38, 50 because its gridlines sat at 12.5 and 37.5; small boards read 0, 3, 5, 8, 10. The axis now uses as many gridlines as land on whole numbers, so it reads 0, 10, 20, 30, 40, 50, and scales such as 0, 25, 50, 75, 100 are unchanged. Nothing to change on the box.
+- **Fixed: a contestant's team tag on the leaderboard shows the team's name
+  (#913).** On the Individual view, each contestant's tag shows the name the
+  Teams view shows, including after a rename and with accented letters, and
+  search matches that name. A long name is cut short with an ellipsis and
+  reads in full on hover.
+- **Fixed: a free hint is labelled free (#915).** With the hint cost set to 0
+  in `/admin`, every hint label on the challenge page, the flag page and the
+  FAQ says the hint is free. At a cost of 1, buttons and price chips read
+  "−1 pt" and sentences, such as the confirm step and the FAQ, read
+  "1 point".
+- **Security: the lint toolchain's minimatch is pinned to 11.0.13 (#923).**
+  The app image ships it with the rest of `node_modules`, and 11.0.1 is
+  affected by GHSA-cf2h-pxjq-68xw (high) and GHSA-c859-jr93-m5j4. Only lint
+  loads it. Nothing to change on the box beyond the next image build.
+- **Fixed: a time in the hour repeated when the clock goes back is the earlier one in every zone (#927).** On that night an /admin schedule time, a challenge's release time or the Activity filter's start read as the later of the two instants in any zone east of UTC, so `02:30` in Berlin landed an hour after the browser's own reading, while New York got the earlier one. Every zone now takes the earlier instant, as a browser does. A time already saved in that hour keeps its stored instant. To move one on the Event schedule, change the time, leave the field to save it, then set the intended time and leave the field again.
+- **Fixed: the hint spend beside a score reads as points, not a count of hints (#929).** The profile's progress rows, the team progress card and the leaderboard row printed one 10-point hint as "−10 hints", and one 1-point hint as "−1 hints". They now read "−10 pts on hints" and "−1 pt on hints", worded like the challenge grid's spend line. Nothing to change on the box.
+- **Fixed: a file just over an attachment cap is reported above the cap, not at it (#931).** A file from 5 MiB to about 5.05 MiB was refused with "A file can be at most 5.0 MB — this one is 5.0 MB", and the event cap and archive import said the same; a file one byte under 1 MiB was listed as "1024.0 KB". Sizes now round up to the tenth and pick their unit after rounding, so that file reads "5.1 MB" and the other "1.0 MB". Nothing to change on the box.
+- **Security: the test toolchain's vite is pinned to 8.1.7 and the build toolchain's semver 6 to 6.3.2 (#936).**
+  vite 8.1.6 is affected by GHSA-p4f5-76q4-ffq7 (critical, remote code
+  execution through a network-exposed dev server) and semver 6.3.1 by
+  GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing). Only tests load vite and only
+  the build and lint toolchain loads semver 6, but the app image ships the
+  whole `node_modules`. Nothing to change on the box beyond the next image
+  build.
+
 ## v2.0.0 — 2026-11-25
 
 Players get kit accounts. The box keeps its own users and sessions in Redis,

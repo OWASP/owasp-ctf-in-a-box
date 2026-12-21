@@ -5,6 +5,7 @@
 
 import Link from "next/link";
 import { teamsLabel } from "@/lib/solve-labels";
+import { pointsPhrase, pointsTag } from "@/lib/points-label";
 import FirstBloodLine from "@/components/first-blood-line";
 
 export type StoryStepView =
@@ -55,7 +56,7 @@ export default function StoryLanes({ stories, basePath }: { stories: StoryLaneVi
                 <li key={step.id}>
                   <Link
                     href={`${basePath}/${encodeURIComponent(step.id)}`}
-                    aria-label={`Step ${step.position} of ${step.total}: ${step.title}, ${step.points} points${step.solved ? ", solved" : ""}${step.firstBlood ? `, first blood by ${step.firstBlood}` : ""}`}
+                    aria-label={`Step ${step.position} of ${step.total}: ${step.title}, ${pointsPhrase(step.points)}${step.solved ? ", solved" : ""}${step.firstBlood ? `, first blood by ${step.firstBlood}` : ""}`}
                     className={`ds-card flex h-full min-h-24 flex-col justify-between gap-2 rounded-lg border p-4 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d4a017] ${
                       step.solved ? "border-[#22c55e]/40 bg-[#22c55e]/[0.08]" : "border-white/[0.06] bg-[#16162a] hover:border-[#2563eb]/40"
                     }`}
@@ -66,7 +67,7 @@ export default function StoryLanes({ stories, basePath }: { stories: StoryLaneVi
                     <span className={`line-clamp-2 text-sm font-medium ${step.solved ? "text-[#22c55e]" : "text-white"}`}>{step.title}</span>
                     {step.firstBlood && <FirstBloodLine name={step.firstBlood} />}
                     <span className={`font-mono text-xs tabular-nums ${step.solved ? "text-[#22c55e]/80" : "text-muted"}`}>
-                      {step.points} pts{step.teamsSolved !== null && <> · {teamsLabel(step.teamsSolved)}</>}
+                      {pointsTag(step.points)}{step.teamsSolved !== null && <> · {teamsLabel(step.teamsSolved)}</>}
                       {step.solved && " ✓"}
                     </span>
                   </Link>

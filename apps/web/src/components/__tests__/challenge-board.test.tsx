@@ -195,4 +195,17 @@ describe("ChallengeBoard first blood", () => {
       expect(html).not.toMatch(/first blood/i);
     }
   });
+
+  // A challenge may be worth 1 point and up to 100,000: the tile and its
+  // accessible name both word the number like the rest of the site.
+  it("words a 1-point tile in the singular and groups a large one", () => {
+    const html = renderToStaticMarkup(
+      <ChallengeBoard categories={["Web"]} challenges={[{ ...web, points: 1 }, { ...crypto, category: "Web", points: 1500 }]} authenticated basePath="/flags" />,
+    );
+    expect(html).toMatch(/>1 pt(?!s)/);
+    expect(html).toContain('aria-label="SQLi 101, 1 point"');
+    expect(html).toMatch(/>1,500 pts(?!\w)/);
+    expect(html).toContain('aria-label="RSA Basics, 1,500 points"');
+    expect(html).not.toMatch(/(?<![\d,])1 pts|(?<![\d,])1 points|1500/);
+  });
 });

@@ -17,6 +17,7 @@ import { useEffect, useState } from "react";
 import type { Choice, QuestionType } from "@/lib/quiz-store";
 import ProgressSummary from "@/components/progress-summary";
 import { formatCompact, getRemaining, type Remaining } from "@/lib/countdown";
+import { pointsTag } from "@/lib/points-label";
 
 /** Per-question progress, mutually exclusive. Every branch carries only
  *  public-safe data — never the correct choice id(s). */
@@ -391,7 +392,7 @@ export function QuestionCard({
             </span>
           )}
           <span className="rounded border border-white/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
-            {question.points} pts
+            {pointsTag(question.points)}
           </span>
         </div>
       </div>

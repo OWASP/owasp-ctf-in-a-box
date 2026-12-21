@@ -29,6 +29,7 @@ import { repoName } from "@/lib/apps";
 import type { CatalogChallenge, ChallengeCatalog } from "@/lib/challenges";
 import { authClient } from "@/lib/auth-client";
 import { HINT_COST, hintPriceTag } from "@/lib/hint-defaults";
+import { pointsTag } from "@/lib/points-label";
 
 type PurchasedHints = Partial<Record<AppId, Record<string, string>>>;
 
@@ -451,7 +452,7 @@ export default function ChallengeGrid({
                             {isSolved && <span className="sr-only"> (patched)</span>}
                           </span>
                           <span className="flex-none font-mono text-xs tabular-nums text-muted">
-                            {c.points} {c.points === 1 ? "pt" : "pts"}
+                            {pointsTag(c.points)}
                           </span>
                           {hasHint && !ownedText && (
                             <HintButton app={app.id} id={c.id} cost={hintCost} signedIn={signedIn} onPurchased={onPurchased} />

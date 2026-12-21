@@ -11,6 +11,7 @@
 // `ChallengeView` has no field that could carry one.
 
 import { teamsLabel } from "@/lib/solve-labels";
+import { pointsTag } from "@/lib/points-label";
 import AttachmentList, { type AttachmentView } from "@/components/attachment-list";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -312,7 +313,7 @@ export function ChallengeCard({
             </span>
           )}
           <span className="rounded border border-white/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-zinc-400">
-            {challenge.points} pts
+            {pointsTag(challenge.points)}
           </span>
         </div>
       </div>

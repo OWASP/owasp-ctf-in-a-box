@@ -728,7 +728,10 @@ The panel offers:
   but never fail the sign-in or solve it describes. Entries carry the
   challenge/question id or team slug — **never a flag, an answer, or hint
   text** — and no IP or device data, which is what keeps the tab safe to
-  screen-share mid-event. It loads when you open the tab and, while the
+  screen-share mid-event. A score adjustment is the exception: its detail
+  also carries the organizer's reason, the same text Support shows. That
+  reason is free text, so it must not contain a flag, an answer, or hint
+  text. It loads when you open the tab and, while the
   event phase is live, refreshes every 15 seconds — re-reading as many rows
   as you have paged in, so the log never jumps back to its first page under
   you — with an "updated Ns ago" stamp beside the count; **Refresh** is the

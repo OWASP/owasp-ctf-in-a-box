@@ -124,6 +124,13 @@ function parseSearch(text: string): { field: Field; needle: string }[] {
   return terms;
 }
 
+/** The team an adjustment detail names. The reason after " · " is the
+ *  organizer's own text, so `team:` must not match it. */
+function adjustmentSlug(detail: string | undefined): string | undefined {
+  const slug = detail?.split(" · ")[0]?.split(" ").at(-1);
+  return slug || undefined;
+}
+
 function matchesTerm(e: ActivityEntry, field: Field, needle: string, zone: string): boolean {
   const has = (value: string | undefined) => !!value && value.toLowerCase().includes(needle);
   const typeText = `${e.type} ${TYPE_LABELS[e.type] ?? ""}`;
@@ -135,7 +142,8 @@ function matchesTerm(e: ActivityEntry, field: Field, needle: string, zone: strin
     case "detail":
       return has(e.detail);
     case "team":
-      return (e.type.startsWith("team-") || e.type === "adjustment") && has(e.detail);
+      if (e.type === "adjustment") return has(adjustmentSlug(e.detail));
+      return e.type.startsWith("team-") && has(e.detail);
     default:
       return has(e.name) || has(typeText) || has(e.detail) || has(formatWhen(e.at, zone));
   }
@@ -370,7 +378,8 @@ export default function AdminActivityTab({
       {!entries && !error && (
         <p className="text-sm text-muted">
           Sign-ins, solves, team changes, and score adjustments, newest first. Entries name the
-          challenge, question, or team involved — never a flag or an answer.
+          challenge, question, or team involved — never a flag or an answer. A score adjustment also
+          carries the organizer&apos;s reason, which must not contain a flag, an answer, or hint text.
         </p>
       )}
 

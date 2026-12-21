@@ -589,7 +589,7 @@ export default function AdminSupportTab({
             )}
           </div>
           {cardStale && (
-            <p className="text-sm text-muted">
+            <p className="text-sm text-muted" role="status">
               Couldn&apos;t reload this player, so these values may be out of date. Pick the player again to refresh.
             </p>
           )}
@@ -742,39 +742,45 @@ export default function AdminSupportTab({
             </button>
             <SupportResultLine result={result} id="reset-code" />
 
-            {canUnlinkGithub(detail) && (
-              <button
-                type="button"
-                disabled={pending || unlinkBlock !== null}
-                className={DANGER}
-                onClick={() => {
-                  if (unlinkBlock) return;
-                  const c = unlinkGithubConfirm(detail);
-                  setConfirm({
-                    title: c.title,
-                    danger: true,
-                    confirmLabel: c.confirmLabel,
-                    body: c.body,
-                    onConfirm: () =>
-                      run(
-                        "unlink",
-                        () =>
-                          fetch("/api/admin/ops/user", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: playerActionBody(detail, { action: "unlink-github" }),
-                          }),
-                        () => `Unlinked GitHub from ${detail.name}.`,
-                        refresh,
-                      ),
-                  });
-                }}
-              >
-                Unlink GitHub
-              </button>
+            {/* Own row, like Remove from team: the reload can drop the button,
+                and the result has to stay with it rather than beside Reset password. */}
+            {(canUnlinkGithub(detail) || result?.id === "unlink") && (
+              <div className="flex w-full flex-wrap items-center gap-2">
+                {canUnlinkGithub(detail) && (
+                  <button
+                    type="button"
+                    disabled={pending || unlinkBlock !== null}
+                    className={DANGER}
+                    onClick={() => {
+                      if (unlinkBlock) return;
+                      const c = unlinkGithubConfirm(detail);
+                      setConfirm({
+                        title: c.title,
+                        danger: true,
+                        confirmLabel: c.confirmLabel,
+                        body: c.body,
+                        onConfirm: () =>
+                          run(
+                            "unlink",
+                            () =>
+                              fetch("/api/admin/ops/user", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: playerActionBody(detail, { action: "unlink-github" }),
+                              }),
+                            () => `Unlinked GitHub from ${detail.name}.`,
+                            refresh,
+                          ),
+                      });
+                    }}
+                  >
+                    Unlink GitHub
+                  </button>
+                )}
+                {unlinkBlock && <p className="text-sm text-muted">{unlinkBlock}</p>}
+                <SupportResultLine result={result} id="unlink" />
+              </div>
             )}
-            {unlinkBlock && <p className="text-sm text-muted">{unlinkBlock}</p>}
-            <SupportResultLine result={result} id="unlink" />
           </div>
 
           <div className="flex flex-wrap gap-2 border-t border-white/[0.06] pt-3">

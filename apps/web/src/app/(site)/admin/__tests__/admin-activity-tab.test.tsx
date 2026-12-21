@@ -30,6 +30,7 @@ describe("AdminActivityTab initial view", () => {
     const html = renderToStaticMarkup(<AdminActivityTab />);
     expect(html).toContain("Load activity");
     expect(html).toMatch(/never a flag or an answer/i);
+    expect(html).toContain("score adjustment also carries");
     expect(html).not.toContain("<table");
   });
 
@@ -190,6 +191,18 @@ describe("filterEntries", () => {
       "removed −10 red-team · late flag",
     ]);
     expect(filterEntries(adjustments, { type: null, text: "team:red-team", zone: "UTC" })).toEqual(adjustments.slice(0, 2));
+  });
+
+  it("does not match team: against an adjustment reason that names another team", () => {
+    const row: ActivityEntry = {
+      at: "2026-08-24T19:00:00.000Z",
+      type: "adjustment",
+      userId: "admin",
+      name: "admin",
+      detail: "added −10 red-team · penalty for blue-team",
+    };
+    expect(filterEntries([row], { type: null, text: "team:blue-team", zone: "UTC" })).toEqual([]);
+    expect(filterEntries([row], { type: null, text: "team:red-team", zone: "UTC" })).toEqual([row]);
   });
 
   it("ignores a prefix with nothing after it", () => {

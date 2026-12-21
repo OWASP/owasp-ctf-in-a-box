@@ -610,10 +610,12 @@ describe("action results that outlive their control", () => {
     await act(async () => {
       await confirms.at(-1)!.onConfirm();
     });
-    expect(document.body.textContent).toContain("Unlinked GitHub from octocat.");
-    expect(document.body.textContent).toContain(
-      "Couldn't reload this player, so these values may be out of date. Pick the player again to refresh.",
-    );
-    expect(screen.getByRole("button", { name: "Reset password" })).toBeTruthy();
+    const line = screen.getByText("Unlinked GitHub from octocat.");
+    const unlink = screen.getByRole("button", { name: "Unlink GitHub" });
+    const reset = screen.getByRole("button", { name: "Reset password" });
+    expect(line.parentElement).toBe(unlink.parentElement);
+    expect(line.parentElement).not.toBe(reset.parentElement);
+    const stale = screen.getByText("Couldn't reload this player, so these values may be out of date. Pick the player again to refresh.");
+    expect(stale.getAttribute("role")).toBe("status");
   });
 });

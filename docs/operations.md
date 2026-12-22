@@ -516,7 +516,9 @@ The panel offers:
   near-black type and darker podium colours, meant for a projector in a bright
   room; the colours meet WCAG AA (4.5:1 for text, 3:1 for the large ranks and
   points). Sponsor logos show as black silhouettes on it instead of white ones,
-  and a JPEG logo is shown in its own colours, as on the dark board. It applies
+  a JPEG logo is shown in its own colours, as on the dark board, and the
+  event logo sits on a dark plate so artwork made for a dark background stays
+  visible. It applies
   at the next refresh (the board reloads its data every 30 seconds), needs no
   restart, and falls back to dark if the setting cannot be read. The regular
   `/leaderboard` and every contestant page stay dark.

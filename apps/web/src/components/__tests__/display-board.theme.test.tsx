@@ -30,6 +30,7 @@ function render(displayTheme?: "dark" | "light") {
       rows={rows}
       eventName="Fixture CTF"
       phaseLabel="live"
+      eventLogo={{ src: "/api/event/logo?v=0123456789abcdef", w: 100, h: 100 }}
       sponsors={sponsors}
       qr={{ size: 21, path: "M0 0h1v1H0z", url: "https://ctf.example.org" }}
       displayTheme={displayTheme}
@@ -44,13 +45,15 @@ describe("DisplayBoard — light theme", () => {
   const html = render("light");
 
   it("paints the white canvas and not the dark one", () => {
-    expect(html).toContain(LIGHT_DISPLAY.canvas);
-    expect(html).not.toContain("bg-[#1a1a2e]");
+    const root = html.match(/<div class="fixed inset-0[^"]*"/)?.[0] ?? "";
+    expect(root).toContain(LIGHT_DISPLAY.canvas);
+    expect(root).not.toContain("bg-[#1a1a2e]"); // the event logo's plate may carry it; the canvas may not
   });
 
   it("uses the near-black text class for the title, names, points and clock", () => {
-    // title + 4 names + 4 points + clock
-    expect(html.split(LIGHT_DISPLAY.text).length - 1).toBeGreaterThanOrEqual(10);
+    // title + 4 names + 4 points + clock + QR caption: exact, so one element
+    // losing its colour class fails.
+    expect(html.split(LIGHT_DISPLAY.text).length - 1).toBe(11);
     expect(html).not.toContain("text-white");
   });
 
@@ -90,6 +93,15 @@ describe("DisplayBoard — light theme", () => {
     expect(html).not.toContain("opacity-70");
   });
 
+  // The uploaded event logo is drawn as-is, and the upload guidance recommends
+  // artwork for a dark background, so a white-on-transparent logo would vanish
+  // on the white canvas. The light board sits it on a dark plate.
+  it("backs the event logo with a dark plate", () => {
+    const img = html.match(/<img[^>]*src="\/api\/event\/logo[^"]*"[^>]*>/)?.[0] ?? "";
+    expect(img).not.toBe("");
+    expect(img).toContain(LIGHT_DISPLAY.logoPlate);
+  });
+
   it("keeps the QR card as it was (dark modules on white)", () => {
     expect(html).toContain('fill="#1a1a2e"');
     expect(html).toContain("bg-white");
@@ -113,6 +125,13 @@ describe("DisplayBoard — dark theme is unchanged", () => {
   it("keeps the white-silhouette logo treatment (brightness-0 invert)", () => {
     expect(logo(html, "png")).toMatch(/class="[^"]*\bbrightness-0 invert\b/);
     expect(logo(html, "jpg")).not.toMatch(/brightness-0|invert/);
+  });
+
+  it("draws the event logo bare, with no plate", () => {
+    const img = html.match(/<img[^>]*src="\/api\/event\/logo[^"]*"[^>]*>/)?.[0] ?? "";
+    expect(img).not.toBe("");
+    expect(img).toContain('class="h-[6vh] w-auto max-w-[20vw] object-contain"');
+    expect(img).not.toContain(LIGHT_DISPLAY.logoPlate);
   });
 
   it("keeps the dimmed sponsor credit row", () => {

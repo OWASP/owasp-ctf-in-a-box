@@ -207,7 +207,7 @@ export type AdminSettings = {
    *  sponsors-keys.ts. Scoped to the strip alone; /sponsors and the
    *  leaderboard display board keep their own fixed sizes. */
   sponsorLogoSize: SponsorLogoSize | null;
-  /** The projector board's theme (#665): "dark" (the default) or the
+  /** The projector board's theme: "dark" (the default) or the
    *  high-contrast "light" variant. Absent or unrecognised reads as the
    *  default. Display-only; no other surface reads it. */
   displayTheme: DisplayTheme;

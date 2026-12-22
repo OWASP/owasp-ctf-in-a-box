@@ -147,7 +147,7 @@ export default function DisplayBoard({
               width={eventLogo.w}
               height={eventLogo.h}
               decoding="async"
-              className="h-[6vh] w-auto max-w-[20vw] object-contain"
+              className={`h-[6vh] w-auto max-w-[20vw] object-contain${light ? ` ${LIGHT_DISPLAY.logoPlate}` : ""}`}
             />
           )}
           <h1 className={`truncate font-display text-[3.5vh] font-black tracking-tight ${textClass}`}>

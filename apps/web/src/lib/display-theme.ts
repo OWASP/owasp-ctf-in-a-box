@@ -35,6 +35,10 @@ export const LIGHT_DISPLAY = {
   /** Sponsor logos are black silhouettes on the white canvas: the dark
    *  board's `brightness-0 invert` without the invert. */
   logoFilter: "brightness-0",
+  /** The event logo is drawn in its own colours, and the upload guidance
+   *  recommends artwork for a dark background, so on white it sits on a
+   *  dark plate (the dark board's canvas) rather than vanishing. */
+  logoPlate: "rounded-md bg-[#1a1a2e] p-[0.6vh]",
 } as const;
 
 /** The Event tab's select options, in display order. */

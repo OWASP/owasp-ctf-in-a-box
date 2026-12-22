@@ -70,7 +70,7 @@ The palette lives in one file, `src/lib/display-theme.ts` (`LIGHT_DISPLAY`), as 
 | Rank 1 / 2 / 3 | `#d4a017` / `#a1a1aa` / `#14b8a6` | `#a16207` / `#71717a` / `#0f766e` | 4.9 / 4.8 / 5.5:1 |
 | Rank 4 and below | `#8f8f9b` | `#52525b` | 7.7:1 |
 
-The dark board's podium and green colours are below 3:1 on white, which is why the light variant has its own. Sponsor logos stay silhouettes: `brightness-0 invert` (white) on dark, `brightness-0` alone (black) on light, so a white-on-transparent logo is still visible. JPEG logos are shown unfiltered on both. The QR card is already dark modules on white and is the same in both.
+The dark board's podium and green colours are below 3:1 on white, which is why the light variant has its own. Sponsor logos stay silhouettes: `brightness-0 invert` (white) on dark, `brightness-0` alone (black) on light, so a white-on-transparent logo is still visible. JPEG logos are shown unfiltered on both. The event logo is drawn in its own colours on both, on a dark plate (`#1a1a2e`) in the light variant, because logo artwork is expected to suit a dark background. The QR card is already dark modules on white and is the same in both.
 
 ## 3. Typography
 

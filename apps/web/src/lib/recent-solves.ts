@@ -146,7 +146,7 @@ function parseStored(raw: unknown): StoredRecentSolve | null {
  */
 export async function captureRecentSolvesGeneration(): Promise<string | null> {
   try {
-    const [res] = await upstashPipeline([["GET", RECENT_SOLVES_GENERATION_KEY]]);
+    const [res] = await upstashPipeline([["GET", RECENT_SOLVES_GENERATION_KEY]], { timeoutMs: WRITE_TIMEOUT_MS });
     if (res.error) throw new Error(`recent-solves generation read failed: ${res.error}`);
     return typeof res.result === "string" && res.result ? res.result : "0";
   } catch (err) {

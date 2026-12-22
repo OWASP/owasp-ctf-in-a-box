@@ -36,6 +36,8 @@ describe("DisplayBoard — recent solves", () => {
   it("renders the feed below the top ten, with every public field", () => {
     const html = render();
     expect(html).toContain("Recent solves");
+    expect(html).toContain("Byte Me");
+    expect(html).toContain("Red Team");
     expect(html.indexOf("Byte Me")).toBeLessThan(html.indexOf("Red Team"));
     expect(html).toContain("Robots Only");
     expect(html).toContain("+50");

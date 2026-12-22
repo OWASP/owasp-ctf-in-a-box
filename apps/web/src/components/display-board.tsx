@@ -78,6 +78,8 @@ const LOGO_FALLBACK_TEXT_CLASSES: Record<SponsorLogoSize, string> = {
   lg: "text-[2.2vh]",
 };
 
+const POLL_TIMEOUT_MS = 10_000;
+
 /**
  * Format an ISO timestamp deterministically in UTC as HH:mm:ss for projector display.
  * Avoids browser/system timezone variance so wall clocks and projector snapshots stay consistent.
@@ -146,34 +148,48 @@ export default function DisplayBoard({
 
   useEffect(() => {
     let cancelled = false;
-    let latestSeq = 0;
+    let inFlight = false;
+    let activeController: AbortController | null = null;
     const load = async () => {
+      if (inFlight) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      const seq = ++latestSeq;
+      inFlight = true;
+      const controller = new AbortController();
+      activeController = controller;
+      const timeoutId = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
       try {
-        const res = await fetch("/api/board/recent-solves", { cache: "no-store" });
-        if (cancelled || seq !== latestSeq) return;
+        const res = await fetch("/api/board/recent-solves", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (cancelled) return;
         if (!res.ok) {
           setPolled([]);
           return;
         }
         const body = (await res.json()) as { solves?: unknown };
-        if (cancelled || seq !== latestSeq) return;
+        if (cancelled) return;
         if (!Array.isArray(body.solves)) {
           setPolled([]);
           return;
         }
         setPolled(body.solves as RecentSolveItem[]);
       } catch {
-        // A failed poll clears the feed rather than restoring the server seed:
-        // the seed can still carry titles a previous successful poll filtered
-        // out (a challenge hidden since), so reviving it would expose them.
-        if (!cancelled && seq === latestSeq) setPolled([]);
+        // A failed or timed-out poll clears the feed rather than restoring the
+        // server seed: the seed can still carry titles a previous successful
+        // poll filtered out (a challenge hidden since), so reviving it would
+        // expose them.
+        if (!cancelled) setPolled([]);
+      } finally {
+        clearTimeout(timeoutId);
+        if (activeController === controller) activeController = null;
+        inFlight = false;
       }
     };
     const id = setInterval(load, 15_000);
     return () => {
       cancelled = true;
+      activeController?.abort();
       clearInterval(id);
     };
   }, []);

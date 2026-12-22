@@ -150,20 +150,25 @@ describe("DisplayBoard — recent solves polling lifecycle", () => {
     expect(screen.queryByText("Recent solves")).toBeNull();
   });
 
-  it("ignores out-of-order responses and stale failures from earlier polls", async () => {
+  it("serializes polls with a bounded timeout so hung requests do not overlap or starve updates", async () => {
     const fetchMock = vi.fn();
     globalThis.fetch = fetchMock;
 
-    let resolvePollA!: (value: unknown) => void;
-    let resolvePollB!: (value: unknown) => void;
-    let rejectPollC!: (reason: unknown) => void;
-    let resolvePollD!: (value: unknown) => void;
-
-    fetchMock
-      .mockImplementationOnce(() => new Promise((r) => { resolvePollA = r; }))
-      .mockImplementationOnce(() => new Promise((r) => { resolvePollB = r; }))
-      .mockImplementationOnce(() => new Promise((_, rej) => { rejectPollC = rej; }))
-      .mockImplementationOnce(() => new Promise((r) => { resolvePollD = r; }));
+    let firstSignal: AbortSignal | undefined;
+    // First poll hangs until aborted by the 10s timeout.
+    fetchMock.mockImplementationOnce((_url: string, init?: RequestInit) => {
+      firstSignal = init?.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        firstSignal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      });
+    });
+    // Second poll succeeds cleanly.
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        solves: [{ ...freshSolves[0], team: "Recovered Squad", title: "Fresh After Timeout" }],
+      }),
+    });
 
     render(
       <DisplayBoard
@@ -174,56 +179,63 @@ describe("DisplayBoard — recent solves polling lifecycle", () => {
       />,
     );
 
-    // Start poll A (at 15s) and poll B (at 30s) before A finishes.
+    // At 15s, first poll starts.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(firstSignal?.aborted).toBe(false);
+
+    // At 25s (10s later), the hung poll times out, aborts, and clears the feed.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(firstSignal?.aborted).toBe(true);
+    expect(screen.queryByText("Initial Seed Solve")).toBeNull();
+    expect(screen.queryByText("Recent solves")).toBeNull();
+
+    // At 30s (5s later), the next interval fires and updates the feed.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Recovered Squad")).toBeDefined();
+    expect(screen.getByText("Fresh After Timeout")).toBeDefined();
+  });
+
+  it("skips a tick while a previous poll is still in flight and aborts on unmount", async () => {
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock;
+
+    let activeSignal: AbortSignal | undefined;
+    // Simulate a poll that ignores the abort timer (e.g. slow body) to verify
+    // the in-flight guard never starts a second overlapping fetch, and unmount aborts it.
+    fetchMock.mockImplementationOnce((_url: string, init?: RequestInit) => {
+      activeSignal = init?.signal ?? undefined;
+      return new Promise(() => {});
+    });
+
+    const { unmount } = render(
+      <DisplayBoard
+        rows={rows}
+        eventName="Fixture CTF"
+        phaseLabel="live"
+        recentSolves={seedSolves}
+      />,
+    );
+
+    await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Poll B completes first with the newer team name.
-    await act(async () => {
-      resolvePollB({
-        ok: true,
-        json: async () => ({
-          solves: [{ ...freshSolves[0], team: "Renamed Blue Squad", title: "Newer Poll B" }],
-        }),
-      });
-    });
-    expect(screen.getByText("Renamed Blue Squad")).toBeDefined();
-    expect(screen.getByText("Newer Poll B")).toBeDefined();
-
-    // Delayed poll A resolves later with stale data — must NOT overwrite B.
-    await act(async () => {
-      resolvePollA({
-        ok: true,
-        json: async () => ({
-          solves: [{ ...freshSolves[0], team: "Old Blue Team", title: "Stale Poll A" }],
-        }),
-      });
-    });
-    expect(screen.getByText("Renamed Blue Squad")).toBeDefined();
-    expect(screen.queryByText("Old Blue Team")).toBeNull();
-    expect(screen.queryByText("Stale Poll A")).toBeNull();
-
-    // Start poll C (at 45s) and poll D (at 60s); D succeeds, then C rejects — must NOT clear D.
+    // Even after another 15s tick, no second overlapping request is started while inFlight.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
-      await vi.advanceTimersByTimeAsync(15_000);
     });
-    await act(async () => {
-      resolvePollD({
-        ok: true,
-        json: async () => ({
-          solves: [{ ...freshSolves[0], team: "Final Squad", title: "Latest Poll D" }],
-        }),
-      });
-    });
-    expect(screen.getByText("Latest Poll D")).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    await act(async () => {
-      rejectPollC(new TypeError("late network failure"));
-    });
-    expect(screen.getByText("Latest Poll D")).toBeDefined();
-    expect(screen.getByText("Final Squad")).toBeDefined();
+    unmount();
+    expect(activeSignal?.aborted).toBe(true);
   });
 });

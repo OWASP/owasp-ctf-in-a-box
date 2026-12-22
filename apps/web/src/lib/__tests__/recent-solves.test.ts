@@ -318,10 +318,13 @@ describe("recordRecentSolve", () => {
 });
 
 describe("captureRecentSolvesGeneration", () => {
-  it("returns the stored generation, treating an absent key as 0", async () => {
+  it("returns the stored generation with a short explicit timeout, treating an absent key as 0", async () => {
     mocks.upstashPipeline.mockResolvedValueOnce([{ result: "5" }]);
     await expect(captureRecentSolvesGeneration()).resolves.toBe("5");
-    expect(mocks.upstashPipeline).toHaveBeenLastCalledWith([["GET", RECENT_SOLVES_GENERATION_KEY]]);
+    expect(mocks.upstashPipeline).toHaveBeenLastCalledWith(
+      [["GET", RECENT_SOLVES_GENERATION_KEY]],
+      { timeoutMs: 1500 },
+    );
 
     mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }]);
     await expect(captureRecentSolvesGeneration()).resolves.toBe("0");

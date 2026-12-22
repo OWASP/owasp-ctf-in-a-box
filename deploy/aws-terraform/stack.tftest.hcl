@@ -44,6 +44,13 @@ mock_provider "aws" {
     }
   }
 
+  // Two of AWS's published ROUTE53_HEALTHCHECKS ranges, enough to count rules.
+  mock_data "aws_ip_ranges" {
+    defaults = {
+      cidr_blocks = ["15.177.0.0/18", "54.183.255.128/26"]
+    }
+  }
+
   // The certificate's validation options are computed, and the DNS record
   // reads them — without a default the plan cannot resolve the index.
   mock_resource "aws_acm_certificate" {
@@ -1618,12 +1625,12 @@ run "without_behind_cloudflare_the_task_names_no_origin_secret" {
 }
 
 
-// --- uptime alarm (#593) -----------------------------------------------------
+// --- uptime alarm ------------------------------------------------------------
 //
-// Off unless alert_email is set. When set, the check must be the one the first
-// event built by hand (HTTPS string match on /health/deep through the public
-// name, SNI on), and the alarm and topic must be in us-east-1, the only region
-// with Route 53 health-check metrics, whatever the stack's region is.
+// Off unless alert_email is set. When set, the check is an HTTPS string match
+// on /health/deep through the public name, SNI on, and the alarm and topic
+// are in us-east-1, the only region with Route 53 health-check metrics,
+// whatever the stack's region is. A private event lets the health checkers in.
 
 run "no_alert_email_creates_no_alarm" {
   command = plan
@@ -1765,4 +1772,65 @@ run "an_alert_email_that_is_not_one_address_is_refused_at_plan" {
   }
 
   expect_failures = [var.alert_email]
+}
+
+run "a_private_event_lets_the_health_checkers_in_on_443" {
+  command = plan
+
+  variables {
+    alert_email       = "ops@example.org"
+    web_ingress_cidrs = ["203.0.113.0/24"]
+  }
+
+  assert {
+    condition = (
+      length(aws_vpc_security_group_ingress_rule.alb_https_route53_healthchecks) == 2 &&
+      aws_vpc_security_group_ingress_rule.alb_https_route53_healthchecks["15.177.0.0/18"].from_port == 443 &&
+      aws_vpc_security_group_ingress_rule.alb_https_route53_healthchecks["15.177.0.0/18"].to_port == 443 &&
+      aws_vpc_security_group_ingress_rule.alb_https_route53_healthchecks["54.183.255.128/26"].ip_protocol == "tcp"
+    )
+    error_message = "With web_ingress_cidrs narrowed and alert_email set, each ROUTE53_HEALTHCHECKS range must be let in on 443, or the check never passes."
+  }
+
+  assert {
+    condition     = data.aws_ip_ranges.route53_healthchecks[0].services == toset(["route53_healthchecks"])
+    error_message = "The ranges must be Route 53's health-checker ranges."
+  }
+
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.alb_http) == 1
+    error_message = "Port 80 stays limited to web_ingress_cidrs: the health check is HTTPS only."
+  }
+}
+
+run "a_public_event_needs_no_health_checker_rule" {
+  command = plan
+
+  variables {
+    alert_email = "ops@example.org"
+  }
+
+  assert {
+    condition = (
+      length(data.aws_ip_ranges.route53_healthchecks) == 0 &&
+      length(aws_vpc_security_group_ingress_rule.alb_https_route53_healthchecks) == 0
+    )
+    error_message = "With the ALB open to 0.0.0.0/0 the health checkers already get in; no ranges are read and no rule is added."
+  }
+}
+
+run "a_private_event_without_alert_email_adds_no_health_checker_rule" {
+  command = plan
+
+  variables {
+    web_ingress_cidrs = ["203.0.113.0/24"]
+  }
+
+  assert {
+    condition = (
+      length(data.aws_ip_ranges.route53_healthchecks) == 0 &&
+      length(aws_vpc_security_group_ingress_rule.alb_https_route53_healthchecks) == 0
+    )
+    error_message = "Without alert_email there is no health check, so the private event stays closed to Route 53."
+  }
 }

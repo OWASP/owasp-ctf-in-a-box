@@ -1,7 +1,4 @@
-// Uptime alarm (#593). Off unless `alert_email` is set.
-//
-// The first real event ran with no CloudWatch alarm at all, and one was built
-// by hand with the AWS CLI on the day. This is that alarm, in the module:
+// Uptime alarm. Off unless `alert_email` is set. When set it adds:
 //
 //   - a Route 53 health check on https://<domain>/health/deep that passes only
 //     when the body says "status":"ok" (every 30 s, unhealthy after 3 misses).
@@ -21,9 +18,18 @@
 //
 // AWS e-mails the address a confirmation link first; no alert is delivered
 // until it is followed.
+//
+// Route 53's health checkers reach the ALB from AWS's published
+// ROUTE53_HEALTHCHECKS ranges. With `web_ingress_cidrs` narrowed for a
+// private event, those ranges are let in on 443 as well; otherwise the check
+// could never pass and the alarm would mail "down" for the whole event.
 
 locals {
   uptime_alarm = var.alert_email != ""
+
+  // The ALB is narrowed below the whole internet, so the health checkers need
+  // a rule of their own.
+  health_checker_ingress = local.uptime_alarm && !contains(var.web_ingress_cidrs, "0.0.0.0/0")
 
   // The only region CloudWatch has Route 53 health-check metrics in.
   route53_metrics_region = "us-east-1"
@@ -88,3 +94,23 @@ resource "aws_cloudwatch_metric_alarm" "uptime" {
   alarm_actions = [aws_sns_topic.alerts[0].arn]
   ok_actions    = [aws_sns_topic.alerts[0].arn]
 }
+
+// Read only when the checkers need their own rule. Every region's ranges:
+// Route 53 runs its checkers from several regions, whatever `region` is.
+data "aws_ip_ranges" "route53_healthchecks" {
+  count = local.health_checker_ingress ? 1 : 0
+
+  services = ["route53_healthchecks"]
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_https_route53_healthchecks" {
+  for_each = toset(local.health_checker_ingress ? data.aws_ip_ranges.route53_healthchecks[0].cidr_blocks : [])
+
+  security_group_id = aws_security_group.alb.id
+  description       = "HTTPS from Route 53 health checkers (uptime alarm)"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = each.value
+}
+

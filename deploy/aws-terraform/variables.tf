@@ -42,7 +42,7 @@ variable "vpc_cidr" {
 }
 
 variable "web_ingress_cidrs" {
-  description = "Who may reach the ALB. Default is the public internet; narrow it for a private event."
+  description = "Who may reach the ALB. Default is the public internet; narrow it for a private event. With alert_email set and this narrowed, Route 53's health-checker ranges (AWS ROUTE53_HEALTHCHECKS) are also let in on 443, so the uptime check can reach the site."
   type        = list(string)
   default     = ["0.0.0.0/0"]
 

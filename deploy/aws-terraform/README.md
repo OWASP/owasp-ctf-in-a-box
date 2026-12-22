@@ -101,7 +101,9 @@ SNS after 2 minutes of failures, and again on recovery. The alarm and the
 topic live in `us-east-1` whatever `region` is, because that is the only
 region with Route 53 health-check metrics. AWS e-mails a confirmation link
 first: follow it before the event, or no alert arrives. `terraform output
-uptime_alarm` names what was made.
+uptime_alarm` names what was made. With `web_ingress_cidrs` narrowed for a
+private event, the module also lets AWS's Route 53 health-checker ranges in on
+443, one security group rule per range, so the check can reach the site.
 
 Turn the dials if that is too much: `app_desired_count = 1` (loses zero-downtime
 deploys), `cache_replica_count = 0` (loses automatic failover, single-AZ). What

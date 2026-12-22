@@ -277,7 +277,9 @@ Every command below uses these names:
   Setting `alert_email` makes the module build that monitor: a Route 53
   health check and a CloudWatch alarm that e-mails you (see
   [the module README](https://github.com/OWASP/owasp-ctf-in-a-box/tree/main/deploy/aws-terraform#what-it-costs)).
-  Follow the confirmation link AWS e-mails before the event. If you built
+  Follow the confirmation link AWS e-mails before the event. On a private
+  event (`web_ingress_cidrs` narrowed), the module also opens 443 to
+  Route 53's health-checker ranges, or the check could never pass. If you built
   the alarm by hand for an earlier event (tagged
   `ManagedBy=cli-not-terraform`), delete the hand-built health check,
   alarm and topic once the module's are in place, so you are not paged twice.

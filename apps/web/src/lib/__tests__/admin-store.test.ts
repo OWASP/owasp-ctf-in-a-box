@@ -89,7 +89,7 @@ describe("getAdminSettings", () => {
       quizMaxAttempts: null, quizRetryAfterMin: null, classicCooldownSec: null, teamMaxMembers: null, scoreCooldownMin: null,
       scoringStartsAt: null, scoringEndsAt: null, registrationStartsAt: null, registrationEndsAt: null,
       updatedBy: null, updatedAt: null, moduleOverrides: {},
-  enabledModuleIds: null, eventIdentity: {}, secureDevTargets: null, sponsorLogoSize: null,
+  enabledModuleIds: null, eventIdentity: {}, secureDevTargets: null, sponsorLogoSize: null, displayTheme: "dark",
     });
   });
 
@@ -160,7 +160,7 @@ describe("getAdminSettings", () => {
       enabledModuleIds: null,
       eventIdentity: {},
       secureDevTargets: null,
-      sponsorLogoSize: null,
+      sponsorLogoSize: null, displayTheme: "dark",
     });
   });
 
@@ -569,7 +569,7 @@ describe("scheduled windows", () => {
     quizMaxAttempts: null, quizRetryAfterMin: null, classicCooldownSec: null, teamMaxMembers: null, scoreCooldownMin: null,
     scoringStartsAt: null, scoringEndsAt: null, registrationStartsAt: null, registrationEndsAt: null,
     updatedBy: null, updatedAt: null, moduleOverrides: {}, enabledModuleIds: null,
-    eventIdentity: {}, secureDevTargets: null, sponsorLogoSize: null,
+    eventIdentity: {}, secureDevTargets: null, sponsorLogoSize: null, displayTheme: "dark",
   };
   const T = (iso: string) => Date.parse(iso);
 

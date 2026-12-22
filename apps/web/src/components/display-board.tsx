@@ -22,6 +22,10 @@ import {
   RECENT_SOLVE_MODULE_LABELS,
   type RecentSolveItem,
 } from "@/lib/recent-solves-keys";
+import {
+  createRecentSolvesPoller,
+  RECENT_SOLVES_POLL_INTERVAL_MS,
+} from "@/lib/display-board-poll";
 
 type DisplayRow = {
   key: string;
@@ -77,8 +81,6 @@ const LOGO_FALLBACK_TEXT_CLASSES: Record<SponsorLogoSize, string> = {
   md: "text-[1.8vh]",
   lg: "text-[2.2vh]",
 };
-
-const POLL_TIMEOUT_MS = 10_000;
 
 /**
  * Format an ISO timestamp deterministically in UTC as HH:mm:ss for projector display.
@@ -147,49 +149,13 @@ export default function DisplayBoard({
   }, [router]);
 
   useEffect(() => {
-    let cancelled = false;
-    let inFlight = false;
-    let activeController: AbortController | null = null;
-    const load = async () => {
-      if (inFlight) return;
-      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      inFlight = true;
-      const controller = new AbortController();
-      activeController = controller;
-      const timeoutId = setTimeout(() => controller.abort(), POLL_TIMEOUT_MS);
-      try {
-        const res = await fetch("/api/board/recent-solves", {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (cancelled) return;
-        if (!res.ok) {
-          setPolled([]);
-          return;
-        }
-        const body = (await res.json()) as { solves?: unknown };
-        if (cancelled) return;
-        if (!Array.isArray(body.solves)) {
-          setPolled([]);
-          return;
-        }
-        setPolled(body.solves as RecentSolveItem[]);
-      } catch {
-        // A failed or timed-out poll clears the feed rather than restoring the
-        // server seed: the seed can still carry titles a previous successful
-        // poll filtered out (a challenge hidden since), so reviving it would
-        // expose them.
-        if (!cancelled) setPolled([]);
-      } finally {
-        clearTimeout(timeoutId);
-        if (activeController === controller) activeController = null;
-        inFlight = false;
-      }
-    };
-    const id = setInterval(load, 15_000);
+    const poller = createRecentSolvesPoller({
+      fetchImpl: (input, init) => fetch(input, init),
+      onUpdate: setPolled,
+    });
+    const id = setInterval(() => void poller.poll(), RECENT_SOLVES_POLL_INTERVAL_MS);
     return () => {
-      cancelled = true;
-      activeController?.abort();
+      poller.stop();
       clearInterval(id);
     };
   }, []);

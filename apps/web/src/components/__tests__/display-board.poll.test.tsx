@@ -149,4 +149,81 @@ describe("DisplayBoard — recent solves polling lifecycle", () => {
     expect(screen.queryByText("Fresh Polled Solve")).toBeNull();
     expect(screen.queryByText("Recent solves")).toBeNull();
   });
+
+  it("ignores out-of-order responses and stale failures from earlier polls", async () => {
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock;
+
+    let resolvePollA!: (value: unknown) => void;
+    let resolvePollB!: (value: unknown) => void;
+    let rejectPollC!: (reason: unknown) => void;
+    let resolvePollD!: (value: unknown) => void;
+
+    fetchMock
+      .mockImplementationOnce(() => new Promise((r) => { resolvePollA = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolvePollB = r; }))
+      .mockImplementationOnce(() => new Promise((_, rej) => { rejectPollC = rej; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolvePollD = r; }));
+
+    render(
+      <DisplayBoard
+        rows={rows}
+        eventName="Fixture CTF"
+        phaseLabel="live"
+        recentSolves={seedSolves}
+      />,
+    );
+
+    // Start poll A (at 15s) and poll B (at 30s) before A finishes.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+
+    // Poll B completes first with the newer team name.
+    await act(async () => {
+      resolvePollB({
+        ok: true,
+        json: async () => ({
+          solves: [{ ...freshSolves[0], team: "Renamed Blue Squad", title: "Newer Poll B" }],
+        }),
+      });
+    });
+    expect(screen.getByText("Renamed Blue Squad")).toBeDefined();
+    expect(screen.getByText("Newer Poll B")).toBeDefined();
+
+    // Delayed poll A resolves later with stale data — must NOT overwrite B.
+    await act(async () => {
+      resolvePollA({
+        ok: true,
+        json: async () => ({
+          solves: [{ ...freshSolves[0], team: "Old Blue Team", title: "Stale Poll A" }],
+        }),
+      });
+    });
+    expect(screen.getByText("Renamed Blue Squad")).toBeDefined();
+    expect(screen.queryByText("Old Blue Team")).toBeNull();
+    expect(screen.queryByText("Stale Poll A")).toBeNull();
+
+    // Start poll C (at 45s) and poll D (at 60s); D succeeds, then C rejects — must NOT clear D.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    await act(async () => {
+      resolvePollD({
+        ok: true,
+        json: async () => ({
+          solves: [{ ...freshSolves[0], team: "Final Squad", title: "Latest Poll D" }],
+        }),
+      });
+    });
+    expect(screen.getByText("Latest Poll D")).toBeDefined();
+
+    await act(async () => {
+      rejectPollC(new TypeError("late network failure"));
+    });
+    expect(screen.getByText("Latest Poll D")).toBeDefined();
+    expect(screen.getByText("Final Squad")).toBeDefined();
+  });
 });

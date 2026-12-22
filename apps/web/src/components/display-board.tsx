@@ -146,16 +146,19 @@ export default function DisplayBoard({
 
   useEffect(() => {
     let cancelled = false;
+    let latestSeq = 0;
     const load = async () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      const seq = ++latestSeq;
       try {
         const res = await fetch("/api/board/recent-solves", { cache: "no-store" });
+        if (cancelled || seq !== latestSeq) return;
         if (!res.ok) {
-          if (!cancelled) setPolled([]);
+          setPolled([]);
           return;
         }
         const body = (await res.json()) as { solves?: unknown };
-        if (cancelled) return;
+        if (cancelled || seq !== latestSeq) return;
         if (!Array.isArray(body.solves)) {
           setPolled([]);
           return;
@@ -165,7 +168,7 @@ export default function DisplayBoard({
         // A failed poll clears the feed rather than restoring the server seed:
         // the seed can still carry titles a previous successful poll filtered
         // out (a challenge hidden since), so reviving it would expose them.
-        if (!cancelled) setPolled([]);
+        if (!cancelled && seq === latestSeq) setPolled([]);
       }
     };
     const id = setInterval(load, 15_000);

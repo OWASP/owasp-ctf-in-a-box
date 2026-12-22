@@ -20,24 +20,25 @@
 // is disabled, or its classic story step is locked for an anonymous viewer
 // (ADR 60). The admin-only activity log is never read here.
 //
-// FAIL-CLOSED DIRECTION FOR CONTENT DISCLOSURE: challenge and module listers
-// (`listChallenges`, `listStories`, `listQuestions`, `getChallengeCatalog`,
-// `getEnabledApps`) run across each module to resolve titles and verify active
-// visibility. If any lister fails or rejects, its title map resolves to null,
-// causing solves for that module to be omitted. The projector board is a
-// public, unauthenticated display surface: displaying a solve whose release
-// schedule, disabled status, or story-step lock cannot be positively verified
-// risks leaking unreleased challenges or locked story titles to contestants.
-// Failing closed by omitting unverified lines preserves this confidentiality
-// boundary.
+// FAIL-CLOSED DIRECTION FOR CONTENT DISCLOSURE: visibility settings
+// (`getAdminSettings`) and module listers (`listChallenges`, `listStories`,
+// `listQuestions`, `getChallengeCatalog`) run to resolve titles and verify
+// active visibility. If the settings read fails, the feed returns empty rather
+// than falling back to deployment defaults (which would treat disabled targets
+// as live on a `SCORE_IMAGE` box). If any module lister fails or rejects, its
+// title map resolves to null, omitting solves for that module. The projector
+// board is a public, unauthenticated display surface: failing closed preserves
+// this confidentiality boundary.
 import "server-only";
 import type { AppId } from "@/lib/apps";
+import { getAdminSettings } from "@/lib/admin-store";
 import { getChallengeCatalog } from "@/lib/challenges";
 import { listChallenges, listStories } from "@/lib/classic-store";
-import { getEnabledApps } from "@/lib/enabled-apps";
-import { isModuleLive } from "@/lib/enabled-modules";
+import { defaultEnabledModules, secureDevAvailable } from "@/lib/module-defaults";
+import type { ModuleId } from "@/lib/modules";
 import { listQuestions } from "@/lib/quiz-store";
 import { isChallengeVisible } from "@/lib/classic-release";
+import { DEFAULT_SECURE_DEV_TARGETS } from "@/lib/secure-dev-targets";
 import { isLocked, storyPositions } from "@/lib/story-lock";
 import { teamKey } from "@/lib/team-keys";
 import { getViewerTeam } from "@/lib/team-store";
@@ -222,6 +223,27 @@ export async function recordRecentSolve(input: {
 }
 
 /**
+ * Reads live module and Secure Development target visibility from Redis with
+ * fail-closed error handling: defaults apply ONLY after a successful read
+ * with no stored override. A failed settings read returns null so no lines
+ * are disclosed when visibility cannot be verified.
+ */
+async function readFeedVisibility(): Promise<{
+  modules: ReadonlySet<ModuleId>;
+  secureDevTargets: ReadonlySet<AppId>;
+} | null> {
+  try {
+    const settings = await getAdminSettings();
+    const modules = new Set<ModuleId>(settings.enabledModuleIds ?? defaultEnabledModules(process.env));
+    if (!secureDevAvailable(process.env)) modules.delete("secure-development");
+    const secureDevTargets = new Set<AppId>(settings.secureDevTargets ?? DEFAULT_SECURE_DEV_TARGETS);
+    return { modules, secureDevTargets };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Resolves visible classic challenge titles. Story positions are constructed
  * using visible challenges only: an unreleased or disabled challenge cannot
  * advance a story step or affect the locked status of subsequent steps. If
@@ -229,7 +251,6 @@ export async function recordRecentSolve(input: {
  * (fail closed on disclosure).
  */
 async function classicTitles(): Promise<Map<string, string> | null> {
-  if (!(await isModuleLive("classic"))) return null;
   try {
     const [challenges, stories] = await Promise.all([listChallenges(), listStories()]);
     const nowMs = Date.now();
@@ -252,7 +273,6 @@ async function classicTitles(): Promise<Map<string, string> | null> {
 
 /** Resolves live quiz prompts. Returns null on store error to omit quiz feed lines (fail closed). */
 async function quizTitles(): Promise<Map<string, string> | null> {
-  if (!(await isModuleLive("quiz"))) return null;
   try {
     return new Map((await listQuestions()).map((q) => [q.id, q.prompt]));
   } catch {
@@ -263,15 +283,13 @@ async function quizTitles(): Promise<Map<string, string> | null> {
 /** SD catalogue keys are `<app>:<id>`; only targets the event still serves
  *  are included. A failed/empty catalogue hides all SD lines for this read
  *  (fail closed on disclosure). */
-async function secureDevTitles(): Promise<Map<string, string> | null> {
-  if (!(await isModuleLive("secure-development"))) return null;
+async function secureDevTitles(enabledTargets: ReadonlySet<AppId>): Promise<Map<string, string> | null> {
   try {
-    const [catalog, enabled] = await Promise.all([getChallengeCatalog(), getEnabledApps()]);
+    const catalog = await getChallengeCatalog();
     if (!catalog) return null;
-    const apps = new Set(enabled.map((a) => a.id));
     const titles = new Map<string, string>();
     for (const [app, list] of Object.entries(catalog.byApp)) {
-      if (!isAppId(app) || !apps.has(app)) continue;
+      if (!isAppId(app) || !enabledTargets.has(app)) continue;
       for (const challenge of list ?? []) titles.set(`${app}:${challenge.id}`, challenge.description);
     }
     return titles;
@@ -321,13 +339,16 @@ export async function listRecentSolves(limit: number = RECENT_SOLVES_LIMIT): Pro
   const events = ids.map((_, i) => parseStored(values[i])).filter((e): e is StoredRecentSolve => e !== null);
   if (events.length === 0) return [];
 
+  const visibility = await readFeedVisibility();
+  if (!visibility) return [];
+
   const teamIds = [...new Set(events.map((e) => e.teamId))];
-  const has = (module: RecentSolveModule) => events.some((e) => e.module === module);
+  const has = (module: RecentSolveModule) => events.some((e) => e.module === module) && visibility.modules.has(module);
   const [teamNames, classic, quiz, secureDev] = await Promise.all([
     resolveTeamNames(teamIds),
     has("classic") ? classicTitles() : null,
     has("quiz") ? quizTitles() : null,
-    has("secure-development") ? secureDevTitles() : null,
+    has("secure-development") ? secureDevTitles(visibility.secureDevTargets) : null,
   ]);
 
   const out: RecentSolveItem[] = [];

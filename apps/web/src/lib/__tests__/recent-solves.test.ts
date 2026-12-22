@@ -20,25 +20,23 @@ const mocks = vi.hoisted(() => ({
   getViewerTeam: vi.fn(),
   upstashEval: vi.fn(),
   upstashPipeline: vi.fn(),
-  isModuleLive: vi.fn<(id: string) => Promise<boolean>>(),
+  getAdminSettings: vi.fn(),
   listChallenges: vi.fn(),
   listStories: vi.fn(),
   listQuestions: vi.fn(),
   getChallengeCatalog: vi.fn(),
-  getEnabledApps: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/team-store", () => ({ getViewerTeam: mocks.getViewerTeam }));
 vi.mock("@/lib/upstash", () => ({ upstashEval: mocks.upstashEval, upstashPipeline: mocks.upstashPipeline }));
-vi.mock("@/lib/enabled-modules", () => ({ isModuleLive: mocks.isModuleLive }));
+vi.mock("@/lib/admin-store", () => ({ getAdminSettings: mocks.getAdminSettings }));
 vi.mock("@/lib/classic-store", () => ({
   listChallenges: mocks.listChallenges,
   listStories: mocks.listStories,
 }));
 vi.mock("@/lib/quiz-store", () => ({ listQuestions: mocks.listQuestions }));
 vi.mock("@/lib/challenges", () => ({ getChallengeCatalog: mocks.getChallengeCatalog }));
-vi.mock("@/lib/enabled-apps", () => ({ getEnabledApps: mocks.getEnabledApps }));
 
 import { captureRecentSolvesGeneration, listRecentSolves, recordRecentSolve } from "@/lib/recent-solves";
 
@@ -99,7 +97,11 @@ function readReturns(
 }
 
 function readDefaults() {
-  mocks.isModuleLive.mockResolvedValue(true);
+  process.env.SCORE_IMAGE = "ghcr.io/owasp/ctf-scorer:test";
+  mocks.getAdminSettings.mockResolvedValue({
+    enabledModuleIds: ["classic", "quiz", "secure-development"],
+    secureDevTargets: ["dvwa"],
+  });
   mocks.listChallenges.mockResolvedValue([{ id: "c1", title: "Robots Only", points: 50 }]);
   mocks.listStories.mockResolvedValue([]);
   mocks.listQuestions.mockResolvedValue([{ id: "q1", prompt: "What is XSS?", points: 10 }]);
@@ -110,7 +112,6 @@ function readDefaults() {
     },
     total: 2,
   });
-  mocks.getEnabledApps.mockResolvedValue([{ id: "dvwa" }]);
 }
 
 beforeEach(() => {
@@ -445,10 +446,28 @@ describe("listRecentSolves", () => {
     const withoutCatalog = await listRecentSolves();
     expect(withoutCatalog.map((s) => s.module)).toEqual(["classic", "quiz"]);
 
-    // 5. getEnabledApps rejects -> secure-development omitted
-    mocks.getEnabledApps.mockRejectedValueOnce(new Error("enabled apps unavailable"));
-    const withoutEnabledApps = await listRecentSolves();
-    expect(withoutEnabledApps.map((s) => s.module)).toEqual(["classic", "quiz"]);
+    // 5. getAdminSettings rejects -> fail closed (empty feed, never fall back to SCORE_IMAGE defaults)
+    mocks.getAdminSettings.mockRejectedValueOnce(new Error("settings unavailable"));
+    expect(await listRecentSolves()).toEqual([]);
+  });
+
+  it("applies SCORE_IMAGE defaults only after a successful settings read with no overrides", async () => {
+    readReturns([
+      [
+        "secure-development:webgoat:w1:red",
+        JSON.stringify(stored({ module: "secure-development", app: "webgoat", challengeId: "w1", points: 40 })),
+      ],
+    ]);
+
+    // When settings read fails, even with SCORE_IMAGE set, nothing leaks.
+    mocks.getAdminSettings.mockRejectedValueOnce(new Error("redis blip"));
+    expect(await listRecentSolves()).toEqual([]);
+
+    // When settings read succeeds with null overrides, deployment defaults apply.
+    mocks.getAdminSettings.mockResolvedValueOnce({ enabledModuleIds: null, secureDevTargets: null });
+    expect(await listRecentSolves()).toEqual([
+      { team: "Red Team", title: "Disabled target", module: "secure-development", points: 40, at: T },
+    ]);
   });
 
   it("does not let hidden newest lines consume the projector's slots", async () => {
@@ -489,7 +508,10 @@ describe("listRecentSolves", () => {
   });
 
   it("drops every line whose module is switched off", async () => {
-    mocks.isModuleLive.mockImplementation(async (id: string) => id === "quiz");
+    mocks.getAdminSettings.mockResolvedValue({
+      enabledModuleIds: ["quiz"],
+      secureDevTargets: ["dvwa"],
+    });
     readReturns([
       ["classic:-:c1:red", JSON.stringify(stored())],
       ["quiz:-:q1:red", JSON.stringify(stored({ module: "quiz", challengeId: "q1", points: 10 }))],

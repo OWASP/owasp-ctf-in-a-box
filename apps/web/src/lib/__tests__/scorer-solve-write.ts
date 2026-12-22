@@ -21,9 +21,10 @@ export async function scorerSolveWrite(
     judged = typeof read.result === "string" ? read.result : "";
   }
   const lower = login.toLowerCase();
-  return upstashEval(
+  const reply = await upstashEval(
     RECORD_SOLVES_SCRIPT,
     [`ctf:solves:${target}`, `ctf:score-hold:${id}`, "ctf:auth:user", `ctf:link:github:${lower}`, "ctf:admin:settings"],
     [id, at, lower, String(Date.parse(at)), judged, challenge],
   );
+  return Array.isArray(reply) ? reply[0] : reply;
 }

@@ -1121,3 +1121,107 @@ test("serve(): SIGTERM during the Redis wait exits 0 at once, without listening"
   assert.deepEqual(exits, [0]);
   assert.ok(logs.includes("ctf-score-engine: stopping"));
 });
+
+test("POST /score: records fresh secure-development solves to recent-solves feed using player's teamId", async (t) => {
+  const alice = pid("alice");
+  const bob = pid("bob");
+  const store = createMemoryStore({
+    teams: [{ slug: "red-team", name: "Red Team", members: [alice, bob] }],
+  });
+  const tasks = [];
+  const server = await startServer({
+    rubric: RUBRIC,
+    store,
+    token: TOKEN,
+    now: () => T[0],
+    onFeedTask: (task) => tasks.push(task),
+  });
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const postScore = (body) =>
+    fetch(`${base}/score`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  // Fresh solve records one feed line with teamId (no player id or teamName).
+  const res1 = await postScore({ player: alice, target: "dvwa", solved: ["sqli-low"], at: T[0] });
+  assert.equal(res1.status, 202);
+  await Promise.all(tasks.splice(0));
+  const events = await store.getRecentSolves();
+  assert.deepEqual(events, [
+    {
+      module: "secure-development",
+      app: "dvwa",
+      challengeId: "sqli-low",
+      points: 1,
+      teamId: "red-team",
+      at: T[0],
+    },
+  ]);
+  assert.ok(!JSON.stringify(events).includes(alice));
+  assert.ok(!JSON.stringify(events).includes("Red Team"));
+
+  // Replay by the same player adds nothing to the feed.
+  const res2 = await postScore({ player: alice, target: "dvwa", solved: ["sqli-low"], at: T[1] });
+  assert.equal(res2.status, 202);
+  assert.equal(tasks.length, 0);
+
+  // Teamless player scores 202 and writes no feed line.
+  const solo = pid("solo");
+  const res3 = await postScore({ player: solo, target: "dvwa", solved: ["sqli-low"], at: T[1] });
+  assert.equal(res3.status, 202);
+  await Promise.all(tasks.splice(0));
+  assert.equal((await store.getRecentSolves()).length, 1);
+});
+
+test("POST /score: feed write errors never fail the 202 response, and a reset rejects stale feed writes", async (t) => {
+  const alice = pid("alice");
+  const store = createMemoryStore({
+    teams: [{ slug: "red-team", name: "Red Team", members: [alice] }],
+  });
+  const tasks = [];
+  // Simulate a master reset landing between generation capture and feed write.
+  const origRecordSolves = store.recordSolves.bind(store);
+  store.recordSolves = async (...args) => {
+    const out = await origRecordSolves(...args);
+    store.__resetFeed();
+    return out;
+  };
+  const server = await startServer({
+    rubric: RUBRIC,
+    store,
+    token: TOKEN,
+    now: () => T[0],
+    onFeedTask: (task) => tasks.push(task),
+  });
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const postScore = (body) =>
+    fetch(`${base}/score`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  const res = await postScore({ player: alice, target: "dvwa", solved: ["sqli-low"], at: T[0] });
+  assert.equal(res.status, 202);
+  await Promise.all(tasks.splice(0));
+  assert.deepEqual(await store.getRecentSolves(), []);
+
+  // Feed write failure still returns 202.
+  store.recordSolves = origRecordSolves;
+  store.getTeamForPlayer = async () => {
+    throw new Error("redis blip");
+  };
+  const origErr = console.error;
+  console.error = () => {};
+  try {
+    const res2 = await postScore({ player: alice, target: "juice-shop", solved: ["reflected-xss-search"], at: T[1] });
+    assert.equal(res2.status, 202);
+    await Promise.all(tasks.splice(0));
+  } finally {
+    console.error = origErr;
+  }
+});

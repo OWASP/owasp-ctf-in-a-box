@@ -84,7 +84,14 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-export function createHandler({ rubric = null, store, token, now = () => new Date().toISOString(), work = { enter: () => true, leave() {} } }) {
+export function createHandler({
+  rubric = null,
+  store,
+  token,
+  now = () => new Date().toISOString(),
+  work = { enter: () => true, leave() {} },
+  onFeedTask = null,
+}) {
   if (!token) throw new Error("refusing to start: set CTF_SCORE_BEARER_TOKEN or SCORER_TOKEN");
   // Without a rubric the board can only cover targets this process has seen
   // solves for — degenerate, but honest.
@@ -197,16 +204,66 @@ export function createHandler({ rubric = null, store, token, now = () => new Dat
     // again), a deleted player
     // 422 (final, ADR 67). A store error throws to the 500 below, so sync
     // retries and nothing is lost.
+    // Captured BEFORE the score write: a master reset during scoring advances
+    // the generation, and the async feed write below then refuses to restore a
+    // pre-reset solve into the fresh event. A failed capture only skips the
+    // cosmetic feed line; it never fails the score.
+    let feedGeneration = null;
+    if (rubric && ids.length > 0 && typeof store.getFeedGeneration === "function") {
+      try {
+        feedGeneration = await store.getFeedGeneration();
+      } catch (err) {
+        const label = err instanceof Error ? err.message : "non-Error throw";
+        console.error(`[recent-solves] feed generation read failed: ${label}`);
+      }
+    }
     const written = await store.recordSolves(target, player, ids, solvedAt.iso, login ?? "", solvedAt.resetAt);
-    if (written === "pre-reset") {
+    const verdict = typeof written === "string" ? written : written.verdict;
+    const added = typeof written === "string" ? [] : written.added;
+    if (verdict === "pre-reset") {
       return json(res, 422, { error: "the score predates the last master reset", refused: "pre-reset" });
     }
-    if (written === "stale") return json(res, 503, { error: "the master reset changed while the score was judged" });
-    if (written === "pending") return json(res, 503, { error: "player scores on hold" });
-    if (written === "unlinked") return json(res, 503, { error: "the login no longer links to this player" });
-    if (written === "deleted") return json(res, 422, { error: "player deleted", refused: "player-deleted" });
+    if (verdict === "stale") return json(res, 503, { error: "the master reset changed while the score was judged" });
+    if (verdict === "pending") return json(res, 503, { error: "player scores on hold" });
+    if (verdict === "unlinked") return json(res, 503, { error: "the login no longer links to this player" });
+    if (verdict === "deleted") return json(res, 422, { error: "player deleted", refused: "player-deleted" });
     if (!rubric) seenTargets.add(target);
     res.writeHead(202).end();
+    // The projector feed: only newly banked solves become lines, storing the
+    // team id so display names resolve live on the board. Cosmetic and
+    // fail-open: the score is acknowledged immediately (202) so feed writes
+    // never delay a scoring response.
+    if (
+      rubric &&
+      added.length > 0 &&
+      feedGeneration !== null &&
+      typeof store.getTeamForPlayer === "function" &&
+      typeof store.recordRecentSolves === "function"
+    ) {
+      const task = (async () => {
+        try {
+          const teamId = await store.getTeamForPlayer(player);
+          if (teamId) {
+            await store.recordRecentSolves(
+              added.map((id) => ({
+                target,
+                id,
+                points: rubric.pointsFor(target, id) ?? 0,
+                at: solvedAt.iso,
+                teamId,
+              })),
+              feedGeneration,
+            );
+          }
+        } catch (err) {
+          const label = err instanceof Error ? err.message : "non-Error throw";
+          console.error(`[recent-solves] secure-development feed write failed: ${label}`);
+        }
+      })();
+      if (typeof onFeedTask === "function") {
+        onFeedTask(task);
+      }
+    }
   }
 
   return async (req, res) => {

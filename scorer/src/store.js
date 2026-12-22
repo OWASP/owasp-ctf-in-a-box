@@ -37,6 +37,29 @@ export const AUTH_USER_ROWS_KEY = "ctf:auth:user";
 // and sync/src/redis.js resolve the same key, the login lowercased.
 export const LINK_GITHUB_PREFIX = "ctf:link:github:";
 
+// The projector board's recent-solves feed keys and Lua write script. Mirrors
+// apps/web/src/lib/recent-solves-keys.ts and recent-solves.ts — the two
+// services share Redis, not code.
+export const RECENT_SOLVES_KEY = "ctf:feed:recent-solves";
+export const RECENT_SOLVES_DATA_KEY = "ctf:feed:recent-solves:data";
+export const RECENT_SOLVES_GENERATION_KEY = "ctf:admin:feed-generation";
+export const RECENT_SOLVES_MAX = 50;
+
+export const RECENT_SCRIPT = `
+local generation = redis.call('GET', KEYS[3]) or '0'
+if generation ~= ARGV[5] then return -1 end
+if redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end
+redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1])
+redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
+local last = -(tonumber(ARGV[4]) + 1)
+local evicted = redis.call('ZRANGE', KEYS[1], 0, last)
+redis.call('ZREMRANGEBYRANK', KEYS[1], 0, last)
+for i = 1, #evicted do redis.call('HDEL', KEYS[2], evicted[i]) end
+return 1
+`;
+
+const recentId = (target, id, teamId) => `secure-development:${target}:${id}:${teamId}`;
+
 // The solve write, judged against the master-reset epoch and the score hold
 // in the same EVAL, so no reset, delete or unlink can land between the checks
 // and the write.
@@ -84,14 +107,20 @@ if redis.call('EXISTS', KEYS[2]) == 1 then
   return 'deleted'
 end
 if ARGV[3] ~= '' and redis.call('GET', KEYS[4]) ~= ARGV[1] then return 'unlinked' end
+local added = {}
 for i = 6, #ARGV do
   local field = ARGV[1] .. ':' .. ARGV[i]
   local cur = redis.call('HGET', KEYS[1], field)
-  if not cur or ARGV[2] < cur then redis.call('HSET', KEYS[1], field, ARGV[2]) end
+  if not cur then
+    redis.call('HSET', KEYS[1], field, ARGV[2])
+    table.insert(added, ARGV[i])
+  elseif ARGV[2] < cur then
+    redis.call('HSET', KEYS[1], field, ARGV[2])
+  end
 end
-return 'ok'
+return {'ok', unpack(added)}
 `;
-const SOLVE_VERDICTS = new Set(["ok", "pending", "deleted", "unlinked", "pre-reset", "stale"]);
+const REFUSAL_VERDICTS = new Set(["pending", "deleted", "unlinked", "pre-reset", "stale"]);
 
 // Generic scheduled window: true when `now` is before start / after end.
 // Absent or unparseable bounds are ignored (no bound) — the registration
@@ -155,27 +184,35 @@ export function createMemoryStore({ teams = [] } = {}) {
   const holds = new Set();
   const users = new Set();
   const links = new Map();
+  const recent = new Map(); // id -> { score, event }
+  let feedGeneration = 0;
   return {
     holds,
     users,
     links,
     async recordSolves(target, player, ids, at, login = "", judgedResetAt = "") {
-      if (ids.length === 0) return "ok";
+      if (ids.length === 0) return { verdict: "ok", added: [] };
       const reset = typeof policy?.resetAt === "string" ? policy.resetAt : "";
       if (reset !== "") {
-        if (/^\d+$/.test(reset) && Date.parse(at) < Number(reset)) return "pre-reset";
-        if (reset !== judgedResetAt) return "stale";
+        if (/^\d+$/.test(reset) && Date.parse(at) < Number(reset)) return { verdict: "pre-reset", added: [] };
+        if (reset !== judgedResetAt) return { verdict: "stale", added: [] };
       }
-      if (holds.has(player)) return users.has(player) ? "pending" : "deleted";
+      if (holds.has(player)) return { verdict: users.has(player) ? "pending" : "deleted", added: [] };
       const lower = String(login).toLowerCase();
-      if (lower !== "" && links.get(lower) !== player) return "unlinked";
+      if (lower !== "" && links.get(lower) !== player) return { verdict: "unlinked", added: [] };
       let hash = hashes.get(solvesKey(target));
       if (!hash) hashes.set(solvesKey(target), (hash = new Map()));
+      const added = [];
       for (const id of ids) {
         const field = solveField(player, id);
-        if (!hash.has(field) || at < hash.get(field)) hash.set(field, at); // earliest wins; replays no-op
+        if (!hash.has(field)) {
+          hash.set(field, at);
+          added.push(id);
+        } else if (at < hash.get(field)) {
+          hash.set(field, at); // earliest wins; replays no-op
+        }
       }
-      return "ok";
+      return { verdict: "ok", added };
     },
     async getSolves(target) {
       return Object.fromEntries(hashes.get(solvesKey(target)) ?? []);
@@ -197,6 +234,47 @@ export function createMemoryStore({ teams = [] } = {}) {
     // this store has no ctf:team:* data of its own to read.
     async getTeams() {
       return teams.map((t) => ({ ...t, members: [...t.members].sort() }));
+    },
+    async getTeamForPlayer(playerId) {
+      const team = teams.find((t) => (t.members ?? []).includes(playerId));
+      return team ? team.slug : null;
+    },
+    async getFeedGeneration() {
+      return String(feedGeneration);
+    },
+    // Test seam mirroring the app's master reset: advance the fence and clear
+    // the feed in one synchronous step, matching RESET_SCRIPT in Redis.
+    __resetFeed() {
+      feedGeneration += 1;
+      recent.clear();
+    },
+    async recordRecentSolves(entries, generation) {
+      if (generation === undefined || generation === null) return;
+      if (String(generation) !== String(feedGeneration)) return;
+      for (const entry of entries) {
+        const id = recentId(entry.target, entry.id, entry.teamId);
+        if (recent.has(id)) continue;
+        const event = {
+          module: "secure-development",
+          app: entry.target,
+          challengeId: entry.id,
+          points: entry.points,
+          teamId: entry.teamId,
+          at: entry.at,
+        };
+        const score = Date.parse(entry.at);
+        recent.set(id, { score: Number.isFinite(score) ? score : Date.now(), event });
+      }
+      const kept = [...recent.entries()]
+        .sort((a, b) => b[1].score - a[1].score)
+        .slice(0, RECENT_SOLVES_MAX);
+      recent.clear();
+      for (const [id, row] of kept) recent.set(id, row);
+    },
+    async getRecentSolves() {
+      return [...recent.values()]
+        .sort((a, b) => b.score - a.score)
+        .map((row) => row.event);
     },
   };
 }
@@ -285,26 +363,70 @@ export function createRedisStore({
   }
 
   return {
-    /** "ok" | "pending" | "deleted" | "unlinked" | "pre-reset" | "stale" — see
-     *  RECORD_SOLVES_SCRIPT. `at` is the ISO solve time. `login` is the GitHub
+    /** Returns `{ verdict, added }` where `verdict` is
+     *  "ok" | "pending" | "deleted" | "unlinked" | "pre-reset" | "stale" and
+     *  `added` lists the challenge ids newly banked by this write (empty on
+     *  replays or refusals). `at` is the ISO solve time. `login` is the GitHub
      *  login the player was resolved from, or "" for a caller that resolved
      *  none; `judgedResetAt` is the settings' `resetAt` the score was judged
      *  against, or "". A script error or any other reply throws, so the
      *  caller answers 5xx and sync retries. */
     async recordSolves(target, player, ids, at, login = "", judgedResetAt = "") {
-      if (ids.length === 0) return "ok";
+      if (ids.length === 0) return { verdict: "ok", added: [] };
       const atMs = Date.parse(at);
       if (!Number.isFinite(atMs)) throw new Error("recordSolves: unparseable at");
       const lower = String(login).toLowerCase();
-      const verdict = await evalScript(
+      const reply = await evalScript(
         RECORD_SOLVES_SCRIPT,
         [solvesKey(target), scoreHoldKey(player), AUTH_USER_ROWS_KEY, `${LINK_GITHUB_PREFIX}${lower}`, ADMIN_SETTINGS_KEY],
         [player, at, lower, String(atMs), judgedResetAt ?? "", ...ids],
       );
-      if (!SOLVE_VERDICTS.has(verdict)) {
-        throw new Error(`recordSolves: unexpected script reply ${JSON.stringify(verdict)}`);
+      if (Array.isArray(reply) && reply[0] === "ok" && reply.slice(1).every((x) => typeof x === "string")) {
+        return { verdict: "ok", added: reply.slice(1) };
       }
-      return verdict;
+      if (reply === "ok") return { verdict: "ok", added: [] };
+      if (typeof reply === "string" && REFUSAL_VERDICTS.has(reply)) {
+        return { verdict: reply, added: [] };
+      }
+      throw new Error(`recordSolves: unexpected script reply ${JSON.stringify(reply)}`);
+    },
+    async getTeamForPlayer(playerId) {
+      const [slug] = await pipeline([["HGET", `ctf:user:${playerId}`, "team"]]);
+      return typeof slug === "string" && slug ? slug : null;
+    },
+    async getFeedGeneration() {
+      const [raw] = await pipeline([["GET", RECENT_SOLVES_GENERATION_KEY]]);
+      return typeof raw === "string" && raw ? raw : "0";
+    },
+    async recordRecentSolves(entries, generation) {
+      if (entries.length === 0) return;
+      if (generation === undefined || generation === null) return;
+      await pipeline(
+        entries.map((entry) => {
+          const event = {
+            module: "secure-development",
+            app: entry.target,
+            challengeId: entry.id,
+            points: entry.points,
+            teamId: entry.teamId,
+            at: entry.at,
+          };
+          const score = Date.parse(entry.at);
+          return [
+            "EVAL",
+            RECENT_SCRIPT,
+            3,
+            RECENT_SOLVES_KEY,
+            RECENT_SOLVES_DATA_KEY,
+            RECENT_SOLVES_GENERATION_KEY,
+            recentId(entry.target, entry.id, entry.teamId),
+            String(Number.isFinite(score) ? score : Date.now()),
+            JSON.stringify(event),
+            String(RECENT_SOLVES_MAX),
+            String(generation),
+          ];
+        }),
+      );
     },
     async getSolves(target) {
       const [raw] = await pipeline([["HGETALL", solvesKey(target)]]);

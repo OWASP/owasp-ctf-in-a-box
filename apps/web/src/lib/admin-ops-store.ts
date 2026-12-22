@@ -11,6 +11,7 @@ import { rateLimitKeysFor } from "@/lib/rate-limit-store";
 import { beginScoreLowering, endScoreLowering } from "@/lib/leaderboard/fold-cache";
 import { sumAttempts } from "@/lib/attempt-row";
 import { logActivity } from "@/lib/activity-log";
+import { clearPlayerRecentSolves, snapshotPlayerFeedContext } from "@/lib/recent-solves";
 import { errorLabel } from "@/lib/error-label";
 import { OpsValidationError } from "@/lib/ops-errors";
 import { auth } from "@/lib/auth";
@@ -306,9 +307,12 @@ type ResetScope = {
 /** Deletes every `ctf:solves:<target>` field belonging to `player`, matched
  *  on the exact `"<playerId>:"` field prefix. Returns how
  *  many went. Separate from the pipeline below because it has to SCAN first. */
-async function clearSecureDevSolves(player: string): Promise<number> {
+async function clearSecureDevSolves(
+  player: string,
+): Promise<{ removed: number; solves: { target: string; challengeId: string }[] }> {
   let cursor = "0";
   let removed = 0;
+  const solves: { target: string; challengeId: string }[] = [];
   const prefix = `${player}:`;
   do {
     const [scan] = await upstashPipeline([
@@ -338,11 +342,13 @@ async function clearSecureDevSolves(player: string): Promise<number> {
           await upstashPipeline([["HDEL", key, ...fields]]),
           "clear secure-dev solves",
         );
+        const target = key.slice("ctf:solves:".length);
+        for (const f of fields) solves.push({ target, challengeId: f.slice(prefix.length) });
         removed += fields.length;
       }
     }
   } while (cursor !== "0");
-  return removed;
+  return { removed, solves };
 }
 
 // KEYS: [1]=solves(player) [2]=attempts(player) [3]=points [4]=solved
@@ -453,6 +459,10 @@ const SECURE_DEV_RETURNS_WARNING =
 /** The reset itself, without the score-lowering bracket: `resetUserProgress`
  *  and `deleteUser` each run it inside their own. */
 async function resetProgressOf(player: string, actor: AuditActor): Promise<ResetScope> {
+  // Capture team incarnation and classic/quiz solve ids before wiping them so
+  // the projector feed can drop revoked solves (and free their dedup keys)
+  // once the reset lands.
+  const feedSnapshot = await snapshotPlayerFeedContext(player);
   const secureDev = await clearSecureDevSolves(player);
 
   // MIND WHAT EACH AGGREGATE IS KEYED BY — they are not alike, and treating
@@ -513,9 +523,10 @@ async function resetProgressOf(player: string, actor: AuditActor): Promise<Reset
     classicAggregates: classicReset.aggregatesRemoved,
     classicSolveCountsDecremented: classicReset.solveCountsDecremented,
     hints: n(4) + n(5) + n(6) + n(7),
-    secureDevSolves: secureDev,
+    secureDevSolves: secureDev.removed,
   };
 
+  await clearPlayerRecentSolves(feedSnapshot, secureDev.solves);
   await audit("ops:user-reset", actor, { player, cleared });
   return { cleared, warnings: [] };
 }

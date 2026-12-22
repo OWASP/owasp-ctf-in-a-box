@@ -44,7 +44,16 @@ private rubric.
   every viewer for **10 seconds**, then recomputed on the next request
   (`apps/web/src/lib/leaderboard/folded.ts`). A quiz answer or a flag
   therefore reaches `/leaderboard` and the landing strip within about
-  10 seconds; the projector board refreshes itself every 30. A Secure
+  10 seconds; the projector board refreshes itself every 30. Its recent-solves
+  feed (`?display=1`) is a separate public route,
+  `/api/board/recent-solves`, polled every 15 s, so app-module solves appear
+  there without waiting for the standings fold; a Secure Development line
+  appears when the scorer banks the solve. The feed covers classic, quiz, and
+  Secure Development, resolves team names at display time so renames appear
+  immediately, and drops any line whose team is gone, module is off, target is
+  disabled, challenge is gone, or classic story step is locked to an anonymous
+  viewer; the response carries no player id, login, challenge id, app id, team
+  slug, or activity-log row. A Secure
   Development score has one more hop: the `sync` poller reads the score
   comment on its next poll (about every 30 seconds), and the app reads the
   scorer uncached, so a score normally shows within about 40 seconds of the

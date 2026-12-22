@@ -421,7 +421,7 @@ reviews:
         trees, so a new module's API root must be added there too.
 
         Public surface growth — GET /api/public/scoring, GET
-        /api/board/items, GET
+        /api/board/items, GET /api/board/recent-solves, GET
         /api/sponsors/logo/[id], GET /api/attachments/[id], GET
         /api/event/logo and GET /api/event/icon are the ONLY
         sanctioned unauthenticated GET routes, and POST /api/stats/visit (the
@@ -430,7 +430,7 @@ reviews:
         reset code: single-use 128-bit code consumed in Lua before any write,
         one uniform invalid answer, fail-closed per-address rate limit,
         origin check, no-store) the ONLY sanctioned unauthenticated POSTs —
-        the same eight docs/reviewing.md invariant 11 names (the pre-event password
+        the same nine docs/reviewing.md invariant 11 names (the pre-event password
         check, POST /api/gate, was removed in #464; do not restore it). The
         GETs must stay read-only, policy or public-by-design content out and
         never facts in, with
@@ -438,6 +438,11 @@ reviews:
         public leaderboard's expansion (who solved what — already on the
         board as counts) built only from the contestant-safe listers, ids and
         banked points, capped at a team roster's worth of logins per request;
+        board/recent-solves (#542) serves the projector's five newest lines,
+        launch-locked like board/items, as current team name + current public
+        title + points + module + time only — no player id, login, challenge
+        id, app id, team slug, or activity-log row, and hidden/disabled/locked
+        items or disbanded teams dropped rather than redacted;
         sponsors/logo/[id] (issue #405, ADR 57) serves only PNG/WebP bytes an
         organizer explicitly uploaded to be shown publicly, already sniffed
         by magic number at upload (never SVG), keyed by an id validated
@@ -452,7 +457,7 @@ reviews:
         hero logo and favicon, public before launch on purpose, one fixed
         slot per route and only bytes sniffed at upload (never SVG).
         Flag any OTHER new unauthenticated route, any secret appearing in any
-        of the eight payloads, and anything letting a fork report facts to
+        of the nine payloads, and anything letting a fork report facts to
         the box rather than only read policy from it.
 
         Origin assertion bypass — a mutating route opting out of the

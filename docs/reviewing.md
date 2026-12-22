@@ -160,14 +160,15 @@ rebuild. The last three of those are machine-enforced as well: `.coderabbit.yaml
 carries path instructions for `bootstrap-env.ts` and the snapshot readers, and
 for `apps/web/src/**/*.tsx` (the client-bundle read and the prerendered `/`).
 
-**11. The public surface is a named list, not a shape.** Exactly eight routes
+**11. The public surface is a named list, not a shape.** Exactly nine routes
 under `/api` answer without a session, and each is
-on the list for its own stated reason — a ninth does not inherit an exemption
-by resembling one that has it; it needs its own case. Six are read-only,
+on the list for its own stated reason — a tenth does not inherit an exemption
+by resembling one that has it; it needs its own case. Seven are read-only,
 policy or public-by-design content out and never facts in, nothing secret in
 the response: `GET /api/public/scoring`, `GET
-/api/board/items`, `GET /api/sponsors/logo/[id]`, `GET
-/api/attachments/[id]`, `GET /api/event/logo` and `GET /api/event/icon`. Two are POSTs that exist
+/api/board/items`, `GET /api/board/recent-solves`, `GET
+/api/sponsors/logo/[id]`, `GET /api/attachments/[id]`, `GET /api/event/logo`
+and `GET /api/event/icon`. Two are POSTs that exist
 *before* identity: `POST /api/stats/visit` (the approximate, no-PII
 per-country reach counter, always `204`, whose own header comment documents
 that it is not a security boundary) and `POST /api/reset-password` (a signed-out
@@ -184,7 +185,19 @@ expansion, and like the board it is public only once the event is launched —
 before that it answers `403 not-launched` to anyone but an admin. Who
 solved what is already on the board as counts, the items are built only from the contestant-safe listers (ids, labels, banked points —
 never a flag, hint, or key), and the login list is capped at a team roster's
-size so it reads like the board, not like a scrape. `sponsors/logo/[id]` (issue #405, ADR 57)
+size so it reads like the board, not like a scrape. `board/recent-solves`
+(#542) is the projector's feed and follows the same launch lock: `403
+not-launched` before launch to anyone but an admin preview, then at most five
+newest-first lines of current team name, public challenge title, points,
+module, and time. The stored event has no player id or login field; the
+response has no player id, login, challenge id, app id, team slug, or
+activity-log row. Team names and titles are resolved on every read, and a line
+is dropped — not redacted — when its team is gone, its module is off, its
+target is disabled, its challenge is gone, or its classic story step is locked
+to an anonymous viewer. It is public because those facts are already on the
+board; the finding to watch for is an internal id, slug, or player id reaching
+that projection, or the read happening before the launch lock.
+`sponsors/logo/[id]` (issue #405, ADR 57)
 is the newest, and its own reason is a privacy one rather than a launch-time
 one: it exists so a contestant's browser NEVER fetches a sponsor's logo from
 the sponsor's own CDN, which would leak that contestant's IP to the sponsor on

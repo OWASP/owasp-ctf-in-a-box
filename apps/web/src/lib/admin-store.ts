@@ -38,6 +38,7 @@ import {
   RECENT_SOLVES_DATA_KEY,
   RECENT_SOLVES_GENERATION_KEY,
   RECENT_SOLVES_KEY,
+  RECENT_SOLVES_SEEN_KEY,
 } from "@/lib/recent-solves-keys";
 import {
   ANNOUNCE_FIRST_ANNOUNCED_KEY,
@@ -856,6 +857,7 @@ export async function scanDelByPrefix(pattern: string): Promise<number> {
 //       [5]=milestone claims [6]=first-blood announcement claims
 //       [7]=release claims [8]=release seeded marker [9]=release next instant
 //       [10]=feed generation [11]=feed sorted set [12]=feed data hash
+//       [13]=feed seen set
 // ARGV: [1]=actor [2]=at [3]=resetAt [4]=auditLine [5]=cap-1
 export const RESET_SCRIPT = `
 redis.call('HSET', KEYS[1], 'paused', '1', 'pausedSince', ARGV[2], 'resetAt', ARGV[3], 'updatedBy', ARGV[1], 'updatedAt', ARGV[2])
@@ -875,7 +877,8 @@ if KEYS[8] then redis.call('DEL', KEYS[8]) end
 if KEYS[9] then redis.call('DEL', KEYS[9]) end
 if KEYS[10] then redis.call('INCR', KEYS[10]) end
 if KEYS[11] then redis.call('DEL', KEYS[11]) end
-if KEYS[12] then redis.call('DEL', KEYS[12]) end`;
+if KEYS[12] then redis.call('DEL', KEYS[12]) end
+if KEYS[13] then redis.call('DEL', KEYS[13]) end`;
 
 // The reset's first write, before its sweep: the freeze, the new `resetAt`
 // epoch and a `reset:start` audit line, in one atomic script, so the pause it
@@ -958,6 +961,7 @@ export async function resetEvent(actor: AuditActor): Promise<{ cleared: Record<s
         RECENT_SOLVES_GENERATION_KEY,
         RECENT_SOLVES_KEY,
         RECENT_SOLVES_DATA_KEY,
+        RECENT_SOLVES_SEEN_KEY,
       ],
       [actor.name, at, resetAt, audit, String(AUDIT_CAP - 1)],
     );

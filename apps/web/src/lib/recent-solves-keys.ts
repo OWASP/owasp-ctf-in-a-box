@@ -8,8 +8,16 @@ export const RECENT_SOLVES_KEY = "ctf:feed:recent-solves";
 
 /** Hash of solve id -> the stored event. Split from the sorted set so an event
  *  can be identified (and therefore deduplicated) by team + item while its
- *  payload carries the team id whose display name is resolved at read time. */
+ *  payload carries the team id and incarnation whose display name is resolved
+ *  at read time. */
 export const RECENT_SOLVES_DATA_KEY = "ctf:feed:recent-solves:data";
+
+/** Set of solve ids already announced in the current event run. Separate from
+ *  the 50-entry sorted set so evicting an older line from the display window
+ *  never lets a teammate's later solve of the same item announce it again.
+ *  Under `ctf:feed:*` and cleared atomically with the generation bump on
+ *  master reset. */
+export const RECENT_SOLVES_SEEN_KEY = "ctf:feed:recent-solves:seen";
 
 /** The reset-generation fence for the feed. A writer captures this before a
  *  solve is scored and its Lua write only lands while the value is unchanged,

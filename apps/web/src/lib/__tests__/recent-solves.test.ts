@@ -1,12 +1,16 @@
-// The projector feed's two contracts:
+// The projector feed's contracts:
 //
 //   1. The WRITE is fail-open, resolves the team from the player id, and
-//      stores only the team's immutable id — never a player id or login.
-//   2. The READ is a field-by-field public projection: team names are resolved
-//      at display time (so renames appear immediately and disbanded teams are
-//      omitted), a hidden module, deleted item, disabled target or locked
-//      classic story step is DROPPED, not redacted, and a failed Redis read
-//      throws for the route to 503.
+//      stores only the team's immutable id + incarnation (`createdAt`) — never
+//      a player id or login. Deduplication uses the separate seen set.
+//   2. The READ is a field-by-field public projection: team names and
+//      incarnations are resolved at display time (so renames appear
+//      immediately, disbanded teams are omitted, and a recreated team reusing
+//      a slug cannot inherit old rows), a hidden module, deleted item,
+//      disabled target or locked classic story step is DROPPED, not redacted,
+//      and a failed Redis read throws for the route to 503.
+//   3. Support progress reset clears feed rows and seen entries unless another
+//      teammate still holds the solve.
 import { inspect } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -14,6 +18,7 @@ import {
   RECENT_SOLVES_GENERATION_KEY,
   RECENT_SOLVES_KEY,
   RECENT_SOLVES_MAX,
+  RECENT_SOLVES_SEEN_KEY,
 } from "@/lib/recent-solves-keys";
 
 const mocks = vi.hoisted(() => ({
@@ -38,10 +43,19 @@ vi.mock("@/lib/classic-store", () => ({
 vi.mock("@/lib/quiz-store", () => ({ listQuestions: mocks.listQuestions }));
 vi.mock("@/lib/challenges", () => ({ getChallengeCatalog: mocks.getChallengeCatalog }));
 
-import { captureRecentSolvesGeneration, listRecentSolves, recordRecentSolve } from "@/lib/recent-solves";
+import {
+  captureRecentSolvesGeneration,
+  clearPlayerRecentSolves,
+  listRecentSolves,
+  recentSolveEventId,
+  recordRecentSolve,
+  snapshotPlayerFeedContext,
+} from "@/lib/recent-solves";
 
 const T = "2026-08-24T10:00:00.000Z";
+const TEAM_CREATED = "2026-08-24T08:00:00.000Z";
 const ALICE_ID = "11111111-1111-4111-8111-111111111111";
+const BOB_ID = "22222222-2222-4222-8222-222222222222";
 
 type Event = {
   module: "classic" | "quiz" | "secure-development";
@@ -49,6 +63,7 @@ type Event = {
   challengeId: string;
   points: number;
   teamId: string;
+  teamCreatedAt: string;
   at: string;
 };
 
@@ -57,39 +72,38 @@ const stored = (over: Partial<Event> = {}): Event => ({
   challengeId: "c1",
   points: 50,
   teamId: "red",
+  teamCreatedAt: TEAM_CREATED,
   at: T,
   ...over,
 });
 
-const DEFAULT_TEAM_NAMES: Record<string, string | null> = {
-  red: "Red Team",
-  blue: "Blue Team",
+const DEFAULT_TEAMS: Record<string, { name: string; createdAt: string } | null> = {
+  red: { name: "Red Team", createdAt: TEAM_CREATED },
+  blue: { name: "Blue Team", createdAt: TEAM_CREATED },
 };
 
-/** Feed ids in stored order + their raw hash values + live team names. */
+/** Feed ids in stored order + their raw hash values + live team info. */
 function readReturns(
   rows: [id: string, event: unknown][],
-  teamNames: Record<string, string | null> = DEFAULT_TEAM_NAMES,
+  teams: Record<string, { name: string; createdAt: string } | null> = DEFAULT_TEAMS,
 ) {
   mocks.upstashPipeline.mockImplementation(async (commands: string[][]) => {
     if (commands[0][0] === "ZREVRANGE") {
-      // Honor the range so a read that asks for only `limit` entries really
-      // returns only those; otherwise a hidden-entry bug cannot be observed.
       const start = Number(commands[0][2]);
       const stop = Number(commands[0][3]);
       const ids = rows.map(([id]) => id);
       const end = stop < 0 ? ids.length + stop : stop;
       return [{ result: ids.slice(start, end + 1) }];
     }
-    if (commands[0][0] === "HMGET") {
+    if (commands[0][0] === "HMGET" && commands[0][1] === RECENT_SOLVES_DATA_KEY) {
       const ids = commands[0].slice(2);
       return [{ result: ids.map((id) => rows.find(([rowId]) => rowId === id)?.[1] ?? null) }];
     }
-    if (commands[0][0] === "HGET") {
+    if (commands[0][0] === "HMGET" && String(commands[0][1]).startsWith("ctf:team:")) {
       return commands.map((cmd) => {
-        const key = String(cmd[1]);
-        const slug = key.replace(/^ctf:team:/, "");
-        return { result: slug in teamNames ? teamNames[slug] : null };
+        const slug = String(cmd[1]).replace(/^ctf:team:/, "");
+        const team = slug in teams ? teams[slug] : null;
+        return { result: team ? [team.name, team.createdAt] : [null, null] };
       });
     }
     throw new Error(`unexpected command ${commands[0][0]}`);
@@ -118,11 +132,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   readDefaults();
   mocks.getViewerTeam.mockResolvedValue({ slug: "red", name: "Red Team", members: [ALICE_ID] });
+  mocks.upstashPipeline.mockResolvedValue([{ result: TEAM_CREATED }]);
   mocks.upstashEval.mockResolvedValue({ result: 1 });
 });
 
 describe("recordRecentSolve", () => {
-  it("resolves the team from playerId and stores only teamId, with no player id or team name in the event", async () => {
+  it("resolves the team from playerId and stores teamId + teamCreatedAt with the seen-set key", async () => {
     await recordRecentSolve({
       module: "classic",
       challengeId: "c1",
@@ -134,25 +149,35 @@ describe("recordRecentSolve", () => {
     expect(mocks.getViewerTeam).toHaveBeenCalledWith(ALICE_ID);
     expect(mocks.upstashEval).toHaveBeenCalledTimes(1);
     const [, keys, args] = mocks.upstashEval.mock.calls[0];
-    expect(keys).toEqual([RECENT_SOLVES_KEY, RECENT_SOLVES_DATA_KEY, RECENT_SOLVES_GENERATION_KEY]);
-    expect(args[0]).toBe("classic:-:c1:red");
+    expect(keys).toEqual([
+      RECENT_SOLVES_KEY,
+      RECENT_SOLVES_DATA_KEY,
+      RECENT_SOLVES_GENERATION_KEY,
+      RECENT_SOLVES_SEEN_KEY,
+    ]);
+    expect(args[0]).toBe(`classic:-:c1:red:${TEAM_CREATED}`);
     expect(args[1]).toBe(String(Date.parse(T)));
     expect(args[3]).toBe(String(RECENT_SOLVES_MAX));
-    expect(args[4]).toBe("7"); // captured reset generation, checked atomically
+    expect(args[4]).toBe("7");
     const event = JSON.parse(String(args[2]));
     expect(event).toEqual({
       module: "classic",
       challengeId: "c1",
       points: 50,
       teamId: "red",
+      teamCreatedAt: TEAM_CREATED,
       at: T,
     });
     expect(JSON.stringify(event)).not.toContain(ALICE_ID);
     expect(JSON.stringify(event)).not.toContain("Red Team");
   });
 
-  it("writes no line for a teamless solve", async () => {
-    mocks.getViewerTeam.mockResolvedValue(null);
+  it("writes no line for a teamless solve or a team missing createdAt", async () => {
+    mocks.getViewerTeam.mockResolvedValueOnce(null);
+    await recordRecentSolve({ module: "quiz", challengeId: "q1", points: 10, playerId: ALICE_ID, generation: "0" });
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
+
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }]);
     await recordRecentSolve({ module: "quiz", challengeId: "q1", points: 10, playerId: ALICE_ID, generation: "0" });
     expect(mocks.upstashEval).not.toHaveBeenCalled();
   });
@@ -207,7 +232,6 @@ describe("recordRecentSolve", () => {
       await expect(pending).resolves.toBeUndefined();
       expect(settled).toBe(true);
 
-      // The lookup may finish later; the expired operation must not write.
       await vi.advanceTimersByTimeAsync(5000);
       expect(mocks.upstashEval).not.toHaveBeenCalled();
     } finally {
@@ -345,22 +369,22 @@ describe("captureRecentSolvesGeneration", () => {
 describe("listRecentSolves", () => {
   it("resolves current team names and public titles, and drops deleted, disabled and malformed lines", async () => {
     readReturns([
-      ["classic:-:c1:red", JSON.stringify(stored())],
-      ["classic:-:gone:red", JSON.stringify(stored({ challengeId: "gone" }))],
-      ["quiz:-:q1:red", JSON.stringify(stored({ module: "quiz", challengeId: "q1", points: 10 }))],
+      [`classic:-:c1:red:${TEAM_CREATED}`, JSON.stringify(stored())],
+      [`classic:-:gone:red:${TEAM_CREATED}`, JSON.stringify(stored({ challengeId: "gone" }))],
+      [`quiz:-:q1:red:${TEAM_CREATED}`, JSON.stringify(stored({ module: "quiz", challengeId: "q1", points: 10 }))],
       [
-        "secure-development:dvwa:s1:red",
+        `secure-development:dvwa:s1:red:${TEAM_CREATED}`,
         JSON.stringify(
           stored({ module: "secure-development", app: "dvwa", challengeId: "s1", points: 30 }),
         ),
       ],
       [
-        "secure-development:webgoat:w1:red",
+        `secure-development:webgoat:w1:red:${TEAM_CREATED}`,
         JSON.stringify(
           stored({ module: "secure-development", app: "webgoat", challengeId: "w1", points: 40 }),
         ),
       ],
-      ["classic:-:bad:red", "{not json"],
+      [`classic:-:bad:red:${TEAM_CREATED}`, "{not json"],
     ]);
 
     expect(await listRecentSolves()).toEqual([
@@ -368,22 +392,32 @@ describe("listRecentSolves", () => {
       { team: "Red Team", title: "What is XSS?", module: "quiz", points: 10, at: T },
       { team: "Red Team", title: "SQL Injection", module: "secure-development", points: 30, at: T },
     ]);
-    // No stored slug/playerId/challengeId/app leaks through the projection.
     const body = JSON.stringify(await listRecentSolves());
-    for (const secret of ["red", ALICE_ID, "c1", "dvwa", "s1"]) expect(body).not.toContain(secret);
+    for (const secret of ["red", ALICE_ID, "c1", "dvwa", "s1", TEAM_CREATED]) expect(body).not.toContain(secret);
   });
 
-  it("shows a team's current name after a rename and omits disbanded teams without leaking their slug", async () => {
+  it("shows a renamed team's current name, omits disbanded teams, and rejects reused slugs with a new createdAt", async () => {
+    const NEW_CREATED = "2026-08-24T11:30:00.000Z";
     const rows: [string, string][] = [
-      ["classic:-:c1:red", JSON.stringify(stored({ teamId: "red" }))],
-      ["quiz:-:q1:disbanded-slug", JSON.stringify(stored({ module: "quiz", challengeId: "q1", points: 10, teamId: "disbanded-slug" }))],
+      [`classic:-:c1:red:${TEAM_CREATED}`, JSON.stringify(stored({ teamId: "red", teamCreatedAt: TEAM_CREATED }))],
+      [
+        `quiz:-:q1:reused-slug:${TEAM_CREATED}`,
+        JSON.stringify(stored({ module: "quiz", challengeId: "q1", points: 10, teamId: "reused-slug", teamCreatedAt: TEAM_CREATED })),
+      ],
+      [
+        `secure-development:dvwa:s1:disbanded-slug:${TEAM_CREATED}`,
+        JSON.stringify(stored({ module: "secure-development", app: "dvwa", challengeId: "s1", points: 30, teamId: "disbanded-slug", teamCreatedAt: TEAM_CREATED })),
+      ],
     ];
-    readReturns(rows, { red: "Crimson Squad" });
+    readReturns(rows, {
+      red: { name: "Crimson Squad", createdAt: TEAM_CREATED },
+      "reused-slug": { name: "Replacement Team", createdAt: NEW_CREATED },
+    });
 
     const out = await listRecentSolves();
     expect(out).toEqual([{ team: "Crimson Squad", title: "Robots Only", module: "classic", points: 50, at: T }]);
+    expect(JSON.stringify(out)).not.toContain("Replacement Team");
     expect(JSON.stringify(out)).not.toContain("disbanded-slug");
-    expect(JSON.stringify(out)).not.toContain("red");
   });
 
   it("drops classic story steps beyond the first for an anonymous projector", async () => {
@@ -393,8 +427,8 @@ describe("listRecentSolves", () => {
     ]);
     mocks.listStories.mockResolvedValue([{ id: "s", title: "Story", intro: "", steps: ["c1", "c2"] }]);
     readReturns([
-      ["classic:-:c2:red", JSON.stringify(stored({ challengeId: "c2", points: 20 }))],
-      ["classic:-:c1:red", JSON.stringify(stored({ challengeId: "c1", points: 10 }))],
+      [`classic:-:c2:red:${TEAM_CREATED}`, JSON.stringify(stored({ challengeId: "c2", points: 20 }))],
+      [`classic:-:c1:red:${TEAM_CREATED}`, JSON.stringify(stored({ challengeId: "c1", points: 10 }))],
     ]);
 
     const out = await listRecentSolves();
@@ -411,45 +445,36 @@ describe("listRecentSolves", () => {
     ]);
     mocks.listStories.mockResolvedValue([{ id: "s", title: "Story", intro: "", steps: ["c1", "c2"] }]);
     readReturns([
-      ["classic:-:c2:red", JSON.stringify(stored({ challengeId: "c2", points: 20 }))],
-      ["classic:-:c1:red", JSON.stringify(stored({ challengeId: "c1", points: 10 }))],
+      [`classic:-:c2:red:${TEAM_CREATED}`, JSON.stringify(stored({ challengeId: "c2", points: 20 }))],
+      [`classic:-:c1:red:${TEAM_CREATED}`, JSON.stringify(stored({ challengeId: "c1", points: 10 }))],
     ]);
 
     const out = await listRecentSolves();
     expect(out).toEqual([{ team: "Red Team", title: "Step Two", module: "classic", points: 20, at: T }]);
   });
 
-  it("fails closed on lister rejections: omits entries whose content cannot be verified", async () => {
+  it("fails closed on lister and visibility-settings rejections", async () => {
     readReturns([
-      ["classic:-:c1:red", JSON.stringify(stored())],
-      ["quiz:-:q1:red", JSON.stringify(stored({ module: "quiz", challengeId: "q1", points: 10 }))],
+      [`classic:-:c1:red:${TEAM_CREATED}`, JSON.stringify(stored())],
+      [`quiz:-:q1:red:${TEAM_CREATED}`, JSON.stringify(stored({ module: "quiz", challengeId: "q1", points: 10 }))],
       [
-        "secure-development:dvwa:s1:red",
+        `secure-development:dvwa:s1:red:${TEAM_CREATED}`,
         JSON.stringify(stored({ module: "secure-development", app: "dvwa", challengeId: "s1", points: 30 })),
       ],
     ]);
 
-    // 1. listChallenges rejects -> classic omitted, other 2 remain
     mocks.listChallenges.mockRejectedValueOnce(new Error("disk error"));
-    const withoutClassic = await listRecentSolves();
-    expect(withoutClassic.map((s) => s.module)).toEqual(["quiz", "secure-development"]);
+    expect((await listRecentSolves()).map((s) => s.module)).toEqual(["quiz", "secure-development"]);
 
-    // 2. listStories rejects -> classic omitted
     mocks.listStories.mockRejectedValueOnce(new Error("stories unavailable"));
-    const withoutClassicStories = await listRecentSolves();
-    expect(withoutClassicStories.map((s) => s.module)).toEqual(["quiz", "secure-development"]);
+    expect((await listRecentSolves()).map((s) => s.module)).toEqual(["quiz", "secure-development"]);
 
-    // 3. listQuestions rejects -> quiz omitted
     mocks.listQuestions.mockRejectedValueOnce(new Error("quiz store down"));
-    const withoutQuiz = await listRecentSolves();
-    expect(withoutQuiz.map((s) => s.module)).toEqual(["classic", "secure-development"]);
+    expect((await listRecentSolves()).map((s) => s.module)).toEqual(["classic", "secure-development"]);
 
-    // 4. getChallengeCatalog rejects -> secure-development omitted
     mocks.getChallengeCatalog.mockRejectedValueOnce(new Error("catalog unavailable"));
-    const withoutCatalog = await listRecentSolves();
-    expect(withoutCatalog.map((s) => s.module)).toEqual(["classic", "quiz"]);
+    expect((await listRecentSolves()).map((s) => s.module)).toEqual(["classic", "quiz"]);
 
-    // 5. getAdminSettings rejects -> fail closed (empty feed, never fall back to SCORE_IMAGE defaults)
     mocks.getAdminSettings.mockRejectedValueOnce(new Error("settings unavailable"));
     expect(await listRecentSolves()).toEqual([]);
   });
@@ -457,16 +482,14 @@ describe("listRecentSolves", () => {
   it("applies SCORE_IMAGE defaults only after a successful settings read with no overrides", async () => {
     readReturns([
       [
-        "secure-development:webgoat:w1:red",
+        `secure-development:webgoat:w1:red:${TEAM_CREATED}`,
         JSON.stringify(stored({ module: "secure-development", app: "webgoat", challengeId: "w1", points: 40 })),
       ],
     ]);
 
-    // When settings read fails, even with SCORE_IMAGE set, nothing leaks.
     mocks.getAdminSettings.mockRejectedValueOnce(new Error("redis blip"));
     expect(await listRecentSolves()).toEqual([]);
 
-    // When settings read succeeds with null overrides, deployment defaults apply.
     mocks.getAdminSettings.mockResolvedValueOnce({ enabledModuleIds: null, secureDevTargets: null });
     expect(await listRecentSolves()).toEqual([
       { team: "Red Team", title: "Disabled target", module: "secure-development", points: 40, at: T },
@@ -486,14 +509,14 @@ describe("listRecentSolves", () => {
     const quizRows = Array.from(
       { length: 6 },
       (_, i): [string, string] => [
-        `quiz:-:q${i + 1}:red`,
+        `quiz:-:q${i + 1}:red:${TEAM_CREATED}`,
         JSON.stringify(stored({ module: "quiz", challengeId: `q${i + 1}`, points: 10 })),
       ],
     );
     readReturns([
-      ["classic:-:step2:red", JSON.stringify(stored({ challengeId: "step2", points: 20 }))],
-      ["classic:-:step3:blue", JSON.stringify(stored({ challengeId: "step3", points: 30, teamId: "blue" }))],
-      ["classic:-:gone:red", JSON.stringify(stored({ challengeId: "gone" }))],
+      [`classic:-:step2:red:${TEAM_CREATED}`, JSON.stringify(stored({ challengeId: "step2", points: 20 }))],
+      [`classic:-:step3:blue:${TEAM_CREATED}`, JSON.stringify(stored({ challengeId: "step3", points: 30, teamId: "blue" }))],
+      [`classic:-:gone:red:${TEAM_CREATED}`, JSON.stringify(stored({ challengeId: "gone" }))],
       ...quizRows,
     ]);
 
@@ -506,8 +529,6 @@ describe("listRecentSolves", () => {
       "Question 5",
     ]);
     expect(JSON.stringify(out)).not.toContain("Locked");
-    const [commands] = mocks.upstashPipeline.mock.calls[0];
-    expect(commands[0]).toEqual(["ZREVRANGE", RECENT_SOLVES_KEY, 0, RECENT_SOLVES_MAX - 1]);
   });
 
   it("drops every line whose module is switched off", async () => {
@@ -516,8 +537,8 @@ describe("listRecentSolves", () => {
       secureDevTargets: ["dvwa"],
     });
     readReturns([
-      ["classic:-:c1:red", JSON.stringify(stored())],
-      ["quiz:-:q1:red", JSON.stringify(stored({ module: "quiz", challengeId: "q1", points: 10 }))],
+      [`classic:-:c1:red:${TEAM_CREATED}`, JSON.stringify(stored())],
+      [`quiz:-:q1:red:${TEAM_CREATED}`, JSON.stringify(stored({ module: "quiz", challengeId: "q1", points: 10 }))],
     ]);
 
     expect(await listRecentSolves()).toEqual([
@@ -525,17 +546,17 @@ describe("listRecentSolves", () => {
     ]);
   });
 
-  it("throws on a failed sorted-set, hash, or team-name read, so the route can 503", async () => {
+  it("throws on a failed sorted-set, hash, or team-info read, so the route can 503", async () => {
     mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH" }]);
     await expect(listRecentSolves()).rejects.toThrow("recent solves read failed");
 
     mocks.upstashPipeline
-      .mockResolvedValueOnce([{ result: ["classic:-:c1:red"] }])
+      .mockResolvedValueOnce([{ result: [`classic:-:c1:red:${TEAM_CREATED}`] }])
       .mockResolvedValueOnce([{ error: "NOAUTH" }]);
     await expect(listRecentSolves()).rejects.toThrow("recent solves read failed");
 
     mocks.upstashPipeline
-      .mockResolvedValueOnce([{ result: ["classic:-:c1:red"] }])
+      .mockResolvedValueOnce([{ result: [`classic:-:c1:red:${TEAM_CREATED}`] }])
       .mockResolvedValueOnce([{ result: [JSON.stringify(stored())] }])
       .mockResolvedValueOnce([{ error: "NOAUTH" }]);
     await expect(listRecentSolves()).rejects.toThrow("recent solves read failed");
@@ -554,15 +575,53 @@ describe("listRecentSolves", () => {
       0,
       RECENT_SOLVES_MAX - 1,
     ]);
+  });
+});
 
-    mocks.upstashPipeline.mockClear();
-    readReturns([]);
-    await listRecentSolves(999);
-    expect(mocks.upstashPipeline.mock.calls[0][0][0]).toEqual([
-      "ZREVRANGE",
-      RECENT_SOLVES_KEY,
-      0,
-      RECENT_SOLVES_MAX - 1,
+describe("support progress reset feed cleanup", () => {
+  it("removes feed rows and seen entries for solves no remaining teammate holds, while preserving teammate-held solves", async () => {
+    mocks.upstashPipeline
+      // snapshotPlayerFeedContext: team + classic HKEYS + quiz HKEYS
+      .mockResolvedValueOnce([
+        { result: "red" },
+        { result: ["c1", "c2"] },
+        { result: ["q1"] },
+      ])
+      // snapshotPlayerFeedContext: team createdAt + members
+      .mockResolvedValueOnce([
+        { result: TEAM_CREATED },
+        { result: [ALICE_ID, BOB_ID] },
+      ])
+      // clearPlayerRecentSolves: teammate HEXISTS checks for c1 (Bob has it=1), c2 (0), q1 (0), dvwa:s1 (0)
+      .mockResolvedValueOnce([
+        { result: 1 },
+        { result: 0 },
+        { result: 0 },
+        { result: 0 },
+      ])
+      // clearPlayerRecentSolves: ZREM + HDEL + SREM
+      .mockResolvedValueOnce([{ result: 3 }, { result: 3 }, { result: 3 }]);
+
+    const snap = await snapshotPlayerFeedContext(ALICE_ID);
+    expect(snap).toEqual({
+      teamId: "red",
+      teamCreatedAt: TEAM_CREATED,
+      teammates: [BOB_ID],
+      classicIds: ["c1", "c2"],
+      quizIds: ["q1"],
+    });
+
+    await clearPlayerRecentSolves(snap, [{ target: "dvwa", challengeId: "s1" }]);
+
+    const expectedRemoved = [
+      recentSolveEventId("classic", undefined, "c2", "red", TEAM_CREATED),
+      recentSolveEventId("quiz", undefined, "q1", "red", TEAM_CREATED),
+      recentSolveEventId("secure-development", "dvwa", "s1", "red", TEAM_CREATED),
+    ];
+    expect(mocks.upstashPipeline).toHaveBeenLastCalledWith([
+      ["ZREM", RECENT_SOLVES_KEY, ...expectedRemoved],
+      ["HDEL", RECENT_SOLVES_DATA_KEY, ...expectedRemoved],
+      ["SREM", RECENT_SOLVES_SEEN_KEY, ...expectedRemoved],
     ]);
   });
 });

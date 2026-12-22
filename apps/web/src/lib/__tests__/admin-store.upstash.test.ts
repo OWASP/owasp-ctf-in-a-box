@@ -329,10 +329,12 @@ describe.skipIf(!liveConfigured)("admin-store against a live SRH proxy", () => {
     const feedGenKey = liveKey("admin", freshId("feed-gen"));
     const feedZsetKey = liveKey("feed", freshId("recent-solves"));
     const feedDataKey = liveKey("feed", freshId("recent-solves-data"));
+    const feedSeenKey = liveKey("feed", freshId("recent-solves-seen"));
     await ok([
       ["SET", feedGenKey, "2"],
-      ["ZADD", feedZsetKey, "1000", "classic:-:c1:red"],
-      ["HSET", feedDataKey, "classic:-:c1:red", '{"teamId":"red"}'],
+      ["ZADD", feedZsetKey, "1000", "classic:-:c1:red:t0"],
+      ["HSET", feedDataKey, "classic:-:c1:red:t0", '{"teamId":"red"}'],
+      ["SADD", feedSeenKey, "classic:-:c1:red:t0"],
     ]);
     await upstashEval(
       RESET_SCRIPT,
@@ -349,16 +351,18 @@ describe.skipIf(!liveConfigured)("admin-store against a live SRH proxy", () => {
         feedGenKey,
         feedZsetKey,
         feedDataKey,
+        feedSeenKey,
       ],
       ["alice", "2026-10-01T00:00:00.000Z", "e1", "{}", 9],
     );
-    const [feedGen, zsetExists, dataExists] = await ok([
+    const [feedGen, zsetExists, dataExists, seenExists] = await ok([
       ["GET", feedGenKey],
       ["EXISTS", feedZsetKey],
       ["EXISTS", feedDataKey],
+      ["EXISTS", feedSeenKey],
     ]);
     expect(feedGen.result).toBe("3");
-    expect([zsetExists.result, dataExists.result].map(Number)).toEqual([0, 0]);
+    expect([zsetExists.result, dataExists.result, seenExists.result].map(Number)).toEqual([0, 0, 0]);
     await ok([["DEL", settingsKey, auditKey, announceGenKey, feedGenKey]]);
   });
 

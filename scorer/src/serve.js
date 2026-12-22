@@ -242,15 +242,16 @@ export function createHandler({
     ) {
       const task = (async () => {
         try {
-          const teamId = await store.getTeamForPlayer(player);
-          if (teamId) {
+          const team = await store.getTeamForPlayer(player);
+          if (team) {
             await store.recordRecentSolves(
               added.map((id) => ({
                 target,
                 id,
                 points: rubric.pointsFor(target, id) ?? 0,
                 at: solvedAt.iso,
-                teamId,
+                teamId: team.slug,
+                teamCreatedAt: team.createdAt,
               })),
               feedGeneration,
             );

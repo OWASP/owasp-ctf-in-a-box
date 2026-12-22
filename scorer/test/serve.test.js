@@ -1126,7 +1126,7 @@ test("POST /score: records fresh secure-development solves to recent-solves feed
   const alice = pid("alice");
   const bob = pid("bob");
   const store = createMemoryStore({
-    teams: [{ slug: "red-team", name: "Red Team", members: [alice, bob] }],
+    teams: [{ slug: "red-team", name: "Red Team", createdAt: T[0], members: [alice, bob] }],
   });
   const tasks = [];
   const server = await startServer({
@@ -1145,7 +1145,7 @@ test("POST /score: records fresh secure-development solves to recent-solves feed
       body: JSON.stringify(body),
     });
 
-  // Fresh solve records one feed line with teamId (no player id or teamName).
+  // Fresh solve records one feed line with teamId + teamCreatedAt (no player id or teamName).
   const res1 = await postScore({ player: alice, target: "dvwa", solved: ["sqli-low"], at: T[0] });
   assert.equal(res1.status, 202);
   await Promise.all(tasks.splice(0));
@@ -1157,6 +1157,7 @@ test("POST /score: records fresh secure-development solves to recent-solves feed
       challengeId: "sqli-low",
       points: 1,
       teamId: "red-team",
+      teamCreatedAt: T[0],
       at: T[0],
     },
   ]);

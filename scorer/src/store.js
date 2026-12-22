@@ -42,13 +42,15 @@ export const LINK_GITHUB_PREFIX = "ctf:link:github:";
 // services share Redis, not code.
 export const RECENT_SOLVES_KEY = "ctf:feed:recent-solves";
 export const RECENT_SOLVES_DATA_KEY = "ctf:feed:recent-solves:data";
+export const RECENT_SOLVES_SEEN_KEY = "ctf:feed:recent-solves:seen";
 export const RECENT_SOLVES_GENERATION_KEY = "ctf:admin:feed-generation";
 export const RECENT_SOLVES_MAX = 50;
 
 export const RECENT_SCRIPT = `
 local generation = redis.call('GET', KEYS[3]) or '0'
 if generation ~= ARGV[5] then return -1 end
-if redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end
+if redis.call('SISMEMBER', KEYS[4], ARGV[1]) == 1 then return 0 end
+redis.call('SADD', KEYS[4], ARGV[1])
 redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1])
 redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
 local last = -(tonumber(ARGV[4]) + 1)
@@ -58,7 +60,8 @@ for i = 1, #evicted do redis.call('HDEL', KEYS[2], evicted[i]) end
 return 1
 `;
 
-const recentId = (target, id, teamId) => `secure-development:${target}:${id}:${teamId}`;
+const recentId = (target, id, teamId, teamCreatedAt) =>
+  `secure-development:${target}:${id}:${teamId}:${teamCreatedAt}`;
 
 // The solve write, judged against the master-reset epoch and the score hold
 // in the same EVAL, so no reset, delete or unlink can land between the checks
@@ -185,6 +188,7 @@ export function createMemoryStore({ teams = [] } = {}) {
   const users = new Set();
   const links = new Map();
   const recent = new Map(); // id -> { score, event }
+  const seen = new Set(); // dedup set independent of display retention
   let feedGeneration = 0;
   return {
     holds,
@@ -237,29 +241,32 @@ export function createMemoryStore({ teams = [] } = {}) {
     },
     async getTeamForPlayer(playerId) {
       const team = teams.find((t) => (t.members ?? []).includes(playerId));
-      return team ? team.slug : null;
+      return team ? { slug: team.slug, createdAt: team.createdAt ?? "2026-01-01T00:00:00.000Z" } : null;
     },
     async getFeedGeneration() {
       return String(feedGeneration);
     },
     // Test seam mirroring the app's master reset: advance the fence and clear
-    // the feed in one synchronous step, matching RESET_SCRIPT in Redis.
+    // the feed and its dedup set in one synchronous step, matching RESET_SCRIPT.
     __resetFeed() {
       feedGeneration += 1;
       recent.clear();
+      seen.clear();
     },
     async recordRecentSolves(entries, generation) {
       if (generation === undefined || generation === null) return;
       if (String(generation) !== String(feedGeneration)) return;
       for (const entry of entries) {
-        const id = recentId(entry.target, entry.id, entry.teamId);
-        if (recent.has(id)) continue;
+        const id = recentId(entry.target, entry.id, entry.teamId, entry.teamCreatedAt);
+        if (seen.has(id)) continue;
+        seen.add(id);
         const event = {
           module: "secure-development",
           app: entry.target,
           challengeId: entry.id,
           points: entry.points,
           teamId: entry.teamId,
+          teamCreatedAt: entry.teamCreatedAt,
           at: entry.at,
         };
         const score = Date.parse(entry.at);
@@ -392,7 +399,10 @@ export function createRedisStore({
     },
     async getTeamForPlayer(playerId) {
       const [slug] = await pipeline([["HGET", `ctf:user:${playerId}`, "team"]]);
-      return typeof slug === "string" && slug ? slug : null;
+      if (typeof slug !== "string" || !slug) return null;
+      const [createdAt] = await pipeline([["HGET", `ctf:team:${slug}`, "createdAt"]]);
+      if (typeof createdAt !== "string" || !createdAt) return null;
+      return { slug, createdAt };
     },
     async getFeedGeneration() {
       const [raw] = await pipeline([["GET", RECENT_SOLVES_GENERATION_KEY]]);
@@ -409,17 +419,19 @@ export function createRedisStore({
             challengeId: entry.id,
             points: entry.points,
             teamId: entry.teamId,
+            teamCreatedAt: entry.teamCreatedAt,
             at: entry.at,
           };
           const score = Date.parse(entry.at);
           return [
             "EVAL",
             RECENT_SCRIPT,
-            3,
+            4,
             RECENT_SOLVES_KEY,
             RECENT_SOLVES_DATA_KEY,
             RECENT_SOLVES_GENERATION_KEY,
-            recentId(entry.target, entry.id, entry.teamId),
+            RECENT_SOLVES_SEEN_KEY,
+            recentId(entry.target, entry.id, entry.teamId, entry.teamCreatedAt),
             String(Number.isFinite(score) ? score : Date.now()),
             JSON.stringify(event),
             String(RECENT_SOLVES_MAX),

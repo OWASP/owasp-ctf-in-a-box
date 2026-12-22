@@ -36,7 +36,7 @@ import {
   validateHintLevels,
 } from "@/lib/hint-ladder";
 import { isChallengeVisible, isReleaseInstant } from "@/lib/classic-release";
-import { foldTeamItems } from "@/lib/leaderboard/team-fold";
+import { foldTeamItems, hasCompleteTeamScores } from "@/lib/leaderboard/team-fold";
 import { MARKDOWN_MAX } from "@/lib/markdown";
 import { parseScanPage, upstashEval, upstashPipeline } from "@/lib/upstash";
 import { ANNOUNCE_FIRST_KEY, ANNOUNCE_RELEASE_REV_KEY } from "@/lib/announce/keys";
@@ -1216,6 +1216,7 @@ export async function getClassicTotals(): Promise<Map<string, ClassicTotal>> {
  *  carries one HGETALL per DISTINCT member. */
 export async function getTeamClassicTotalsBatch(
   teams: readonly (readonly string[])[],
+  requireComplete = false,
 ): Promise<ClassicTotal[]> {
   const indexByLogin = new Map<string, number>();
   for (const members of teams) {
@@ -1233,6 +1234,9 @@ export async function getTeamClassicTotalsBatch(
   // one. Fail closed, like `getClassicTotals` for the aggregate hashes.
   const failed = results.find((r) => r?.error);
   if (failed) throw new Error(`classic team solves read failed: ${failed.error}`);
+  if (requireComplete && !hasCompleteTeamScores(results, logins.length)) {
+    throw new Error("Incomplete Jeopardy team scores");
+  }
   return teams.map((members) => foldTeamSolves(members.map((login) => results[indexByLogin.get(login) ?? -1])));
 }
 

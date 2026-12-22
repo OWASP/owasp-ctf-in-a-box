@@ -236,6 +236,14 @@ export function SolvesChart({
   );
 }
 
+// During a rolling update the old metrics endpoint can return JSON with a 200.
+export function standingsFilename(response: Pick<Response, "status" | "headers">): string | null {
+  const type = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+  if (response.status !== 200 || type !== "text/csv") return null;
+  const disposition = response.headers.get("Content-Disposition");
+  return disposition?.match(/^attachment;\s*filename="(team-standings-\d{4}-\d{2}-\d{2}\.csv)"$/i)?.[1] ?? null;
+}
+
 export default function AdminInsightsTab({
   visible = false,
   live = false,
@@ -257,7 +265,8 @@ export default function AdminInsightsTab({
     setStandingsError(false);
     try {
       const response = await fetch("/api/admin/metrics?format=teams-csv");
-      if (!response.ok) {
+      const filename = standingsFilename(response);
+      if (!filename) {
         setStandingsError(true);
         return;
       }
@@ -265,9 +274,8 @@ export default function AdminInsightsTab({
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      const disposition = response.headers.get("Content-Disposition");
       link.href = url;
-      link.download = disposition?.match(/filename="(team-standings-[\d-]+\.csv)"/)?.[1] ?? "team-standings.csv";
+      link.download = filename;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch {

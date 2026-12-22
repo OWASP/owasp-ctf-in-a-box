@@ -74,6 +74,12 @@ describe("getEnabledModuleIds", () => {
     expect([...(await m.getEnabledModuleIds())]).toEqual(["secure-development"]);
   });
 
+  it("refuses to guess the enabled modules for a standings export", async () => {
+    mocks.getAdminSettings.mockRejectedValue(new Error("NOAUTH"));
+    const m = await load({ SCORE_IMAGE: "ghcr.io/x/score:latest" });
+    await expect(m.getEnabledModuleIds(true)).rejects.toThrow("Unable to read enabled modules");
+  });
+
   // Final-review finding #1, part 1: a deployment can have secure-development
   // in its STORED set (carried over from when a scorer image existed) while
   // SCORE_IMAGE is unset today. Serving it would show a board no run can ever

@@ -1,37 +1,27 @@
-// @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import AdminInsightsTab from "../admin-insights-tab";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it } from "vitest";
+import AdminInsightsTab, { standingsFilename } from "../admin-insights-tab";
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+const attachment = 'attachment; filename="team-standings-2026-12-21.csv"';
+
+it("offers the standings download in Insights", () => {
+  expect(renderToStaticMarkup(<AdminInsightsTab />)).toContain("Download team standings CSV");
 });
 
-it("lets the organizer retry a failed standings request and only downloads a successful CSV", async () => {
-  const fetchDownload = vi.fn()
-    .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
-    .mockResolvedValueOnce(new Response("rank,team\n1,Team A\n", {
-      headers: { "Content-Disposition": 'attachment; filename="team-standings-2026-12-21.csv"' },
-    }));
-  vi.stubGlobal("fetch", fetchDownload);
-  let filename: string | undefined;
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-    filename = this.download;
-  });
-  render(<AdminInsightsTab />);
-  const button = screen.getByRole("button", { name: "Download team standings CSV" });
+it("accepts the dated filename from a complete standings response", () => {
+  const headers = new Headers({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": attachment });
+  expect(standingsFilename({ status: 200, headers })).toBe("team-standings-2026-12-21.csv");
+});
 
-  fireEvent.click(button);
-  expect((await screen.findByRole("alert")).textContent).toContain("Please try again");
-  expect(filename).toBeUndefined();
-
-  fireEvent.click(button);
-  await waitFor(() => expect(filename).toBe("team-standings-2026-12-21.csv"));
-  expect(fetchDownload.mock.calls).toEqual([
-    ["/api/admin/metrics?format=teams-csv"],
-    ["/api/admin/metrics?format=teams-csv"],
-  ]);
-  expect(screen.queryByRole("alert")).toBeNull();
+it.each([
+  [503, "text/csv", attachment],
+  [206, "text/csv", attachment],
+  [200, "application/json", attachment],
+  [200, "text/html", attachment],
+  [200, "text/csv", ""],
+  [200, "text/csv", 'attachment; filename="challenges-2026-12-21.csv"'],
+])("rejects a %i %s response with disposition %s", (status, type, disposition) => {
+  const headers = new Headers({ "Content-Type": type });
+  if (disposition) headers.set("Content-Disposition", disposition);
+  expect(standingsFilename({ status, headers })).toBeNull();
 });

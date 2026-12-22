@@ -62,6 +62,7 @@ export const getAdminSettingsSnapshot = cache(async () => {
  *  the very same request (finding A's bug). */
 export const getEnabledModuleIds = cache(async (requireComplete = false): Promise<ReadonlySet<ModuleId>> => {
   const settings = await getAdminSettingsSnapshot();
+  // Default modules keep the live board available but could change the CSV totals.
   if (requireComplete && settings === null) throw new Error("Unable to read enabled modules");
   const resolved = new Set(settings?.enabledModuleIds ?? defaultModuleIds);
   if (!secureDevOK) resolved.delete("secure-development");

@@ -6,7 +6,7 @@ import { lambdaSource } from "./lambda";
 import { emptySource } from "./empty";
 
 export interface LeaderboardSource {
-  getLeaderboard(): Promise<LeaderboardData>;
+  getLeaderboard(requireComplete?: boolean): Promise<LeaderboardData>;
   getUser(playerId: string): Promise<UserProfile | null>;
 }
 

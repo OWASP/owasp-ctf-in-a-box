@@ -51,6 +51,7 @@ export async function withHintPenalties(data: LeaderboardData, requireComplete =
   try {
     penalties = await getHintPenalties();
   } catch (err) {
+    // Missing hint spend would inflate exported points.
     if (requireComplete) throw err;
     console.error("hint penalties unavailable:", errorLabel(err));
     return data;

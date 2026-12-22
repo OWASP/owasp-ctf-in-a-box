@@ -22,7 +22,7 @@ vi.mock("@/lib/enabled-modules", async () =>
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
-  board: null as unknown as () => LeaderboardData,
+  board: null as unknown as (requireComplete?: boolean) => LeaderboardData,
   getQuizTotals: vi.fn(),
   getTeamQuizTotalsBatch: vi.fn(),
   listQuestions: vi.fn(),
@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/adjustments-store", () => ({ teamAdjustments: mocks.teamAdjustments }));
 
 vi.mock("../source", () => ({
-  getLeaderboardSource: async () => ({ getLeaderboard: async () => mocks.board() }),
+  getLeaderboardSource: async () => ({ getLeaderboard: async (requireComplete?: boolean) => mocks.board(requireComplete) }),
 }));
 vi.mock("@/lib/enabled-apps", () => ({ getEnabledTotals: async () => ({ challenges: 3 }) }));
 vi.mock("@/lib/quiz-store", () => ({
@@ -62,7 +62,10 @@ vi.mock("@/lib/hint-config", () => ({
 }));
 // withModuleSeries reads each member's per-item hashes to chart them; an empty
 // result per command is "nothing to chart" and leaves `points` untouched.
-vi.mock("@/lib/upstash", () => ({ upstashPipeline: mocks.upstashPipeline }));
+vi.mock("@/lib/upstash", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/upstash")>(),
+  upstashPipeline: mocks.upstashPipeline,
+}));
 
 import { getFoldedLeaderboard, resetFoldedLeaderboardCache } from "../folded";
 
@@ -159,7 +162,9 @@ describe("team standings CSV", () => {
     mocks.adjustments = new Map([["byte-me", 500], ["sd-heavy", -10]]);
     const board = await getFoldedLeaderboard();
     const res = await request();
+    expect(mocks.teamAdjustments).toHaveBeenLastCalledWith(true);
     expect(mocks.getTeamQuizTotalsBatch).toHaveBeenLastCalledWith(expect.any(Array), true);
+    expect(mocks.getTeamClassicTotalsBatch).toHaveBeenLastCalledWith(expect.any(Array), true);
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Disposition")).toMatch(/attachment; filename="team-standings-\d{4}-\d{2}-\d{2}\.csv"/);
     const bytes = new Uint8Array(await res.arrayBuffer());
@@ -202,8 +207,36 @@ describe("team standings CSV", () => {
     expect(board).not.toHaveBeenCalled();
   });
 
+  it("returns a retryable error when the team name read fails but its roster succeeds", async () => {
+    vi.stubEnv("TEAM_WRITES_ENABLED", "true");
+    try {
+      const store = await vi.importActual<typeof import("@/lib/team-store")>("@/lib/team-store");
+      mocks.listTeams.mockImplementationOnce(store.listTeams);
+      mocks.upstashPipeline
+        .mockResolvedValueOnce([{ result: ["0", ["ctf:team:byte-me:members"]] }])
+        .mockResolvedValueOnce([{ error: "WRONGTYPE" }, { result: ["alice", "bob"] }]);
+      const res = await request();
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Content-Disposition")).toBeNull();
+      expect((await request()).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("requires complete scorer standings even when the live board is cached", async () => {
+    mocks.board = (requireComplete) => {
+      if (requireComplete) throw new Error("Incomplete scorer team standings");
+      return scorerBoard();
+    };
+    await getFoldedLeaderboard();
+    expect((await request()).status).toBe(503);
+  });
+
   it.each([
     ["team roster", mocks.listTeams],
+    ["individual quiz scores", mocks.getQuizTotals],
+    ["individual Jeopardy scores", mocks.getClassicTotals],
     ["team quiz scores", mocks.getTeamQuizTotalsBatch],
     ["team Jeopardy scores", mocks.getTeamClassicTotalsBatch],
     ["hint penalties", mocks.getHintPenalties],

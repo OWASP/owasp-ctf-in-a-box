@@ -846,6 +846,15 @@ describe("getTeamClassicTotalsBatch", () => {
     );
   });
 
+  it.each([
+    ["missing", [{ result: [] }]],
+    ["invalid", [{ result: [] }, { result: null }]],
+    ["truncated", [{ result: [] }, { result: ["chal-1"] }]],
+  ])("rejects a %s member reply for the export", async (_reason, replies) => {
+    mocks.upstashPipeline.mockResolvedValueOnce(replies);
+    await expect(getTeamClassicTotalsBatch([["alice", "bob"]], true)).rejects.toThrow("Incomplete Jeopardy team scores");
+  });
+
   it("costs no round trip at all when no team has a member", async () => {
     expect(await getTeamClassicTotalsBatch([[], []])).toEqual([
       { points: 0, solved: 0, lastAt: null, itemIds: [] },

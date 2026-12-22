@@ -79,7 +79,7 @@ type Clock = () => number;
 const defaultFold: Fold = async ({ requireComplete = false } = {}) => {
   const started = Date.now();
   const data = await (await getLeaderboardSource(requireComplete))
-    .getLeaderboard()
+    .getLeaderboard(requireComplete)
     .then((board) => withModuleContributions(board, requireComplete))
     .then((board) => withTeamStandings(board, requireComplete))
     .then((board) => withHintPenalties(board, requireComplete))

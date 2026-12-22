@@ -51,8 +51,9 @@ import type { LeaderboardData, LeaderboardEntry, TeamStanding } from "./types";
 export async function withTeamStandings(data: LeaderboardData, requireComplete = false): Promise<LeaderboardData> {
   let teams;
   try {
-    teams = await listTeams();
+    teams = await listTeams(requireComplete);
   } catch (err) {
+    // A scorer-only fallback would leave app-only teams out of the CSV.
     if (requireComplete) throw err;
     console.error("team standings unavailable:", errorLabel(err));
     return withSourceTeamModules(data, requireComplete);

@@ -124,8 +124,7 @@ export async function withModuleContributions(data: LeaderboardData, requireComp
       quizTotals = totalsResult.value;
       quizTotalsRead = true;
     } else {
-      // Degrade to the quiz-less view rather than failing the whole board —
-      // same pattern as withHintPenalties/withTeamStandings.
+      // Only the live board can omit quiz scores when the read fails.
       if (requireComplete) throw totalsResult.reason;
       console.error("quiz totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     }
@@ -160,6 +159,7 @@ export async function withModuleContributions(data: LeaderboardData, requireComp
       classicTotals = totalsResult.value;
       classicTotalsRead = true;
     } else {
+      // Exported results must include every enabled module.
       if (requireComplete) throw totalsResult.reason;
       console.error("classic totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     }
@@ -542,6 +542,7 @@ export async function withTeamQuizPoints(teams: TeamStanding[], requireComplete 
   const [totalsResult, questionsResult] = await Promise.allSettled([teamQuizTotals(teams, requireComplete), listQuestions()]);
 
   if (totalsResult.status !== "fulfilled") {
+    // Individual quiz scores cannot replace the team's shared answers in the CSV.
     if (requireComplete) throw totalsResult.reason;
     console.error("quiz team totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     return teams;
@@ -579,7 +580,7 @@ export async function withTeamClassicPoints(teams: TeamStanding[], requireComple
   // list only the DENOMINATOR. Stories are read for story-lock reachability.
   // Visible challenges only, as in `withModuleContributions`.
   const [totalsResult, challengesResult, storiesResult] = await Promise.allSettled([
-    teamClassicTotals(teams),
+    teamClassicTotals(teams, requireComplete),
     listChallenges().then(visibleNow),
     listStories(),
   ]);
@@ -593,6 +594,7 @@ export async function withTeamClassicPoints(teams: TeamStanding[], requireComple
   const stories = storiesResult.value;
 
   if (totalsResult.status !== "fulfilled") {
+    // A CSV without the team's Jeopardy solves would rank it too low.
     if (requireComplete) throw totalsResult.reason;
     console.error("classic team totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     return teams;
@@ -670,8 +672,9 @@ function teamQuizTotals(teams: readonly TeamStanding[], requireComplete: boolean
 
 /** classic's counterpart, and ONE pipeline for the whole board for the same
  *  reason — see `getTeamClassicTotalsBatch`'s doc comment. */
-function teamClassicTotals(teams: readonly TeamStanding[]): Promise<ClassicTotal[]> {
-  return getTeamClassicTotalsBatch(teams.map((team) => team.members));
+function teamClassicTotals(teams: readonly TeamStanding[], requireComplete: boolean): Promise<ClassicTotal[]> {
+  const rosters = teams.map((team) => team.members);
+  return requireComplete ? getTeamClassicTotalsBatch(rosters, true) : getTeamClassicTotalsBatch(rosters);
 }
 
 function secureDevelopmentModule(

@@ -7,7 +7,7 @@ import { getAdminSettings } from "@/lib/admin-store";
 import { scoringClosure } from "@/lib/schedule-window";
 import { errorLabel } from "@/lib/error-label";
 import { QUIZ_BUNDLE_VERSION, type QuizBundle, type QuizBundleQuestion } from "@/lib/quiz-io";
-import { foldTeamItems } from "@/lib/leaderboard/team-fold";
+import { foldTeamItems, hasCompleteTeamScores } from "@/lib/leaderboard/team-fold";
 import { readLastAt } from "@/lib/last-at";
 import { upstashEval, upstashPipeline } from "@/lib/upstash";
 import { ANNOUNCE_FIRST_KEY } from "@/lib/announce/keys";
@@ -622,8 +622,7 @@ export async function getTeamQuizTotalsBatch(
   if (logins.length === 0) return teams.map(() => ({ points: 0, answered: 0, lastAt: null, itemIds: [] }));
 
   const results = await upstashPipeline(logins.map((login) => ["HGETALL", answersKey(login)]));
-  // The export cannot count an unread answer hash as a member earning zero.
-  if (requireComplete && (results.length !== logins.length || results.some((reply) => reply?.error || !Array.isArray(reply?.result)))) {
+  if (requireComplete && !hasCompleteTeamScores(results, logins.length)) {
     throw new Error("Incomplete Quiz team scores");
   }
   return teams.map((members) => foldTeamAnswers(members.map((login) => results[indexByLogin.get(login) ?? -1])));

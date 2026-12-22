@@ -266,7 +266,7 @@ function toEntry(raw: LambdaEntry, catalog: LambdaCatalog): LeaderboardEntry {
 }
 
 export const lambdaSource: LeaderboardSource = {
-  async getLeaderboard(): Promise<LeaderboardData> {
+  async getLeaderboard(requireComplete = false): Promise<LeaderboardData> {
     const base = process.env.LEADERBOARD_API_URL;
     if (!base) throw new Error("LEADERBOARD_API_URL is not set");
     const res = await fetch(`${base.replace(/\/$/, "")}/leaderboard`, {
@@ -276,6 +276,11 @@ export const lambdaSource: LeaderboardSource = {
     const data = (await res.json()) as LambdaResponse;
     const catalog = toCatalog(data.catalog);
     const teams = toTeams(data.teams, catalog);
+    // An empty array is valid. Missing or dropped scorer rows would silently
+    // give those teams zero Secure Development points in the export.
+    if (requireComplete && (!Array.isArray(data.teams) || teams.length !== data.teams.length)) {
+      throw new Error("Incomplete scorer team standings");
+    }
     return {
       // Re-rank rather than trusting the Lambda's rank field, so the
       // lastSolveAt tie-break is applied even if the Lambda ordered ties

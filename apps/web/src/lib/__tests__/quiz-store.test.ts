@@ -686,6 +686,15 @@ describe("getTeamQuizTotalsBatch — one team's fold", () => {
 describe("getTeamQuizTotalsBatch", () => {
   const answer = (points: number, at: string) => JSON.stringify({ choices: ["a"], points, at });
 
+  it.each([
+    ["a command failed", [{ result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] }, { error: "unavailable" }]],
+    ["a reply is missing", [{ result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] }]],
+  ])("rejects an incomplete export read when %s", async (_reason, replies) => {
+    mocks.upstashPipeline.mockResolvedValue(replies);
+    await expect(getTeamQuizTotalsBatch([["ada", "cyd"]], true)).rejects.toThrow("Incomplete Quiz team scores");
+    await expect(getTeamQuizTotalsBatch([["ada", "cyd"]])).resolves.toMatchObject([{ points: 10 }]);
+  });
+
   it("issues ONE pipeline for every team on the board, not one per team", async () => {
     mocks.upstashPipeline.mockResolvedValue([
       { result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] },

@@ -1,0 +1,1 @@
+- **Added: team standings CSV (#972).** Download ranked team results from Admin → Insights to keep a copy before resetting the event. The CSV includes team sizes, hint penalties, score adjustments and net points.

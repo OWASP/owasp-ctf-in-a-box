@@ -88,8 +88,8 @@ import type { ModuleId } from "@/lib/modules";
  * penalised like any other — the fix for hints being free on module-only
  * events.
  */
-export async function withModuleContributions(data: LeaderboardData): Promise<LeaderboardData> {
-  const liveModules = await getEnabledModuleIds();
+export async function withModuleContributions(data: LeaderboardData, requireComplete = false): Promise<LeaderboardData> {
+  const liveModules = await (requireComplete ? getEnabledModuleIds(true) : getEnabledModuleIds());
   const secureDev = liveModules.has("secure-development") && data.capabilities.apps;
   const quizEnabled = liveModules.has("quiz");
   const classicEnabled = liveModules.has("classic");
@@ -126,6 +126,7 @@ export async function withModuleContributions(data: LeaderboardData): Promise<Le
     } else {
       // Degrade to the quiz-less view rather than failing the whole board —
       // same pattern as withHintPenalties/withTeamStandings.
+      if (requireComplete) throw totalsResult.reason;
       console.error("quiz totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     }
     if (questionsResult.status === "fulfilled") {
@@ -159,6 +160,7 @@ export async function withModuleContributions(data: LeaderboardData): Promise<Le
       classicTotals = totalsResult.value;
       classicTotalsRead = true;
     } else {
+      if (requireComplete) throw totalsResult.reason;
       console.error("classic totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     }
     if (challengesResult.status === "fulfilled") {
@@ -531,15 +533,16 @@ function zeroed(progress: ModuleProgress): ModuleProgress | undefined {
  * that `withModuleContributions` keeps for individuals, and for the same
  * reason.
  */
-export async function withTeamQuizPoints(teams: TeamStanding[]): Promise<TeamStanding[]> {
-  if (!(await isModuleLive("quiz")) || teams.length === 0) return teams;
+export async function withTeamQuizPoints(teams: TeamStanding[], requireComplete = false): Promise<TeamStanding[]> {
+  if (!(await isModuleLive("quiz", requireComplete)) || teams.length === 0) return teams;
 
   // Settled INDEPENDENTLY — see the note in `withModuleContributions`: the
   // totals carry POINTS (and with them the team board's order), the question
   // list only the DENOMINATOR.
-  const [totalsResult, questionsResult] = await Promise.allSettled([teamQuizTotals(teams), listQuestions()]);
+  const [totalsResult, questionsResult] = await Promise.allSettled([teamQuizTotals(teams, requireComplete), listQuestions()]);
 
   if (totalsResult.status !== "fulfilled") {
+    if (requireComplete) throw totalsResult.reason;
     console.error("quiz team totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     return teams;
   }
@@ -568,8 +571,8 @@ export async function withTeamQuizPoints(teams: TeamStanding[]): Promise<TeamSta
  * independent: a classic-only event must never pay for a quiz read, and a
  * classic outage must never cost a team its quiz points.
  */
-export async function withTeamClassicPoints(teams: TeamStanding[]): Promise<TeamStanding[]> {
-  if (!(await isModuleLive("classic")) || teams.length === 0) return teams;
+export async function withTeamClassicPoints(teams: TeamStanding[], requireComplete = false): Promise<TeamStanding[]> {
+  if (!(await isModuleLive("classic", requireComplete)) || teams.length === 0) return teams;
 
   // Settled INDEPENDENTLY — see the note in `withModuleContributions`: the
   // totals carry POINTS (and with them the team board's order), the challenge
@@ -590,6 +593,7 @@ export async function withTeamClassicPoints(teams: TeamStanding[]): Promise<Team
   const stories = storiesResult.value;
 
   if (totalsResult.status !== "fulfilled") {
+    if (requireComplete) throw totalsResult.reason;
     console.error("classic team totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     return teams;
   }
@@ -659,8 +663,9 @@ export async function withTeamClassicPoints(teams: TeamStanding[]): Promise<Team
 /** ONE pipeline for the whole board, never one call per team — see
  *  `getTeamQuizTotalsBatch`'s doc comment (a per-team form billed a 25-team
  *  event 25 Upstash round trips on every render of a `no-store` page). */
-function teamQuizTotals(teams: readonly TeamStanding[]): Promise<QuizTotal[]> {
-  return getTeamQuizTotalsBatch(teams.map((team) => team.members));
+function teamQuizTotals(teams: readonly TeamStanding[], requireComplete: boolean): Promise<QuizTotal[]> {
+  const rosters = teams.map((team) => team.members);
+  return requireComplete ? getTeamQuizTotalsBatch(rosters, true) : getTeamQuizTotalsBatch(rosters);
 }
 
 /** classic's counterpart, and ONE pipeline for the whole board for the same

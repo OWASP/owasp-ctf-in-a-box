@@ -37,7 +37,7 @@ function isValidMode(value: string | undefined): value is ConfiguredMode {
  *  request, so the dedup matters — an un-deduped warn would flood logs. */
 const warnedValues = new Set<string>();
 
-export async function getLeaderboardSourceMode(): Promise<LeaderboardSourceMode> {
+export async function getLeaderboardSourceMode(requireComplete = false): Promise<LeaderboardSourceMode> {
   // Checked BEFORE the env var, and deliberately not overridable by it: with
   // `secure-development` disabled there is no scorer, no lambda and no Upstash
   // scoring data for this event, so every configured source is wrong rather
@@ -46,7 +46,7 @@ export async function getLeaderboardSourceMode(): Promise<LeaderboardSourceMode>
   // entirely by the module overlays on top of `emptySource` instead. This also
   // keeps the "mock" mode (and with it /leaderboard's placeholder-data banner)
   // off a board that carries real module points.
-  if (!(await isModuleLive("secure-development"))) return "empty";
+  if (!(await isModuleLive("secure-development", requireComplete))) return "empty";
 
   const mode = process.env.LEADERBOARD_SOURCE;
   if (isValidMode(mode)) return mode;
@@ -63,8 +63,8 @@ export async function getLeaderboardSourceMode(): Promise<LeaderboardSourceMode>
   return "mock";
 }
 
-export async function getLeaderboardSource(): Promise<LeaderboardSource> {
-  switch (await getLeaderboardSourceMode()) {
+export async function getLeaderboardSource(requireComplete = false): Promise<LeaderboardSource> {
+  switch (await getLeaderboardSourceMode(requireComplete)) {
     case "lambda":
       return lambdaSource;
     case "mock":

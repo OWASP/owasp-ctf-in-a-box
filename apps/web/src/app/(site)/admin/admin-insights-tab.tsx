@@ -249,6 +249,33 @@ export default function AdminInsightsTab({
   const [metrics, setMetrics] = useState<EventMetrics | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [downloadingStandings, setDownloadingStandings] = useState(false);
+  const [standingsError, setStandingsError] = useState(false);
+
+  async function downloadStandings() {
+    setDownloadingStandings(true);
+    setStandingsError(false);
+    try {
+      const response = await fetch("/api/admin/metrics?format=teams-csv");
+      if (!response.ok) {
+        setStandingsError(true);
+        return;
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const disposition = response.headers.get("Content-Disposition");
+      link.href = url;
+      link.download = disposition?.match(/filename="(team-standings-[\d-]+\.csv)"/)?.[1] ?? "team-standings.csv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch {
+      setStandingsError(true);
+    } finally {
+      setDownloadingStandings(false);
+    }
+  }
 
   // Resolves to whether the metrics on screen were replaced: a failed read
   // keeps the previous figures AND leaves the stamp's age alone, so the
@@ -312,8 +339,17 @@ export default function AdminInsightsTab({
             </span>
           </>
         )}
+        <button
+          type="button"
+          onClick={() => void downloadStandings()}
+          disabled={downloadingStandings}
+          className="flex-none rounded-md border border-white/10 px-3 py-1.5 text-sm text-zinc-300 transition-colors hover:border-[#2563eb]/60 hover:text-white disabled:opacity-50"
+        >
+          {downloadingStandings ? "Downloading…" : "Download team standings CSV"}
+        </button>
         <AdminLiveStamp updatedAt={updatedAt} live={live} intervalMs={SLOW_POLL_MS} />
       </div>
+      {standingsError && <p role="alert" className="text-sm text-red-300">Could not download team standings. Please try again.</p>}
 
       {!metrics && !error && (
         <p className="text-sm text-muted">

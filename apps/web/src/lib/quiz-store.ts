@@ -608,7 +608,10 @@ export async function getQuizTotals(): Promise<Map<string, QuizTotal>> {
  *  board. A login on two teams is fetched once and its replies reused for
  *  both, so the pipeline carries one `HGETALL` per DISTINCT member. A single
  *  team is `getTeamQuizTotalsBatch([members])`. */
-export async function getTeamQuizTotalsBatch(teams: readonly (readonly string[])[]): Promise<QuizTotal[]> {
+export async function getTeamQuizTotalsBatch(
+  teams: readonly (readonly string[])[],
+  requireComplete = false,
+): Promise<QuizTotal[]> {
   const indexByLogin = new Map<string, number>();
   for (const members of teams) {
     for (const login of members) {
@@ -619,6 +622,10 @@ export async function getTeamQuizTotalsBatch(teams: readonly (readonly string[])
   if (logins.length === 0) return teams.map(() => ({ points: 0, answered: 0, lastAt: null, itemIds: [] }));
 
   const results = await upstashPipeline(logins.map((login) => ["HGETALL", answersKey(login)]));
+  // The export cannot count an unread answer hash as a member earning zero.
+  if (requireComplete && (results.length !== logins.length || results.some((reply) => reply?.error || !Array.isArray(reply?.result)))) {
+    throw new Error("Incomplete Quiz team scores");
+  }
   return teams.map((members) => foldTeamAnswers(members.map((login) => results[indexByLogin.get(login) ?? -1])));
 }
 

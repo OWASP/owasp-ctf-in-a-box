@@ -510,6 +510,16 @@ The panel offers:
   guessed from the request. It is encoded on the server into an inline SVG,
   with no third-party service and no request from the viewer's browser. The
   regular `/leaderboard` never shows it.
+- **Projector theme** (Event tab, Projector board section) — **Dark** (the
+  default) or **High-contrast light**, for display mode
+  (`/leaderboard?display=1`) only (#665). Light is a white board with
+  near-black type and darker podium colours, meant for a projector in a bright
+  room; the colours meet WCAG AA (4.5:1 for text, 3:1 for the large ranks and
+  points). Sponsor logos show as black silhouettes on it instead of white ones,
+  and a JPEG logo is shown in its own colours, as on the dark board. It applies
+  at the next refresh (the board reloads its data every 30 seconds), needs no
+  restart, and falls back to dark if the setting cannot be read. The regular
+  `/leaderboard` and every contestant page stay dark.
 - **Sign-in** (Event tab) — the GitHub sign-in switch, on by default;
   without both GitHub keys in `.env` there is no switch. Turning it off stops
   new GitHub sign-ins: the button leaves `/sign-in`, and a GitHub sign-in
@@ -1517,7 +1527,10 @@ leaderboard's projector display (`?display=1`) it erases the logo entirely:
 that surface renders every PNG/WebP logo as a white silhouette
 (`brightness-0 invert`, meant for a transparent image), and an opaque JPEG's
 whole rectangle turns uniformly white under the same filter, so the display
-board skips it for JPEG and shows the logo in its real colors instead.
+board skips it for JPEG and shows the logo in its real colors instead. With
+the projector theme set to High-contrast light (Event tab), PNG/WebP logos
+render as black silhouettes (`brightness-0` alone) so white-on-transparent
+logos stay visible on the white board.
 
 **Replace or remove a logo.** Saving the edit dialog with a new file replaces
 the old logo immediately — the URL contestants already loaded stays the same

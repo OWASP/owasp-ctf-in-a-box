@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { AdminSettings } from "@/lib/admin-store";
 import AdminEventTab, { type AdminEventTabProps } from "@/app/(site)/admin/admin-event-tab";
+import { DISPLAY_THEME_OPTIONS, displayThemePatch } from "@/lib/display-theme";
 
 const settings: AdminSettings = {
   paused: false,
@@ -77,6 +78,50 @@ describe("AdminEventTab — projector QR code", () => {
     const html = renderToStaticMarkup(<AdminEventTab {...props(settings)} />);
     expect(html).toContain("Projector board");
     expect(html).toContain("Discord announcements");
+  });
+});
+
+/** The theme select's markup, by its id. */
+const themeSelect = (html: string) => html.match(/<select[^>]*id="event-display-theme"[^>]*>[\s\S]*?<\/select>/)?.[0] ?? "";
+
+// #665: the projector board's theme is switched in /admin → Event, in the
+// Projector board section beside the QR switch. Dark unless set.
+describe("AdminEventTab — projector theme", () => {
+  it("renders the select in the Projector board section with both choices", () => {
+    const html = renderToStaticMarkup(<AdminEventTab {...props(settings)} />);
+    const select = themeSelect(html);
+    expect(html).toContain("Projector theme");
+    expect(select).not.toBe("");
+    expect(select).toContain('value="dark"');
+    expect(select).toContain('value="light"');
+    // Same section as the QR switch: after the section heading, before Sign-in.
+    const at = html.indexOf('id="event-display-theme"');
+    expect(at).toBeGreaterThan(html.indexOf("Projector board"));
+    expect(at).toBeGreaterThan(html.indexOf('id="event-display-qr"'));
+    expect(at).toBeLessThan(html.indexOf("Sign-in"));
+  });
+
+  it("selects dark when the setting is dark", () => {
+    const select = themeSelect(renderToStaticMarkup(<AdminEventTab {...props(settings)} />));
+    expect(select).toMatch(/<option[^>]*value="dark"[^>]*selected/);
+    expect(select).not.toMatch(/<option[^>]*value="light"[^>]*selected/);
+  });
+
+  it("selects light once an organizer chose it", () => {
+    const select = themeSelect(renderToStaticMarkup(<AdminEventTab {...props({ ...settings, displayTheme: "light" })} />));
+    expect(select).toMatch(/<option[^>]*value="light"[^>]*selected/);
+    expect(select).not.toMatch(/<option[^>]*value="dark"[^>]*selected/);
+  });
+
+  // The select's onChange is `applyField("displayTheme", displayThemePatch(next), …)`;
+  // no DOM here (CONTRIBUTING: no testing-library), so the decision it makes
+  // is the pure function, tested directly: every offered option sends exactly
+  // its own value under the displayTheme key.
+  it("dispatches each offered option as a displayTheme patch", () => {
+    expect(DISPLAY_THEME_OPTIONS.map((o) => o.value)).toEqual(["dark", "light"]);
+    for (const o of DISPLAY_THEME_OPTIONS) {
+      expect(displayThemePatch(o.value)).toEqual({ displayTheme: o.value });
+    }
   });
 });
 

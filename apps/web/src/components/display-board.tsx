@@ -193,7 +193,10 @@ export default function DisplayBoard({
 
       <div className="mt-[2vh] flex items-center justify-between gap-[2vw]">
         {sponsors.length > 0 ? (
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[1.5vw] opacity-70">
+          /* The dim is dark-board styling. On white it would composite the quiet
+              text (#52525b) down to ~3.6:1, under AA, so the light board draws the
+              credit row at full strength (the logos are already black). */
+          <div className={`flex min-w-0 flex-1 flex-wrap items-center gap-[1.5vw]${light ? "" : " opacity-70"}`}>
             {sponsors.map((sponsor) =>
               sponsor.logoSrc ? (
                 // Native <img>, not next/image: this is a logo credit row on

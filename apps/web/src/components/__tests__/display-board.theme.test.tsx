@@ -85,6 +85,11 @@ describe("DisplayBoard — light theme", () => {
     expect(img).not.toMatch(/brightness-0|invert/);
   });
 
+  // opacity-70 over #52525b text on white composites to ~3.6:1, under AA.
+  it("draws the sponsor credit row at full opacity", () => {
+    expect(html).not.toContain("opacity-70");
+  });
+
   it("keeps the QR card as it was (dark modules on white)", () => {
     expect(html).toContain('fill="#1a1a2e"');
     expect(html).toContain("bg-white");
@@ -108,6 +113,10 @@ describe("DisplayBoard — dark theme is unchanged", () => {
   it("keeps the white-silhouette logo treatment (brightness-0 invert)", () => {
     expect(logo(html, "png")).toMatch(/class="[^"]*\bbrightness-0 invert\b/);
     expect(logo(html, "jpg")).not.toMatch(/brightness-0|invert/);
+  });
+
+  it("keeps the dimmed sponsor credit row", () => {
+    expect(html).toContain("flex-wrap items-center gap-[1.5vw] opacity-70");
   });
 
   it("keeps the dark podium accents and the ds-link exit", () => {

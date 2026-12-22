@@ -1,1 +1,0 @@
-- **Fixed: the hint spend beside a score reads as points, not a count of hints (#929).** The profile's progress rows, the team progress card and the leaderboard row printed one 10-point hint as "−10 hints", and one 1-point hint as "−1 hints". They now read "−10 pts on hints" and "−1 pt on hints", worded like the challenge grid's spend line. Nothing to change on the box.

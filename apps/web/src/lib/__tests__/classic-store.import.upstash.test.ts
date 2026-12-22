@@ -15,6 +15,7 @@ vi.mock("@/lib/classic-keys", async (importOriginal) => {
     CLASSIC_FLAG_KEY: liveKey("classic-import", "flags"),
     CLASSIC_FLAGNORM_KEY: liveKey("classic-import", "flagnorm"),
     CLASSIC_HINTS_KEY: liveKey("classic-import", "hints"),
+    CLASSIC_HINT_COSTS_KEY: liveKey("classic-import", "hint-costs"),
     CLASSIC_STORIES_KEY: liveKey("classic-import", "stories"),
   };
 });
@@ -42,6 +43,7 @@ import {
   CLASSIC_FLAG_KEY,
   CLASSIC_FLAGNORM_KEY,
   CLASSIC_HINTS_KEY,
+  CLASSIC_HINT_COSTS_KEY,
   CLASSIC_STORIES_KEY,
 } from "@/lib/classic-keys";
 import { ATTACHMENTS_META_KEY, ATTACHMENTS_INDEX_KEY, ATTACHMENTS_BLOB_KEY, ATTACHMENTS_BYTES_KEY } from "@/lib/attachments-keys";
@@ -54,7 +56,7 @@ import { assertPipelineOk, upstashPipeline } from "@/lib/upstash";
 import { actor } from "./audit-actor";
 
 const keys = [CLASSIC_CATEGORIES_KEY, CLASSIC_CHALLENGES_KEY, CLASSIC_FLAG_KEY, CLASSIC_FLAGNORM_KEY,
-  CLASSIC_HINTS_KEY, CLASSIC_STORIES_KEY, ATTACHMENTS_META_KEY, ATTACHMENTS_INDEX_KEY,
+  CLASSIC_HINTS_KEY, CLASSIC_HINT_COSTS_KEY, CLASSIC_STORIES_KEY, ATTACHMENTS_META_KEY, ATTACHMENTS_INDEX_KEY,
   ATTACHMENTS_BLOB_KEY, ATTACHMENTS_BYTES_KEY, ADMIN_AUDIT_KEY];
 const categories = (count: number, prefix = "Existing") => Array.from({ length: count }, (_, i) => `${prefix} ${i + 1}`);
 const challenge = (id: string, category: string): ClassicBundleChallenge => ({
@@ -95,7 +97,12 @@ async function snapshot() {
 }
 async function roundTrip() {
   const exported = await exportBundle();
-  expect(parsed(exported)).toEqual(exported);
+  // A pre-v5 export writes a one-rung ladder as the legacy `hint` string while
+  // the parser normalizes it to `hints`; both are the same bundle, so compare
+  // their canonical serialized form and require parsing to be idempotent.
+  const canonical = parsed(exported);
+  expect(JSON.parse(serializeBundle(exported))).toEqual(JSON.parse(serializeBundle(canonical)));
+  expect(parsed(canonical)).toEqual(canonical);
   return exported;
 }
 
@@ -141,7 +148,7 @@ describe.skipIf(!liveConfigured)("Classic bundle category union against real Red
     expect(await snapshot()).toEqual(before);
     await importBundle(parsed(await roundTrip()));
     expect(await snapshot()).toEqual(before);
-    expect((await listChallengesForAdmin())[0]).toMatchObject({ flag: "Flag{Original}", hint: "Original hint", challenge: { points: 25 } });
+    expect((await listChallengesForAdmin())[0]).toMatchObject({ flag: "Flag{Original}", hints: [{ text: "Original hint", cost: null }], challenge: { points: 25 } });
   });
 
   it("returns categories/400 without changing any content, file bytes or audit entry", async () => {

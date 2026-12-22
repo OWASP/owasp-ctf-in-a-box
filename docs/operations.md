@@ -1986,6 +1986,23 @@ turns every typo fix into a chance to silently redefine what counts as
 solved. Treat `/admin` access itself as the actual secrecy boundary for
 every flag on the board.
 
+**Hints are an ordered ladder.** Each challenge may carry up to ten hints;
+contestants buy them in order, and a rung may have its own price (a blank
+price uses the event-wide hint cost). The text is secret until bought, like
+the flag. **A purchase is tied to a rung's position, not to its text.** Editing
+an existing rung's text in place changes the text that existing buyers see on
+their next page load. Editing its price leaves the stored spent total unchanged.
+Adding a new rung past the highest level anyone has bought leaves existing
+buyers untouched. Reordering
+rungs, removing one, or appending into a previously purchased position after a
+removal changes which text an existing buyer sees: the editor warns when that
+challenge already has affected purchases, but the warning is advisory, not a
+migration. The safest mid-event changes are therefore append-only (without
+reusing a deleted rung's position); if you must reorder or replace, check
+Insights → Hints by level first and tell affected contestants. Old purchases
+cannot be reassigned automatically — there is no per-purchase record of which
+text was shown, only the position that was bought.
+
 **You don't type a challenge id.** Adding a challenge mints one from its
 title plus a short random suffix when you save, exactly like the quiz's
 question ids, and for the same reason: it's the reference every contestant's
@@ -2105,9 +2122,15 @@ box (paste JSON, or choose a `.json` file) for authoring — or backing up —
 many challenges in one pass. A bundle is a single JSON object: a
 `categories` list, and a `challenges` array where each entry has exactly the
 fields the admin form itself collects, flag included — plus the form's two
-optional ones: `caseSensitive` (absent means false) and `hint` (absent means
-no hint; as secret as `flag` itself). For example, a two-challenge,
-two-category bundle:
+optional ones: `caseSensitive` (absent means false) and the hint field: v1-v4
+use a single `hint` string, while v5 uses an ordered `hints` list of
+`{ text, cost }` (both as secret as `flag` itself). An export is v5 only for a
+real ladder anywhere in the bundle (two or more rungs, or any explicit rung
+price); otherwise it writes a single unpriced rung as the legacy `hint` field
+and selects v2-v4 from the remaining fields (attachments, files, visibility).
+A single rung with an explicit price still needs v5, even when that price
+equals the event-wide default. For
+example, a two-challenge, two-category bundle:
 
 ```json
 {

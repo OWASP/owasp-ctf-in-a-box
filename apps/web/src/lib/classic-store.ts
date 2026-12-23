@@ -2,15 +2,19 @@ import "server-only";
 import { storyPositions, type Story } from "@/lib/story-lock";
 import { storyLockLua, teamLockKeys } from "@/lib/classic-team";
 import {
-  addLink,
-  addMissingUpload,
   clearAllAttachments,
   deleteItemAttachments,
   listAllAttachments,
-  listAttachments,
 } from "@/lib/attachments-store";
-import { ATTACHMENTS_PER_ITEM_MAX, type Attachment, attachmentMeta, sanitizeFilename } from "@/lib/attachments-keys";
-import type { BundleAttachment } from "@/lib/classic-io";
+import {
+  ATTACHMENTS_PER_ITEM_MAX,
+  ATTACHMENTS_META_KEY,
+  ATTACHMENTS_INDEX_KEY,
+  newAttachmentId,
+  type Attachment,
+  attachmentMeta,
+  sanitizeFilename,
+} from "@/lib/attachments-keys";
 // Re-exported, not redeclared — the admin UI cannot import a server-only
 // module, so the value lives in the dependency-free defaults file.
 export { CLASSIC_COOLDOWN_SEC } from "./classic-defaults";
@@ -614,40 +618,181 @@ export async function upsertChallenge(c: Challenge, flag: string, hint?: string 
  *  know what THEY just submitted). */
 /** `stories` is present only for a bundle that carried them (v2): the count
  *  of stories the bundle upserted, not the size of the merged list. */
+
+/**
+ * Atomic Classic bundle import.
+ *
+ * All expected refusals are checked before the first mutation because Redis
+ * Lua scripts are isolated but do not roll back writes after runtime errors.
+ */
+export const CLASSIC_IMPORT_LUA = `
+local function keytype(key)
+  local t = redis.call('TYPE', key)
+  if type(t) == 'table' then return t.ok end
+  return t
+end
+
+local function checktype(key, expected)
+  local actual = keytype(key)
+  return actual == 'none' or actual == expected
+end
+
+-- Preflight every destination key before any mutation.
+local hashKeys = {1, 2, 3, 4, 7, 8}
+for _, i in ipairs(hashKeys) do
+  if not checktype(KEYS[i], 'hash') then
+    return {'wrongtype', tostring(i), keytype(KEYS[i])}
+  end
+end
+
+if not checktype(KEYS[5], 'string') then
+  return {'wrongtype', 'categories', keytype(KEYS[5])}
+end
+
+if ARGV[5] == '1' and not checktype(KEYS[6], 'string') then
+  return {'wrongtype', 'stories', keytype(KEYS[6])}
+end
+
+-- Optimistic concurrency checks against the exact values TypeScript read.
+local currentCategories = redis.call('GET', KEYS[5])
+if ARGV[1] == '1' then
+  if currentCategories ~= ARGV[2] then return {'conflict', 'categories'} end
+elseif currentCategories then
+  return {'conflict', 'categories'}
+end
+
+if ARGV[5] == '1' then
+  local currentStories = redis.call('GET', KEYS[6])
+  if ARGV[3] == '1' then
+    if currentStories ~= ARGV[4] then return {'conflict', 'stories'} end
+  elseif currentStories then
+    return {'conflict', 'stories'}
+  end
+end
+
+-- Decode the prepared payload before writing anything.
+local ok, payload = pcall(cjson.decode, ARGV[6])
+if not ok or type(payload) ~= 'table' then
+  return {'invalid_payload'}
+end
+
+local created = 0
+local updated = 0
+local attachmentWrites = {}
+local attachmentIndexes = {}
+local seenAttachmentIds = {}
+
+-- Prepare attachment metadata updates and calculate import counts.
+for _, challenge in ipairs(payload.challenges) do
+  if redis.call('HEXISTS', KEYS[1], challenge.id) == 1 then
+    updated = updated + 1
+  else
+    created = created + 1
+  end
+
+  local additions = challenge.attachments or {}
+  if #additions > 0 then
+    local itemKey = 'classic:' .. challenge.id
+    local raw = redis.call('HGET', KEYS[7], itemKey)
+    local existing = {}
+
+    if raw then
+      local decodedOk, decoded = pcall(cjson.decode, raw)
+      if not decodedOk or type(decoded) ~= 'table' then
+        return {'invalid_attachment_metadata', challenge.id}
+      end
+
+      local count = 0
+      local maxIndex = 0
+      for key, _ in pairs(decoded) do
+        if type(key) ~= 'number' or key < 1 or key % 1 ~= 0 then
+          return {'invalid_attachment_metadata', challenge.id}
+        end
+        count = count + 1
+        if key > maxIndex then maxIndex = key end
+      end
+
+      if maxIndex ~= count then
+        return {'invalid_attachment_metadata', challenge.id}
+      end
+
+      existing = decoded
+    end
+
+    local added = 0
+
+    for _, candidate in ipairs(additions) do
+      local att = candidate.attachment
+      local duplicate = false
+
+      for _, stored in ipairs(existing) do
+        if att.kind == 'link' then
+          if stored.kind == 'link'
+            and stored.url == att.url
+            and stored.name == att.name then
+            duplicate = true
+            break
+          end
+        elseif stored.kind == 'upload' and stored.sha256 == att.sha256 then
+          duplicate = true
+          break
+        end
+      end
+
+      if not duplicate then
+        if #existing >= tonumber(ARGV[7]) then
+          return {'attachment_limit', challenge.id, tostring(#existing)}
+        end
+
+        if redis.call('HEXISTS', KEYS[8], candidate.id) == 1
+          or seenAttachmentIds[candidate.id] then
+          return {'attachment_id_conflict', candidate.id}
+        end
+
+        seenAttachmentIds[candidate.id] = true
+        table.insert(existing, att)
+        added = added + 1
+        table.insert(attachmentIndexes, {candidate.id, itemKey})
+      end
+    end
+
+    if added > 0 then
+      table.insert(attachmentWrites, {itemKey, cjson.encode(existing)})
+    end
+  end
+end
+
+-- All expected refusals have now been checked. Begin mutations.
+for _, challenge in ipairs(payload.challenges) do
+  redis.call('HSET', KEYS[1], challenge.id, challenge.record)
+  redis.call('HSET', KEYS[2], challenge.id, challenge.flag)
+  redis.call('HSET', KEYS[3], challenge.id, challenge.flagNorm)
+
+  if challenge.hint then
+    redis.call('HSET', KEYS[4], challenge.id, challenge.hint)
+  else
+    redis.call('HDEL', KEYS[4], challenge.id)
+  end
+end
+
+redis.call('SET', KEYS[5], payload.categories)
+
+if ARGV[5] == '1' then
+  redis.call('SET', KEYS[6], payload.stories)
+end
+
+for _, entry in ipairs(attachmentWrites) do
+  redis.call('HSET', KEYS[7], entry[1], entry[2])
+end
+
+for _, entry in ipairs(attachmentIndexes) do
+  redis.call('HSET', KEYS[8], entry[1], entry[2])
+end
+
+return {'ok', tostring(created), tostring(updated)}
+`;
+
 export type ImportSummary = { created: number; updated: number; categories: number; stories?: number };
-
-type AttachmentAddition = { itemId: string; meta: BundleAttachment };
-
-/** What an import adds: a link the challenge lacks (same name and
- *  URL = already there), an upload whose sha256 it lacks (created as
- *  "missing" until its bytes arrive — from the event archive, or a
- *  re-upload). THROWS `ClassicValidationError` when the challenge's stored
- *  files plus the additions pass the per-challenge cap. */
-async function planBundleAttachments(bundle: ClassicBundle): Promise<AttachmentAddition[]> {
-  const plan: AttachmentAddition[] = [];
-  for (const c of bundle.challenges) {
-    if (!c.attachments?.length) continue;
-    const existing = await listAttachments("classic", c.id);
-    // Compared in the form the store keeps (URL href, sanitized name) — a
-    // hand-written bundle's raw spelling would otherwise never match what its
-    // own last import stored, and every re-import would add the link again.
-    const has = (m: BundleAttachment) =>
-      existing.some((e: Attachment) =>
-        "url" in m
-          ? e.kind === "link" && e.url === normalizedUrl(m.url) && e.name === sanitizeFilename(m.name)
-          : e.kind === "upload" && e.sha256 === m.sha256,
-      );
-    const adds = c.attachments.filter((m) => !has(m));
-    if (existing.length + adds.length > ATTACHMENTS_PER_ITEM_MAX) {
-      throw new ClassicValidationError(
-        "attachments",
-        `At most ${ATTACHMENTS_PER_ITEM_MAX} attachments per challenge — ${c.id} has ${existing.length} and the bundle adds ${adds.length}`,
-      );
-    }
-    for (const meta of adds) plan.push({ itemId: c.id, meta });
-  }
-  return plan;
-}
 
 function normalizedUrl(raw: string): string {
   try {
@@ -657,68 +802,37 @@ function normalizedUrl(raw: string): string {
   }
 }
 
-async function applyBundleAttachments(plan: readonly AttachmentAddition[]): Promise<void> {
-  for (const { itemId, meta } of plan) {
-    if ("url" in meta) await addLink("classic", itemId, meta.name, meta.url);
-    else await addMissingUpload("classic", itemId, meta.name, meta.size, meta.sha256);
-  }
-}
+/**
+ * Applies a pre-validated bundle to the Classic store.
+ *
+ * Challenges are upserted by ID; challenges absent from the bundle are
+ * never deleted or modified.
+ *
+ * Categories are unioned case-insensitively. Existing order and spelling
+ * are preserved, and new categories are appended in bundle order.
+ *
+ * Stories, when present, are merged by ID. Existing stories not mentioned
+ * in the bundle are preserved.
+ *
+ * TypeScript prepares the merged data and attachment metadata. A single
+ * Redis Lua EVAL performs the final concurrency checks and all challenge,
+ * flag, hint, category, story, attachment metadata and attachment index
+ * writes. Created/updated counts are calculated inside that EVAL.
+ *
+ * Redis Lua execution is isolated, but Redis does not roll back writes after
+ * arbitrary runtime errors. Therefore all anticipated validation and
+ * destination-type refusals must happen before the first mutation.
+ */
 
-/** Applies a PRE-VALIDATED bundle (produced by `classic-io.ts`'s
- *  `parseBundle`) to the store: upserts every challenge it contains and
- *  unions its categories into the existing list.
- *
- *  The caller validates incoming fields through `parseBundle`; this store
- *  checks constraints that depend on merging with existing content before
- *  writing anything.
- *
- *  UPSERT BY ID, NEVER DELETE. A challenge already in the store but absent
- *  from this bundle is left completely untouched — there is no HDEL
- *  anywhere on this path. That is the whole reason import is safe to run
- *  against a live board: an organizer can import a partial file (this
- *  week's new challenges, say) without erasing anything else already
- *  authored. Existing ids are read FIRST (one HKEYS) so `created`/`updated`
- *  reflect what was already on the board before this call, not what ends up
- *  there after.
- *
- *  Categories are UNIONED, never replaced: the existing order is preserved
- *  and any category new to the store is appended in the bundle's own order
- *  (case-insensitive membership check, mirroring `setCategories`). Replacing
- *  the list outright would silently drop or reorder categories belonging to
- *  challenges this bundle never mentions — part of the board the organizer
- *  wasn't touching.
- *
- *  All challenge/flag/flagnorm writes plus the categories write happen in
- *  ONE `upstashPipeline` call — the same discipline `upsertChallenge` follows
- *  for a single row — so those hashes (and the category list) can never
- *  observably disagree partway through a bulk import. The membership reads
- *  that decide created/updated and the union happen in their OWN earlier
- *  pipeline call, exactly like `upsertChallenge` reads `listCategories()`
- *  before its own write. */
 export async function importBundle(bundle: ClassicBundle): Promise<ImportSummary> {
-  // A v2 bundle's stories merge into the stored list, so that list is read
-  // with the rest; a v1 bundle (no `stories`) never touches it.
-  const [idsRes, categoriesRes, storiesRes] = await upstashPipeline([
-    ["HKEYS", CHALLENGES_KEY],
+  const [categoriesRes, storiesRes] = await upstashPipeline([
     ["GET", CATEGORIES_KEY],
     ...(bundle.stories ? [["GET", CLASSIC_STORIES_KEY]] : []),
   ]);
 
-  // Both reads must have succeeded before anything is written. A failed GET
-  // would otherwise read as "no categories yet", and the SET at the end of the
-  // write pipeline would replace the box's whole category list with only the
-  // bundle's — and re-spell every stored challenge's category to the bundle's
-  // casing, hiding them from the board's exact-match filter. A failed HKEYS
-  // would report every row `created`. Same guard as quiz-store's.
-  const failedRead = [idsRes, categoriesRes, storiesRes].find((r) => r?.error);
+  const failedRead = [categoriesRes, storiesRes].find((r) => r?.error);
   if (failedRead) throw new Error(`Upstash read failed before import: ${failedRead.error}`);
 
-  // Upsert by id, like the challenges: a bundle story replaces the stored one
-  // with its id in place, a new one is appended, and a stored story the bundle
-  // does not mention is kept. The MERGED list is validated here, before any
-  // write — a challenge that lands in two stories refuses the whole import,
-  // never half of it. A corrupt stored value throws too (parseStoredStories),
-  // rather than being overwritten by the bundle's.
   let mergedStories: Story[] | null = null;
   if (bundle.stories) {
     const merged = parseStoredStories(storiesRes?.result);
@@ -730,21 +844,25 @@ export async function importBundle(bundle: ClassicBundle): Promise<ImportSummary
     mergedStories = canonicalStories(merged);
   }
 
-  const existingIds = new Set(Array.isArray(idsRes.result) ? (idsRes.result as string[]) : []);
-
   let existingCategories: string[] = [];
   if (typeof categoriesRes.result === "string") {
+    let parsed: unknown;
+
     try {
-      const parsed = JSON.parse(categoriesRes.result) as unknown;
-      if (Array.isArray(parsed)) existingCategories = parsed.filter((v): v is string => typeof v === "string");
+      parsed = JSON.parse(categoriesRes.result);
     } catch {
-      existingCategories = [];
+      throw new Error("Stored Classic categories are invalid JSON; refusing import");
     }
+
+    if (!Array.isArray(parsed) || !parsed.every((v) => typeof v === "string")) {
+      throw new Error("Stored Classic categories have an invalid shape; refusing import");
+    }
+
+    existingCategories = parsed;
+  } else if (categoriesRes.result != null) {
+    throw new Error("Stored Classic categories have an invalid Redis value; refusing import");
   }
 
-  // Union: keep the existing list's order verbatim, then append anything
-  // from the bundle not already present (case-insensitive), in the bundle's
-  // own order.
   const unioned = [...existingCategories];
   const seen = new Set(existingCategories.map((name) => name.toLowerCase()));
   for (const name of bundle.categories) {
@@ -761,29 +879,9 @@ export async function importBundle(bundle: ClassicBundle): Promise<ImportSummary
     );
   }
 
-  // Maps each surviving spelling's fold back to itself, so every stored
-  // challenge's category can be canonicalized to whichever spelling the
-  // union above kept. Without this, a bundle spelling a category
-  // differently from the store ("web" vs. the store's "Web") would write
-  // its challenges under a spelling absent from `unioned` — invisible to
-  // challenge-board.tsx's exact-equality filter and to upsertChallenge's exact
-  // `.includes` check, despite the import reporting success. This is the
-  // invariant the rest of the module assumes: every challenge's `category`
-  // is present in the stored category list.
   const canon = new Map(unioned.map((name) => [name.toLowerCase(), name]));
 
-  let created = 0;
-  let updated = 0;
-  const commands: (string | number)[][] = [];
-  for (const c of bundle.challenges) {
-    if (existingIds.has(c.id)) updated += 1;
-    else created += 1;
-
-    // Built field by field, mirroring upsertChallenge's write: the flag
-    // never reaches this record. `title` is trimmed and `category` is
-    // canonicalized to the surviving spelling, for the same reason
-    // `parseChallengePayload` trims `title` on the single-challenge path —
-    // a bundle-authored row must end up identical to a form-authored one.
+  const challenges = bundle.challenges.map((c) => {
     const record: Challenge = {
       id: c.id,
       title: c.title.trim(),
@@ -791,40 +889,116 @@ export async function importBundle(bundle: ClassicBundle): Promise<ImportSummary
       description: c.description,
       points: c.points,
       order: c.order,
-      // Only written when true, so a bundle without the field produces a
-      // record byte-identical to one predating the field — the export /
-      // import round-trip test compares stored JSON, and an always-present
-      // `"caseSensitive":false` would break it while changing nothing.
       ...(c.caseSensitive ? { caseSensitive: true as const } : {}),
       ...(c.enabled === false ? { enabled: false } : {}),
       ...(typeof c.releaseAt === "string" ? { releaseAt: c.releaseAt } : {}),
     };
-    commands.push(["HSET", CHALLENGES_KEY, c.id, serializeChallenge(record)]);
-    commands.push(["HSET", FLAG_KEY, c.id, c.flag.trim()]);
-    // Hint written-or-cleared, same as upsertChallenge: re-importing a bundle
-    // without the field removes a hint the earlier import created, so the
-    // round-trip stays faithful in both directions.
-    const hint = typeof c.hint === "string" && c.hint.trim() ? c.hint.trim() : null;
-    commands.push(hint ? ["HSET", HINTS_KEY, c.id, hint] : ["HDEL", HINTS_KEY, c.id]);
-    // The comparison form follows the record that was just built, NOT the raw
-    // bundle field — they are the same value, and reading it from the record
-    // is what keeps them the same value if either ever gains a default.
-    commands.push(["HSET", FLAGNORM_KEY, c.id, flagComparisonForm(c.flag, record.caseSensitive)]);
+
+    const attachments = (c.attachments ?? []).map((meta) => {
+      const id = newAttachmentId();
+      const name = sanitizeFilename(meta.name);
+
+      const attachment: Attachment = "url" in meta
+        ? {
+            id,
+            kind: "link",
+            name,
+            url: normalizedUrl(meta.url),
+          }
+        : {
+            id,
+            kind: "upload",
+            name,
+            size: meta.size,
+            sha256: meta.sha256,
+            missing: true,
+          };
+
+      return { id, attachment };
+    });
+
+    return {
+      id: c.id,
+      record: serializeChallenge(record),
+      flag: c.flag.trim(),
+      flagNorm: flagComparisonForm(c.flag, record.caseSensitive),
+      hint: typeof c.hint === "string" && c.hint.trim() ? c.hint.trim() : null,
+      attachments,
+    };
+  });
+
+  const payload = {
+    challenges,
+    categories: JSON.stringify(unioned),
+    stories: mergedStories ? JSON.stringify(mergedStories) : "",
+  };
+
+  const categoriesRaw = typeof categoriesRes.result === "string"
+    ? categoriesRes.result
+    : "";
+  const storiesRaw = typeof storiesRes?.result === "string"
+    ? storiesRes.result
+    : "";
+
+  let verdict: unknown;
+  try {
+    verdict = await upstashEval(
+      CLASSIC_IMPORT_LUA,
+      [
+        CHALLENGES_KEY,
+        FLAG_KEY,
+        FLAGNORM_KEY,
+        HINTS_KEY,
+        CATEGORIES_KEY,
+        CLASSIC_STORIES_KEY,
+        ATTACHMENTS_META_KEY,
+        ATTACHMENTS_INDEX_KEY,
+      ],
+      [
+        typeof categoriesRes.result === "string" ? "1" : "0",
+        categoriesRaw,
+        typeof storiesRes?.result === "string" ? "1" : "0",
+        storiesRaw,
+        mergedStories ? "1" : "0",
+        JSON.stringify(payload),
+        String(ATTACHMENTS_PER_ITEM_MAX),
+      ],
+    );
+  } catch (err) {
+    throw new Error(`Upstash atomic import failed: ${errorLabel(err)}`);
   }
-  commands.push(["SET", CATEGORIES_KEY, JSON.stringify(unioned)]);
-  if (mergedStories) commands.push(["SET", CLASSIC_STORIES_KEY, JSON.stringify(mergedStories)]);
 
-  // Work out each challenge's attachment additions BEFORE any write,
-  // so a bundle that would push a challenge past the per-challenge cap
-  // refuses whole, never after its challenges already landed.
-  const attachmentPlan = await planBundleAttachments(bundle);
+  const result = Array.isArray(verdict) ? verdict as unknown[] : [];
+  const [status, first, second] = result;
 
-  const results = await upstashPipeline(commands);
-  const failed = results.find((r) => r.error);
-  if (failed) throw new Error(`Upstash bulk import failed: ${failed.error}`);
+  if (status === "conflict") {
+    throw new Error("the board changed while importing, try again");
+  }
+  if (status === "attachment_limit") {
+    throw new ClassicValidationError(
+      "attachments",
+      `At most ${ATTACHMENTS_PER_ITEM_MAX} attachments per challenge — ${String(first)} has ${String(second)}`,
+    );
+  }
+  if (status === "invalid_attachment_metadata") {
+    throw new Error(`Invalid stored attachment metadata for challenge ${String(first)}`);
+  }
+  if (status === "attachment_id_conflict") {
+    throw new Error("Attachment ID collision during import; try again");
+  }
+  if (status === "wrongtype") {
+    throw new Error(`Classic import destination has an unexpected Redis key type (${String(first)})`);
+  }
+  if (status !== "ok") {
+    throw new Error(`Atomic Classic import refused: ${String(status ?? "unknown result")}`);
+  }
 
-  await applyBundleAttachments(attachmentPlan);
-  return { created, updated, categories: bundle.categories.length, ...(bundle.stories ? { stories: bundle.stories.length } : {}) };
+  return {
+    created: Number(first),
+    updated: Number(second),
+    categories: bundle.categories.length,
+    ...(bundle.stories ? { stories: bundle.stories.length } : {}),
+  };
 }
 
 /** The current board, in the same shape `importBundle` accepts — so

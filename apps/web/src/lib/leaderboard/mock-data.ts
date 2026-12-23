@@ -174,26 +174,26 @@ const TEAM_CAPTAINS: Record<string, string> = {
   "0xcafebabe": "torvalds",
 };
 
-/** Sums a team's points as the UNION of patched (app, challenge key) pairs
- *  across its members — a flag two teammates both solved counts once, not
- *  once per solver. This is what the real scorer/lambda path does with
- *  per-flag data; the mock mirrors it here since it has that same per-flag
- *  detail available on each entry's `apps[].challenges`. */
-function teamPoints(members: LeaderboardEntry[]): number {
-  const seen = new Set<string>();
-  let points = 0;
-  const catalog = buildMockCatalog();
-  for (const entry of members) {
-    for (const [app, progress] of Object.entries(entry.apps) as [AppId, LeaderboardEntry["apps"][AppId]][]) {
-      for (const id of progress?.solvedIds ?? []) {
-        const dedupeKey = `${app}:${id}`;
-        if (seen.has(dedupeKey)) continue;
-        seen.add(dedupeKey);
-        points += catalog[app]?.find((c) => c.key === id)?.points ?? 0;
-      }
-    }
+/** A team's progress in each target a member has started: the UNION of its
+ *  members' solves, so a flag two teammates both solved counts once, not once
+ *  per solver. This is what the real scorer/lambda path does with per-flag
+ *  data; the mock mirrors it here since every entry carries its `solvedIds`. */
+function teamApps(members: LeaderboardEntry[]): NonNullable<TeamStanding["apps"]> {
+  const out: NonNullable<TeamStanding["apps"]> = {};
+  for (const [app, challenges] of Object.entries(buildMockCatalog()) as [AppId, ChallengeCatalog[AppId]][]) {
+    if (!challenges || !members.some((m) => m.apps[app])) continue;
+    const solvedIds = new Set(members.flatMap((m) => m.apps[app]?.solvedIds ?? []));
+    const solved = challenges.filter((c) => solvedIds.has(c.key));
+    out[app] = {
+      app,
+      points: solved.reduce((n, c) => n + c.points, 0),
+      maxPoints: challenges.reduce((n, c) => n + c.points, 0),
+      patched: solved.length,
+      total: challenges.length,
+      solvedIds: solved.map((c) => c.key),
+    };
   }
-  return points;
+  return out;
 }
 
 /** The catalogue every mock row's `solvedIds` point into: the union of each
@@ -276,14 +276,18 @@ export function buildMockTeams(entries: LeaderboardEntry[]): TeamStanding[] {
     bySlug.set(entry.team, existing);
   }
   return [...bySlug.entries()]
-    .map(([slug, members]) => ({
-      slug,
-      name: TEAM_NAMES[slug] ?? slug,
-      captain: idOfLogin(TEAM_CAPTAINS[slug]) ?? members[0].playerId,
-      members: members.map((m) => m.playerId),
-      points: teamPoints(members),
-      rank: 0,
-    }))
+    .map(([slug, members]) => {
+      const apps = teamApps(members);
+      return {
+        slug,
+        name: TEAM_NAMES[slug] ?? slug,
+        captain: idOfLogin(TEAM_CAPTAINS[slug]) ?? members[0].playerId,
+        members: members.map((m) => m.playerId),
+        points: Object.values(apps).reduce((n, a) => n + a.points, 0),
+        apps,
+        rank: 0,
+      };
+    })
     .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name))
     .map((team, i) => ({ ...team, rank: i + 1 }));
 }

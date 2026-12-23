@@ -3,7 +3,7 @@
 // drops every challenge list. leaderboard.test.tsx hands TeamRow a catalogue
 // itself and cannot see that. A row only opens on a click, which a static
 // render can't perform, so TeamRow is wrapped here to render open.
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 
 vi.mock("next/image", () => ({
@@ -20,44 +20,52 @@ vi.mock("@/components/leaderboard-team-row", async (importOriginal) => {
 
 import Leaderboard from "@/components/leaderboard";
 import { apps } from "@/lib/apps";
-import type { LeaderboardData } from "@/lib/leaderboard/types";
+import { buildMockCatalog, buildMockEntries, buildMockTeams } from "@/lib/leaderboard/mock-data";
+import type { TeamStanding } from "@/lib/leaderboard/types";
 
-it("lists a team's solved and open challenges under each target", () => {
-  const board: LeaderboardData = {
-    entries: [],
-    teams: [
-      {
-        rank: 1,
-        slug: "red-team",
-        name: "Red Team",
-        captain: "id-alice",
-        points: 10,
-        members: ["id-alice"],
-        apps: {
-          "juice-shop": { app: "juice-shop", points: 10, maxPoints: 15, patched: 1, total: 2, solvedIds: ["login-admin"] },
-        },
-      },
-    ],
-    catalog: {
-      "juice-shop": [
-        { key: "login-admin", name: "Login Admin", points: 10, owasp: "A05" },
-        { key: "reflected-xss", name: "Reflected XSS", points: 5, owasp: "A05" },
-      ],
-    },
-    generatedAt: "2026-08-01T00:00:00.000Z",
-    capabilities: { apps: true, teams: true, challenges: true },
-  };
+const entries = buildMockEntries();
+const team = buildMockTeams(entries).find((t) => t.slug === "seg-fault")!;
 
+function boardText(row: TeamStanding): string {
   const html = renderToStaticMarkup(
     <Leaderboard
-      data={board}
+      data={{
+        entries,
+        teams: [row],
+        catalog: buildMockCatalog(),
+        generatedAt: "2026-08-01T00:00:00.000Z",
+        capabilities: { apps: true, teams: true, challenges: true },
+      }}
       viewerId={null}
       modules={[{ id: "secure-development", title: "Secure Development", blurb: "" }]}
       enabledApps={apps}
     />,
   );
-  const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+}
 
-  expect(text).toMatch(/Login Admin (?:(?!Reflected XSS).)*Patched/);
-  expect(text).toMatch(/Reflected XSS (?:(?!Login Admin).)*Open/);
+describe("the challenge list in a team's expanded row", () => {
+  it("marks solved and open challenges under a bare target breakdown", () => {
+    const text = boardText(team);
+    expect(text).toContain("Target breakdown");
+    expect(text).toMatch(/Login Admin A05 2 ?pt Patched/);
+    expect(text).toMatch(/Database Schema A05 3 ?pt Open/);
+  });
+
+  it("marks them inside the Secure Development block too", () => {
+    const text = boardText({
+      ...team,
+      modules: {
+        "secure-development": {
+          points: team.points,
+          completed: 9,
+          lastActivityAt: null,
+          detail: { kind: "secure-development", apps: team.apps ?? {} },
+        },
+      },
+    });
+    expect(text).not.toContain("Target breakdown");
+    expect(text).toMatch(/Login Admin A05 2 ?pt Patched/);
+    expect(text).toMatch(/Database Schema A05 3 ?pt Open/);
+  });
 });

@@ -125,22 +125,27 @@ function parseRow(raw: unknown): Adjustment | null {
 }
 
 /** Every adjustment, newest first. Throws on a failed read so the caller's
- *  fail direction applies; an unparseable row is skipped. */
-export async function listAdjustments(): Promise<Adjustment[]> {
+ *  fail direction applies; only the live view can skip malformed rows. */
+export async function listAdjustments(requireComplete = false): Promise<Adjustment[]> {
   const [res] = await upstashPipeline([["HGETALL", ADJUSTMENTS_KEY]]);
   if (res?.error) throw new Error(`adjustments read failed: ${res.error}`);
+  // An incomplete HGETALL would silently drop organizer corrections from the CSV.
+  if (requireComplete && (!Array.isArray(res?.result) || res.result.length % 2 !== 0)) {
+    throw new Error("Incomplete score adjustments");
+  }
   const flat = Array.isArray(res?.result) ? (res.result as unknown[]) : [];
   const rows: Adjustment[] = [];
   for (let i = 1; i < flat.length; i += 2) {
     const row = parseRow(flat[i]);
+    if (!row && requireComplete) throw new Error("Invalid score adjustment");
     if (row) rows.push(row);
   }
   return rows.sort((a, b) => b.at.localeCompare(a.at));
 }
 
 /** Net adjustment per team slug. */
-export async function teamAdjustments(): Promise<Map<string, number>> {
+export async function teamAdjustments(requireComplete = false): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  for (const a of await listAdjustments()) out.set(a.slug, (out.get(a.slug) ?? 0) + a.points);
+  for (const a of await listAdjustments(requireComplete)) out.set(a.slug, (out.get(a.slug) ?? 0) + a.points);
   return out;
 }

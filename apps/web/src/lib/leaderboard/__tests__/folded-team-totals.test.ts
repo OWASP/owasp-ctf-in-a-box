@@ -8,18 +8,21 @@
 // source → contributions → standings → series → penalties chain, with only the
 // stores beneath it stubbed.
 
+import { GET } from "@/app/api/admin/metrics/route";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LeaderboardData } from "../types";
 import type { QuizTotal } from "@/lib/quiz-store";
 import type { ClassicTotal } from "@/lib/classic-store";
 
 vi.mock("server-only", () => ({}));
+vi.mock("@/lib/admin-auth", () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock("@/lib/enabled-modules", async () =>
   (await import("@/test/enabled-modules-mock")).mockEnabledModules(["secure-development", "quiz", "classic"]),
 );
 
 const mocks = vi.hoisted(() => ({
-  board: null as unknown as () => LeaderboardData,
+  requireAdmin: vi.fn(),
+  board: null as unknown as (requireComplete?: boolean) => LeaderboardData,
   getQuizTotals: vi.fn(),
   getTeamQuizTotalsBatch: vi.fn(),
   listQuestions: vi.fn(),
@@ -28,15 +31,17 @@ const mocks = vi.hoisted(() => ({
   listChallenges: vi.fn(),
   listStories: vi.fn(),
   listTeams: vi.fn(),
+  getHintPenalties: vi.fn(),
+  teamAdjustments: vi.fn(),
   penalties: new Map<string, number>(),
   adjustments: new Map<string, number>(),
   upstashPipeline: vi.fn(),
 }));
 // #591: the organizer's team adjustments, folded last.
-vi.mock("@/lib/adjustments-store", () => ({ teamAdjustments: async () => mocks.adjustments }));
+vi.mock("@/lib/adjustments-store", () => ({ teamAdjustments: mocks.teamAdjustments }));
 
 vi.mock("../source", () => ({
-  getLeaderboardSource: async () => ({ getLeaderboard: async () => mocks.board() }),
+  getLeaderboardSource: async () => ({ getLeaderboard: async (requireComplete?: boolean) => mocks.board(requireComplete) }),
 }));
 vi.mock("@/lib/enabled-apps", () => ({ getEnabledTotals: async () => ({ challenges: 3 }) }));
 vi.mock("@/lib/quiz-store", () => ({
@@ -52,12 +57,15 @@ vi.mock("@/lib/classic-store", () => ({
 }));
 vi.mock("@/lib/team-store", () => ({ listTeams: mocks.listTeams }));
 vi.mock("@/lib/hint-config", () => ({
-  getHintPenalties: async () => mocks.penalties,
+  getHintPenalties: mocks.getHintPenalties,
   HINTS_AVAILABLE: true,
 }));
 // withModuleSeries reads each member's per-item hashes to chart them; an empty
 // result per command is "nothing to chart" and leaves `points` untouched.
-vi.mock("@/lib/upstash", () => ({ upstashPipeline: mocks.upstashPipeline }));
+vi.mock("@/lib/upstash", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/upstash")>(),
+  upstashPipeline: mocks.upstashPipeline,
+}));
 
 import { getFoldedLeaderboard, resetFoldedLeaderboardCache } from "../folded";
 
@@ -90,9 +98,12 @@ const byRoster = <T>(table: Record<string, T>, empty: T) => async (rosters: stri
 beforeEach(() => {
   vi.clearAllMocks();
   resetFoldedLeaderboardCache();
+  mocks.requireAdmin.mockResolvedValue({ ok: true });
   mocks.board = scorerBoard;
   mocks.penalties = new Map();
   mocks.adjustments = new Map();
+  mocks.teamAdjustments.mockImplementation(async () => mocks.adjustments);
+  mocks.getHintPenalties.mockImplementation(async () => mocks.penalties);
   mocks.upstashPipeline.mockImplementation(async (commands: unknown[]) =>
     commands.map(() => ({ result: [] })),
   );
@@ -136,6 +147,120 @@ beforeEach(() => {
     { slug: "byte-me", name: "Byte Me", members: ["alice", "bob"] },
     { slug: "app-only", name: "App Only", members: ["dave"] },
   ]);
+});
+
+describe("team standings CSV", () => {
+  const request = () => GET(new Request("http://localhost/api/admin/metrics?format=teams-csv"));
+
+  it("exports the folded rank, shared team points, hint penalties and adjustments", async () => {
+    // Both players answered q1, while the team union holds its points once.
+    mocks.getQuizTotals.mockResolvedValue(new Map([
+      ["alice", { points: 275, answered: 3, lastAt: null }],
+      ["bob", { points: 100, answered: 1, lastAt: null }],
+    ]));
+    mocks.penalties = new Map([["alice", 100]]);
+    mocks.adjustments = new Map([["byte-me", 500], ["sd-heavy", -10]]);
+    const board = await getFoldedLeaderboard();
+    const res = await request();
+    expect(mocks.teamAdjustments).toHaveBeenLastCalledWith(true);
+    expect(mocks.getTeamQuizTotalsBatch).toHaveBeenLastCalledWith(expect.any(Array), true);
+    expect(mocks.getTeamClassicTotalsBatch).toHaveBeenLastCalledWith(expect.any(Array), true);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Disposition")).toMatch(/attachment; filename="team-standings-\d{4}-\d{2}-\d{2}\.csv"/);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    const rows = new TextDecoder().decode(bytes).trimEnd().split("\n");
+    expect(rows.slice(1)).toEqual(board.teams.map((team) =>
+      [team.rank, team.name, team.members.length, team.hintPenalty ?? 0, team.adjustment ?? 0, team.points].join(","),
+    ));
+    expect(rows).toEqual([
+      "rank,team,members,hint_penalty,adjustment,net_points",
+      "1,Byte Me,2,100,500,2508",
+      "2,SD Heavy,1,0,-10,2490",
+      "3,App Only,1,0,0,100",
+    ]);
+  });
+
+  it("keeps the leaderboard's completion tie-break and escapes a Unicode team name", async () => {
+    mocks.getTeamQuizTotalsBatch.mockResolvedValue([{ points: 0, answered: 0, lastAt: null }, { points: 2, answered: 2, lastAt: null }]);
+    mocks.getTeamClassicTotalsBatch.mockResolvedValue([{ points: 0, solved: 0, lastAt: null }, { points: 0, solved: 0, lastAt: null }]);
+    const source = scorerBoard();
+    source.teams[0] = { ...source.teams[0], points: 60, patched: 1, apps: dvwa(60, 1) };
+    source.teams[1] = { ...source.teams[1], name: '=Équipe, "bleue"', patched: 1, apps: dvwa(58, 1) };
+    mocks.board = () => source;
+    mocks.listTeams.mockResolvedValue([
+      { slug: "sd-heavy", name: "SD Heavy", members: ["carol"] },
+      { slug: "byte-me", name: '=Équipe, "bleue"', members: ["alice", "bob"] },
+    ]);
+    const res = await request();
+    expect((await res.text()).trimEnd().split("\n").slice(1)).toEqual([
+      `1,"'=Équipe, ""bleue""",2,0,0,60`,
+      "2,SD Heavy,1,0,0,60",
+    ]);
+  });
+
+  it("rejects non-admins before reading the board", async () => {
+    mocks.requireAdmin.mockResolvedValueOnce({ ok: false, status: 403 });
+    const board = vi.fn(scorerBoard);
+    mocks.board = board;
+    expect((await request()).status).toBe(403);
+    expect(board).not.toHaveBeenCalled();
+  });
+
+  it("returns a retryable error when the team name read fails but its roster succeeds", async () => {
+    vi.stubEnv("TEAM_WRITES_ENABLED", "true");
+    try {
+      const store = await vi.importActual<typeof import("@/lib/team-store")>("@/lib/team-store");
+      mocks.listTeams.mockImplementationOnce(store.listTeams);
+      mocks.upstashPipeline
+        .mockResolvedValueOnce([{ result: ["0", ["ctf:team:byte-me:members"]] }])
+        .mockResolvedValueOnce([{ error: "WRONGTYPE" }, { result: ["alice", "bob"] }]);
+      const res = await request();
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Content-Disposition")).toBeNull();
+      expect((await request()).status).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("requires complete scorer standings even when the live board is cached", async () => {
+    mocks.board = (requireComplete) => {
+      if (requireComplete) throw new Error("Incomplete scorer team standings");
+      return scorerBoard();
+    };
+    await getFoldedLeaderboard();
+    expect((await request()).status).toBe(503);
+  });
+
+  it.each([
+    ["team roster", mocks.listTeams],
+    ["team quiz scores", mocks.getTeamQuizTotalsBatch],
+    ["team Jeopardy scores", mocks.getTeamClassicTotalsBatch],
+    ["hint penalties", mocks.getHintPenalties],
+    ["score adjustments", mocks.teamAdjustments],
+  ])("returns a retryable error when %s cannot be read", async (_name, read) => {
+    await getFoldedLeaderboard();
+    read.mockRejectedValueOnce(new Error("private Redis details"));
+    const res = await request();
+    expect(res.status).toBe(503);
+    expect(res.headers.get("Content-Disposition")).toBeNull();
+    expect(await res.json()).toEqual({ error: "unavailable" });
+    expect((await request()).status).toBe(200);
+  });
+
+  it.each([
+    ["quiz", mocks.getQuizTotals],
+    ["Jeopardy", mocks.getClassicTotals],
+  ])("exports the same standings when only the individual %s scores cannot be read", async (_name, read) => {
+    const expected = await (await request()).text();
+    read.mockRejectedValueOnce(new Error("private Redis details"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await request();
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(expected);
+  });
 });
 
 describe("the production fold's team totals (issue #520)", () => {

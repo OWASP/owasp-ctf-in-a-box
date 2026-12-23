@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { errorLabel } from "@/lib/error-label";
-import { challengesToCsv, computeEventMetrics } from "@/lib/metrics-store";
+import { getFoldedLeaderboard } from "@/lib/leaderboard/folded";
+import { challengesToCsv, computeEventMetrics, teamStandingsToCsv } from "@/lib/metrics-store";
 
 /**
  * Event engagement metrics (issue #169).
  *
  *   GET               JSON
  *   GET ?format=csv   the per-challenge table, for a spreadsheet
+ *   GET ?format=teams-csv   the ranked team standings
  *
  * ADMIN-ONLY, and it stays that way. The aggregates themselves are harmless —
  * a per-challenge solve rate is fine to publish — but this payload is computed
@@ -33,8 +35,20 @@ export async function GET(request: Request) {
   if (!gate.ok) return NextResponse.json({ error: "forbidden" }, { status: gate.status });
 
   try {
+    const format = new URL(request.url).searchParams.get("format");
+    if (format === "teams-csv") {
+      const board = await getFoldedLeaderboard({ requireComplete: true });
+      const date = new Date().toISOString().slice(0, 10);
+      return new NextResponse(teamStandingsToCsv(board.teams), {
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="team-standings-${date}.csv"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
     const metrics = await computeEventMetrics();
-    if (new URL(request.url).searchParams.get("format") === "csv") {
+    if (format === "csv") {
       return new NextResponse(challengesToCsv(metrics), {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",

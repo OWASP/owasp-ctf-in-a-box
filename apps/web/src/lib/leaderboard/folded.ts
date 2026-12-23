@@ -44,7 +44,7 @@ import type { LeaderboardData } from "./types";
 
 export const LEADERBOARD_FOLD_TTL_MS = 10_000;
 
-type Fold = (options?: { fresh?: boolean }) => Promise<LeaderboardData>;
+type Fold = (options?: { fresh?: boolean; requireComplete?: boolean }) => Promise<LeaderboardData>;
 type Clock = () => number;
 
 // Stage order is load-bearing (this commentary moved here from the page with
@@ -76,16 +76,16 @@ type Clock = () => number;
  *  request/render latency on a live box: the load test's autocannon
  *  percentiles are whole-request numbers, and this line is the fold's share
  *  of them (issue #446). */
-const defaultFold: Fold = async () => {
+const defaultFold: Fold = async ({ requireComplete = false } = {}) => {
   const started = Date.now();
-  const data = await (await getLeaderboardSource())
-    .getLeaderboard()
-    .then(withModuleContributions)
-    .then(withTeamStandings)
-    .then(withHintPenalties)
+  const data = await (await getLeaderboardSource(requireComplete))
+    .getLeaderboard(requireComplete)
+    .then((board) => withModuleContributions(board, requireComplete))
+    .then((board) => withTeamStandings(board, requireComplete))
+    .then((board) => withHintPenalties(board, requireComplete))
     // The organizer's team adjustments, after the hint fold: both come off
     // (or onto) the same final total. See score-adjustments.ts.
-    .then(withScoreAdjustments)
+    .then((board) => withScoreAdjustments(board, requireComplete))
     // Chart only the final ranked rows; both overlays above can move a row
     // across the top-ten boundary.
     .then(withModuleSeries)
@@ -133,7 +133,10 @@ export async function getFoldedLeaderboard({
   now = Date.now,
   fold = defaultFold,
   fresh = false,
-}: { now?: Clock; fold?: Fold; fresh?: boolean } = {}): Promise<LeaderboardData> {
+  requireComplete = false,
+}: { now?: Clock; fold?: Fold; fresh?: boolean; requireComplete?: boolean } = {}): Promise<LeaderboardData> {
+  // Downloads cannot use a cached fold that tolerated missing scoring data.
+  if (requireComplete) return fold({ fresh: true, requireComplete: true });
   if (fresh) return fold({ fresh: true });
   const gen = foldGeneration();
   if (cached && cached.gen === gen && now() - cached.at < LEADERBOARD_FOLD_TTL_MS) return cached.data;

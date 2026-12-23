@@ -60,13 +60,15 @@ export const getAdminSettingsSnapshot = cache(async () => {
  *  directly: reading it raw would show secure-development's card on the
  *  landing page while `isModuleLive("secure-development")` answers false for
  *  the very same request (finding A's bug). */
-export const getEnabledModuleIds = cache(async (): Promise<ReadonlySet<ModuleId>> => {
+export const getEnabledModuleIds = cache(async (requireComplete = false): Promise<ReadonlySet<ModuleId>> => {
   const settings = await getAdminSettingsSnapshot();
+  // Default modules keep the live board available but could change the CSV totals.
+  if (requireComplete && settings === null) throw new Error("Unable to read enabled modules");
   const resolved = new Set(settings?.enabledModuleIds ?? defaultModuleIds);
   if (!secureDevOK) resolved.delete("secure-development");
   return resolved;
 });
 
-export async function isModuleLive(id: ModuleId): Promise<boolean> {
-  return (await getEnabledModuleIds()).has(id);
+export async function isModuleLive(id: ModuleId, requireComplete = false): Promise<boolean> {
+  return (await (requireComplete ? getEnabledModuleIds(true) : getEnabledModuleIds())).has(id);
 }

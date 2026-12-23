@@ -637,6 +637,19 @@ describe("getViewerTeam", () => {
 });
 
 describe("listTeams", () => {
+  it("only allows the live board to substitute a slug after a failed name read", async () => {
+    const store = await loadStore(true);
+    const scan = [{ result: ["0", ["ctf:team:red:members"]] }];
+    const failed = [{ error: "WRONGTYPE" }, { result: ["ada"] }];
+    const fallback = [{ slug: "red", name: "red", members: ["ada"] }];
+    mocks.upstashPipeline.mockResolvedValueOnce(scan).mockResolvedValueOnce(failed);
+    await expect(store.listTeams(true)).rejects.toThrow("Team name unavailable");
+    mocks.upstashPipeline.mockResolvedValueOnce(scan).mockResolvedValueOnce(failed);
+    expect(await store.listTeams()).toEqual(fallback);
+    mocks.upstashPipeline.mockResolvedValueOnce(scan).mockResolvedValueOnce([{ result: null }, { result: ["ada"] }]);
+    expect(await store.listTeams(true)).toEqual(fallback);
+  });
+
   it("walks the SCAN cursor and resolves each team's name and members", async () => {
     const store = await loadStore(true);
     mocks.upstashPipeline

@@ -105,8 +105,15 @@ describe("reading the ledger", () => {
     await expect(listAdjustments()).rejects.toThrow(/WRONGTYPE/);
   });
 
+  it.each([{ result: null }, { result: ["a1"] }])("rejects incomplete adjustments for exports (%j)", async (reply) => {
+    m.upstashPipeline.mockResolvedValue([reply]);
+    await expect(teamAdjustments(true)).rejects.toThrow("Incomplete score adjustments");
+    expect(await teamAdjustments()).toEqual(new Map());
+  });
+
   it("skips an unparseable row rather than failing the board", async () => {
     m.upstashPipeline.mockResolvedValue([{ result: ["a1", "{not json", "a2", row("a2", "red", 7)] }]);
     expect(await teamAdjustments()).toEqual(new Map([["red", 7]]));
+    await expect(teamAdjustments(true)).rejects.toThrow("Invalid score adjustment");
   });
 });

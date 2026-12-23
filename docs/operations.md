@@ -790,6 +790,13 @@ The panel offers:
     bought afterwards bought nothing, so that split is the difference between
     "hints are used" and "hints help".
 
+  **Download team standings CSV** saves the ranked team results. Each row
+  includes rank, team name, member count, hint penalties, net organizer
+  adjustment and net points. Ranks and totals use the leaderboard's scoring
+  rules, including counting a shared solve once per team. If the required
+  scoring data is unavailable, Insights asks you to retry. Download the CSV
+  before resetting the event if you want to keep the standings.
+
   **What each figure counts.** Several of these mean something narrower than
   their label, and the narrow reading is the one that matters when you quote a
   number at a closing ceremony:

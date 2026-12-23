@@ -7,7 +7,7 @@ import { getAdminSettings } from "@/lib/admin-store";
 import { scoringClosure } from "@/lib/schedule-window";
 import { errorLabel } from "@/lib/error-label";
 import { QUIZ_BUNDLE_VERSION, type QuizBundle, type QuizBundleQuestion } from "@/lib/quiz-io";
-import { foldTeamItems } from "@/lib/leaderboard/team-fold";
+import { foldTeamItems, hasCompleteTeamScores } from "@/lib/leaderboard/team-fold";
 import { readLastAt } from "@/lib/last-at";
 import { upstashEval, upstashPipeline } from "@/lib/upstash";
 import { ANNOUNCE_FIRST_KEY } from "@/lib/announce/keys";
@@ -608,7 +608,10 @@ export async function getQuizTotals(): Promise<Map<string, QuizTotal>> {
  *  board. A login on two teams is fetched once and its replies reused for
  *  both, so the pipeline carries one `HGETALL` per DISTINCT member. A single
  *  team is `getTeamQuizTotalsBatch([members])`. */
-export async function getTeamQuizTotalsBatch(teams: readonly (readonly string[])[]): Promise<QuizTotal[]> {
+export async function getTeamQuizTotalsBatch(
+  teams: readonly (readonly string[])[],
+  requireComplete = false,
+): Promise<QuizTotal[]> {
   const indexByLogin = new Map<string, number>();
   for (const members of teams) {
     for (const login of members) {
@@ -619,6 +622,9 @@ export async function getTeamQuizTotalsBatch(teams: readonly (readonly string[])
   if (logins.length === 0) return teams.map(() => ({ points: 0, answered: 0, lastAt: null, itemIds: [] }));
 
   const results = await upstashPipeline(logins.map((login) => ["HGETALL", answersKey(login)]));
+  if (requireComplete && !hasCompleteTeamScores(results, logins.length)) {
+    throw new Error("Incomplete Quiz team scores");
+  }
   return teams.map((members) => foldTeamAnswers(members.map((login) => results[indexByLogin.get(login) ?? -1])));
 }
 

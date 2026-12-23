@@ -4,7 +4,7 @@
 // prove each module's transport and vocabulary, this one proves the arithmetic
 // they both depend on.
 import { describe, expect, it } from "vitest";
-import { foldTeamItems } from "../team-fold";
+import { foldTeamItems, hasCompleteTeamScores } from "../team-fold";
 
 /** One member's `HGETALL` reply: the flat [field, value, field, value, …]
  *  array Upstash returns, with each value JSON-encoded exactly as the stores
@@ -101,6 +101,25 @@ describe("foldTeamItems", () => {
 
   it("returns a zero total for a team with no members at all", () => {
     expect(foldTeamItems([])).toEqual({ points: 0, completed: 0, lastAt: null, itemIds: [], itemPoints: {} });
+  });
+});
+
+describe("hasCompleteTeamScores", () => {
+  const good = reply({ "c-1": { points: 5, at: "2026-08-19T10:00:00.000Z" } });
+
+  it("accepts readable records and empty hashes", () => {
+    expect(hasCompleteTeamScores([good, { result: [] }], 2)).toBe(true);
+  });
+
+  // A teammate's readable copy does not excuse the bad one: the bad record may
+  // be the earlier solve, whose points are the ones the team keeps.
+  it.each([
+    ["unparseable JSON", "not json"],
+    ["no points", JSON.stringify({ at: "2026-08-19T10:00:00.000Z" })],
+    ["no timestamp", JSON.stringify({ points: 5 })],
+    ["an invalid timestamp", JSON.stringify({ points: 5, at: "yesterday" })],
+  ])("rejects a record with %s, even when a teammate holds the item", (_reason, value) => {
+    expect(hasCompleteTeamScores([good, { result: ["c-1", value] }], 2)).toBe(false);
   });
 });
 

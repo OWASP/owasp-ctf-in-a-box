@@ -85,7 +85,7 @@ export async function getHintNotice(): Promise<{ active: boolean; cost: number }
 }
 
 /** Penalty points per login — one HGETALL serves the whole leaderboard. */
-export async function getHintPenalties(): Promise<Map<string, number>> {
+export async function getHintPenalties(requireComplete = false): Promise<Map<string, number>> {
   if (!HINTS_AVAILABLE) return new Map();
   // Hints off => no penalty column. Already-spent points stay recorded in
   // Redis, so re-enabling restores them rather than forgiving them.
@@ -94,12 +94,25 @@ export async function getHintPenalties(): Promise<Map<string, number>> {
   const [res] = await upstashPipeline([["HGETALL", HINTS_SPENT_KEY]]);
   // An errored read is not "nobody bought a hint" (#523): throw, so
   // withHintPenalties logs it instead of the board silently going gross.
-  if (res.error !== undefined) throw new Error(`hint penalties read failed: ${res.error}`);
-  const flat = Array.isArray(res.result) ? (res.result as string[]) : [];
+  if (res?.error !== undefined) throw new Error(`hint penalties read failed: ${res.error}`);
+  // A missing, non-array, or truncated HGETALL would silently drop hint spend
+  // and inflate exported standings in the CSV.
+  if (requireComplete && (!Array.isArray(res?.result) || res.result.length % 2 !== 0)) {
+    throw new Error("Incomplete hint penalties");
+  }
+  const flat = Array.isArray(res?.result) ? (res.result as unknown[]) : [];
   const penalties = new Map<string, number>();
   for (let i = 0; i < flat.length; i += 2) {
-    const points = Number(flat[i + 1]);
-    if (Number.isFinite(points) && points > 0) penalties.set(flat[i], points);
+    const field = flat[i];
+    const raw = flat[i + 1];
+    const points = typeof raw === "string" ? Number(raw) : Number.NaN;
+    if (
+      requireComplete &&
+      (typeof field !== "string" || typeof raw !== "string" || raw.trim() === "" || !Number.isFinite(points) || points < 0)
+    ) {
+      throw new Error("Invalid hint penalty");
+    }
+    if (typeof field === "string" && Number.isFinite(points) && points > 0) penalties.set(field, points);
   }
   return penalties;
 }

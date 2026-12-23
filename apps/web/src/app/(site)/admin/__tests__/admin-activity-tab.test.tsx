@@ -205,6 +205,19 @@ describe("filterEntries", () => {
     expect(filterEntries([row], { type: null, text: "team:red-team", zone: "UTC" })).toEqual([row]);
   });
 
+  it("does not treat a removal that names only the row id as a team slug", () => {
+    const row: ActivityEntry = {
+      at: "2026-08-24T19:00:00.000Z",
+      type: "adjustment",
+      userId: "admin",
+      name: "admin",
+      detail: "removed a1",
+    };
+    expect(filterEntries([row], { type: null, text: "team:a1", zone: "UTC" })).toEqual([]);
+    const named: ActivityEntry = { ...row, detail: "removed −10 a1 · late flag" };
+    expect(filterEntries([named], { type: null, text: "team:a1", zone: "UTC" })).toEqual([named]);
+  });
+
   it("ignores a prefix with nothing after it", () => {
     expect(q("player:")).toEqual(entries);
   });

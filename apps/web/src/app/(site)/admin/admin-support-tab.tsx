@@ -44,9 +44,10 @@ export type UserDetail = {
    *  Development is off. */
   githubAccount: boolean;
   known: boolean;
-  /** Mirrors the store's flags so Unlink GitHub can be disabled before confirm. */
-  hasUsername: boolean;
-  hasPassword: boolean;
+  /** Mirrors the store's flags so Unlink GitHub can be disabled before confirm.
+   *  Null when the lookup could not read them. */
+  hasUsername: boolean | null;
+  hasPassword: boolean | null;
 };
 
 /** One search result: what `GET /api/admin/players` answers per player. */

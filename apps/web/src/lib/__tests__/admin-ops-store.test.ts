@@ -1388,6 +1388,28 @@ describe("lookupUser — github", () => {
     mockNoSecureDevKeys();
     expect((await lookupUser(id)).github).toBeNull();
   });
+
+  it("still answers the card when the unlink sign-in reads fail", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce(
+      replies(userHmget(null), [], [], null, null, [], [], null, null, 0, null),
+    );
+    mockNoSecureDevKeys();
+    nameDeps.currentUsername.mockRejectedValueOnce(new Error("auth down"));
+    const detail = await lookupUser(OCTO);
+    expect(detail.name).toBe("octocat");
+    expect(detail.hasUsername).toBeNull();
+    expect(detail.hasPassword).toBeNull();
+
+    mocks.upstashPipeline.mockResolvedValueOnce(
+      replies(userHmget(null), [], [], null, null, [], [], null, null, 0, null),
+    );
+    mockNoSecureDevKeys();
+    nameDeps.hasPassword.mockRejectedValueOnce(new Error("auth down"));
+    const again = await lookupUser(OCTO);
+    expect(again.name).toBe("octocat");
+    expect(again.hasUsername).toBeNull();
+    expect(again.hasPassword).toBeNull();
+  });
 });
 
 // #597: after registration closes a player who left can't rejoin on their

@@ -214,6 +214,14 @@ describe("Unlink GitHub with no recorded link (#769)", () => {
     await card({ ...detail, github: null, githubAccount: false });
     expect(screen.queryByRole("button", { name: "Unlink GitHub" })).toBeNull();
   });
+
+  it("keeps the card and Reset progress when the sign-in check is unknown", async () => {
+    await card({ ...detail, hasUsername: null, hasPassword: null });
+    const control = screen.getByRole("button", { name: "Unlink GitHub" }) as HTMLButtonElement;
+    expect(control.disabled).toBe(true);
+    expect(document.body.textContent).toContain("Couldn't check whether this player can sign in without GitHub.");
+    expect(screen.getByRole("button", { name: "Reset progress" })).toBeTruthy();
+  });
 });
 
 describe("Reset password", () => {

@@ -345,4 +345,9 @@ describe("unlinkGithubBlockReason", () => {
       "This player cannot sign in without GitHub. First set a username for them (Username, then Save), then give them a reset code so they can set a password.",
     );
   });
+
+  it("keeps Unlink off when the sign-in check could not be read", () => {
+    expect(unlinkGithubBlockReason(null, true)).toBe("Couldn't check whether this player can sign in without GitHub.");
+    expect(unlinkGithubBlockReason(true, null)).toBe("Couldn't check whether this player can sign in without GitHub.");
+  });
 });

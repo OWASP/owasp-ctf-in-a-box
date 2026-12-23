@@ -150,10 +150,25 @@ export type UserDetail = {
    *  zeroes. */
   known: boolean;
   /** A username and a credential password, so Support can disable Unlink
-   *  GitHub before the confirm dialog. A failed read fails the lookup. */
-  hasUsername: boolean;
-  hasPassword: boolean;
+   *  GitHub before the confirm dialog. Null when that read failed: the rest
+   *  of the card does not depend on these flags, and unlinkGithub rechecks. */
+  hasUsername: boolean | null;
+  hasPassword: boolean | null;
 };
+
+/** Username and password for the Unlink GitHub disable. A failed read
+ *  returns null flags so lookupUser can still answer the rest of the card. */
+async function unlinkSignIn(player: string): Promise<{ hasUsername: boolean | null; hasPassword: boolean | null }> {
+  try {
+    return {
+      hasUsername: Boolean(await currentUsername(player)),
+      hasPassword: await hasPassword(player),
+    };
+  } catch (err) {
+    console.error("[admin-ops] lookup unlink eligibility failed", errorLabel(err));
+    return { hasUsername: null, hasPassword: null };
+  }
+}
 
 function hashLen(result: unknown): number {
   // Upstash returns a hash as a flat [field, value, field, value, ...] array.
@@ -264,6 +279,7 @@ export async function lookupUser(rawId: unknown): Promise<UserDetail> {
   const hintsBoughtCount = Number(hintsBought.result) || 0;
   const quizAttemptCount = sumAttempts(quizAttempts.result);
   const classicAttemptCount = sumAttempts(classicAttempts.result);
+  const signIn = await unlinkSignIn(player);
 
   return {
     id: player,
@@ -284,8 +300,8 @@ export async function lookupUser(rawId: unknown): Promise<UserDetail> {
     hints: { bought: hintsBoughtCount, spent: Number(hintsSpent.result) || 0 },
     github,
     githubAccount,
-    hasUsername: Boolean(await currentUsername(player)),
-    hasPassword: await hasPassword(player),
+    hasUsername: signIn.hasUsername,
+    hasPassword: signIn.hasPassword,
     // "Known" means the box holds ANY record of this player — attempts
     // included, so a contestant who has tried and never solved is not
     // reported as having no data.

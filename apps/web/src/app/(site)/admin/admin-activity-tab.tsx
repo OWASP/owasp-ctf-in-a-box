@@ -18,6 +18,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVITY_TYPES } from "@/lib/activity-keys";
+import { isTeamSlug } from "@/lib/adjustment-keys";
 import { adminTime, DEFAULT_EVENT_TIME_ZONE, wallToInstant } from "@/lib/event-time";
 import AdminLiveStamp from "./admin-live-stamp";
 import { MODULE_LABEL } from "./vocabulary";
@@ -124,11 +125,14 @@ function parseSearch(text: string): { field: Field; needle: string }[] {
   return terms;
 }
 
-/** The team an adjustment detail names. The reason after " · " is the
- *  organizer's own text, so `team:` must not match it. */
+/** The team an adjustment detail names. A normal row is
+ *  `added|removed ±N slug · reason`; the reason is the organizer's own
+ *  text, so `team:` must not match it. A removal whose stored row did not
+ *  parse is logged as `removed <id>`, which has no slug. */
 function adjustmentSlug(detail: string | undefined): string | undefined {
-  const slug = detail?.split(" · ")[0]?.split(" ").at(-1);
-  return slug || undefined;
+  const match = /^(?:added|removed) [+−]\d+ (\S+) · /.exec(detail ?? "");
+  const slug = match?.[1];
+  return slug && isTeamSlug(slug) ? slug : undefined;
 }
 
 function matchesTerm(e: ActivityEntry, field: Field, needle: string, zone: string): boolean {

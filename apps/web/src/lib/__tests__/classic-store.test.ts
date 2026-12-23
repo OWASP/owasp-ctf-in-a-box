@@ -25,9 +25,6 @@ const attachments = vi.hoisted(() => ({
   deleteItemAttachments: vi.fn(),
   clearAllAttachments: vi.fn(),
   listAllAttachments: vi.fn(async () => new Map()),
-  listAttachments: vi.fn(async () => [] as Record<string, unknown>[]),
-  addLink: vi.fn(),
-  addMissingUpload: vi.fn(),
 }));
 vi.mock("@/lib/attachments-store", () => attachments);
 
@@ -60,6 +57,16 @@ import { MARKDOWN_MAX } from "@/lib/markdown";
 const pipelineCalls = (): (string | number)[][][] =>
   mocks.upstashPipeline.mock.calls.map((call) => call[0] as (string | number)[][]);
 
+/** Every atomic import EVAL call, oldest first. */
+const evalCalls = () => mocks.upstashEval.mock.calls;
+
+/** The prepared payload passed to the atomic import script. */
+function importPayload() {
+  const call = evalCalls().at(-1);
+  if (!call) throw new Error("no import EVAL call found");
+  return JSON.parse((call[2] as string[])[5]);
+}
+
 /** The next pipeline reply is a `GET ctf:classic:categories` returning these
  *  names — `upsertChallenge` reads the category list before it writes. */
 function categoriesReply(names: string[]) {
@@ -84,34 +91,19 @@ const challenge = (over: Partial<Challenge> = {}): Challenge => ({
 const row = (c: Challenge) => [c.id, JSON.stringify(c)];
 
 /** Every command (across every pipeline call so far) targeting `key`. */
-const commandsFor = (key: string) => pipelineCalls().flat().filter((c) => c[1] === key);
 
 /** Every argument (from index 2 on) of commands targeting `key`, across
  *  every pipeline call made so far — used to assert a value was written
  *  SOMEWHERE without caring which row carried it. */
-const flatArgsFor = (key: string): (string | number)[] => commandsFor(key).flatMap((c) => c.slice(2));
 
-/** The stored value for `key` — for a hash write (`HSET key id value`) pass
- *  `id` to pick that row's value; for a plain key write (`SET key value`)
- *  omit it. Reads back out of whichever pipeline call actually wrote it. */
-function valueFor(key: string, id?: string): string {
-  const commands = commandsFor(key);
-  const match = id === undefined ? commands[commands.length - 1] : commands.find((c) => c[2] === id);
-  if (!match) throw new Error(`no command found for ${key}${id ? `/${id}` : ""}`);
-  return String(id === undefined ? match[2] : match[3]);
+/** Queues an empty categories result for importBundle's read. */
+function seedChallenges() {
+  mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }]);
 }
 
-/** Queues the reply for `importBundle`'s leading membership read (HKEYS
- *  challenges, GET categories): the board already has these challenge ids,
- *  and no categories yet. */
-function seedChallenges(ids: string[]) {
-  mocks.upstashPipeline.mockResolvedValueOnce([{ result: ids }, { result: null }]);
-}
-
-/** Queues the reply for `importBundle`'s leading read, with these
- *  categories already on the board and no challenges yet. */
+/** Queues the categories returned by importBundle's read. */
 function seedCategories(names: string[]) {
-  mocks.upstashPipeline.mockResolvedValueOnce([{ result: [] }, { result: JSON.stringify(names) }]);
+  mocks.upstashPipeline.mockResolvedValueOnce([{ result: JSON.stringify(names) }]);
 }
 
 const FULL_BOARD_ID = "web-one-ab12cd";
@@ -138,7 +130,7 @@ function seedFullBoard() {
  *  property a round-trip test depends on. */
 function resetPipelineCalls() {
   mocks.upstashPipeline.mockClear();
-  seedChallenges([FULL_BOARD_ID]);
+  seedChallenges();
 }
 
 const twoRowBundle: ClassicBundle = {
@@ -180,6 +172,7 @@ beforeEach(() => {
   // Default: every hash read comes back empty. Tests that care queue their own
   // reply with `mockResolvedValueOnce`, which takes precedence.
   mocks.upstashPipeline.mockResolvedValue([{ result: [] }, { result: [] }, { result: [] }]);
+  mocks.upstashEval.mockResolvedValue(["ok", "0", "0"]);
 });
 
 describe("listChallenges", () => {
@@ -759,39 +752,70 @@ describe("getTeamClassicTotalsBatch", () => {
 });
 
 describe("importBundle", () => {
-  it("writes challenge, flag and flagnorm for every row in ONE pipeline", async () => {
+  beforeEach(() => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: null }]);
+  });
+
+  it("writes challenge, flag, flagnorm and categories in one atomic EVAL", async () => {
     await importBundle(twoRowBundle);
-    // The membership/union read is its OWN earlier call (mirroring
-    // upsertChallenge's `listCategories()` read before its own write) — this
-    // checks the WRITE call specifically, the same idiom `upsertChallenge`'s
-    // own "ONE pipeline" test uses above.
-    const [call] = pipelineCalls().slice(-1);
-    const keys = call.map((c) => c[1]);
-    expect(keys).toContain("ctf:classic:challenges");
-    expect(keys).toContain("ctf:classic:flag");
-    expect(keys).toContain("ctf:classic:flagnorm");
-    expect(keys).toContain("ctf:classic:categories");
+
+    expect(evalCalls()).toHaveLength(1);
+    const [script, keys] = evalCalls()[0] as [string, string[], string[]];
+
+    expect(script).toContain("redis.call('HSET'");
+    expect(keys).toEqual([
+      "ctf:classic:challenges",
+      "ctf:classic:flag",
+      "ctf:classic:flagnorm",
+      "ctf:classic:hints",
+      "ctf:classic:categories",
+      "ctf:classic:stories",
+      "ctf:attachments:meta",
+      "ctf:attachments:index",
+    ]);
+
+    const payload = importPayload();
+    expect(payload.challenges).toHaveLength(2);
+    expect(JSON.parse(payload.categories)).toEqual(["Web", "Crypto"]);
+
+    // The pipeline is read-only; all import mutations belong to EVAL.
+    expect(pipelineCalls()).toEqual([[["GET", "ctf:classic:categories"]]]);
+    expect((evalCalls()[0][2] as string[])[6]).toBe("10");
   });
 
   it("refuses to write anything when the read pipeline itself failed — a failed GET must not become an empty category list (#261)", async () => {
-    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [] }, { error: "NOAUTH Authentication required." }]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH Authentication required." }]);
     await expect(importBundle(twoRowBundle)).rejects.toThrow(/NOAUTH/);
     // No second (write) pipeline: the categories the box already had are never
     // replaced by only the bundle's, and no row is re-spelled to its casing.
     expect(pipelineCalls()).toHaveLength(1);
   });
 
-  it("stores the normalized flag via normalizeFlag, not a raw lowercase", async () => {
-    await importBundle(bundleWithFlag("  CTF{Mixed}  "));
-    const written = flatArgsFor("ctf:classic:flagnorm");
-    expect(written).toContain("ctf{mixed}");
+  it.each(["{not json", JSON.stringify(["Web", 42]), JSON.stringify({ category: "Web" })])(
+    "rejects corrupt stored categories before EVAL: %s",
+    async (stored) => {
+      mocks.upstashPipeline.mockResolvedValueOnce([{ result: stored }]);
+      await expect(importBundle(twoRowBundle)).rejects.toThrow(/Stored Classic categories/);
+      expect(evalCalls()).toHaveLength(0);
+    },
+  );
+
+  it("maps a concurrent category update to a retryable conflict", async () => {
+    mocks.upstashEval.mockResolvedValueOnce(["conflict", "categories"]);
+    await expect(importBundle(twoRowBundle)).rejects.toThrow(/board changed while importing/);
   });
 
-  it("never writes a flag into the public challenge record", async () => {
+  it("stores the normalized flag via normalizeFlag, not a raw lowercase", async () => {
+    await importBundle(bundleWithFlag("  CTF{Mixed}  "));
+    expect(importPayload().challenges[0].flagNorm).toBe("ctf{mixed}");
+  });
+
+  it("never puts a flag into the public challenge record", async () => {
     await importBundle(bundleWithFlag("ctfbox{Secret}"));
-    const record = JSON.parse(valueFor("ctf:classic:challenges", "web-one-ab12cd"));
+    const record = JSON.parse(importPayload().challenges[0].record);
     expect(Object.keys(record)).toEqual(["id", "title", "category", "description", "points", "order"]);
     expect(JSON.stringify(record)).not.toContain("Secret");
+    expect(importPayload().challenges[0].flag).toBe("ctfbox{Secret}");
   });
 
   // The caseSensitive lesson (#196), applied on day one: grading/reveal read
@@ -828,28 +852,30 @@ describe("importBundle", () => {
     await expect(upsertChallenge(base, "CTF{Flag}", "x".repeat(1001))).rejects.toThrow(ClassicValidationError);
   });
 
-  it("reports created vs updated against what already exists", async () => {
-    seedChallenges(["web-one-ab12cd"]);
+  it("reports created vs updated from the atomic import verdict", async () => {
+    seedChallenges();
+    mocks.upstashEval.mockResolvedValueOnce(["ok", "1", "1"]);
     const summary = await importBundle(twoRowBundle);
     expect(summary).toEqual({ created: 1, updated: 1, categories: 2 });
   });
 
-  // The whole reason import is upsert: an organizer must never lose authored
-  // work by importing a partial file.
-  it("leaves an existing challenge that the bundle does not mention untouched", async () => {
-    seedChallenges(["legacy-zz99zz"]);
+  it("prepares only bundle challenges for import, without deleting unrelated challenges", async () => {
+    seedChallenges();
     await importBundle(twoRowBundle);
-    // The only HDELs are hint CLEARS for the bundle's own hint-less rows —
-    // never a delete of a challenge the bundle does not mention.
-    const deleted = pipelineCalls().flat().filter((c) => c[0] === "HDEL");
-    expect(deleted.every((c) => c[1] === "ctf:classic:hints")).toBe(true);
-    expect(deleted.some((c) => String(c[2]).startsWith("legacy"))).toBe(false);
+
+    const importedIds = importPayload().challenges.map(
+      (item: { record: string }) => JSON.parse(item.record).id,
+    );
+
+    expect(importedIds.sort()).toEqual(
+      twoRowBundle.challenges.map((item) => item.id).sort(),
+    );
   });
 
   it("UNIONS categories, preserving existing order and appending new ones", async () => {
     seedCategories(["Forensics", "Web"]);
     await importBundle({ ...twoRowBundle, categories: ["Web", "Crypto"] });
-    expect(JSON.parse(valueFor("ctf:classic:categories"))).toEqual(["Forensics", "Web", "Crypto"]);
+    expect(importPayload().categories).toBe(JSON.stringify(["Forensics", "Web", "Crypto"]));
   });
 
   describe("merged category limit", () => {
@@ -869,7 +895,7 @@ describe("importBundle", () => {
       const existing = categories(CLASSIC_CATEGORIES_MAX - 1, "Stored");
       seedCategories(existing);
       await importBundle(parsedBundle(["New"]));
-      expect(JSON.parse(valueFor("ctf:classic:categories"))).toEqual([...existing, "New"]);
+      expect(JSON.parse(importPayload().categories)).toEqual([...existing, "New"]);
     });
 
     it.each([[49, 2], [50, 1], [30, 30]])("rejects %i existing plus %i new categories before writing", async (stored, added) => {
@@ -879,15 +905,16 @@ describe("importBundle", () => {
         name: "ClassicValidationError",
         field: "categories",
       });
-      expect(pipelineCalls()).toEqual([[["HKEYS", "ctf:classic:challenges"], ["GET", "ctf:classic:categories"]]]);
+      expect(pipelineCalls()).toEqual([[["GET", "ctf:classic:categories"]]]);
     });
 
     it("keeps the existing spelling and order when a differently cased category meets the limit", async () => {
       const existing = ["Web", ...categories(CLASSIC_CATEGORIES_MAX - 1, "Stored")];
       seedCategories(existing);
       await importBundle(parsedBundle(["web"]));
-      expect(JSON.parse(valueFor("ctf:classic:categories"))).toEqual(existing);
-      expect(JSON.parse(valueFor("ctf:classic:challenges", twoRowBundle.challenges[0].id)).category).toBe("Web");
+      const payload = importPayload();
+      expect(JSON.parse(payload.categories)).toEqual(existing);
+      expect(JSON.parse(payload.challenges[0].record).category).toBe("Web");
     });
   });
 
@@ -917,8 +944,9 @@ describe("importBundle", () => {
       ],
     };
     await importBundle(bundle);
-    const record = JSON.parse(valueFor("ctf:classic:challenges", "web-one-ab12cd"));
-    const categories = JSON.parse(valueFor("ctf:classic:categories"));
+    const payload = importPayload();
+    const record = JSON.parse(payload.challenges[0].record);
+    const categories = JSON.parse(payload.categories);
     expect(categories).toContain(record.category);
   });
 });
@@ -985,12 +1013,15 @@ describe("exportBundle", () => {
 });
 
 // #463: bundle v2 carries stories. Import MERGES them by id (the same upsert
-// rule as challenges), validates the merged list before any write, and writes
-// it in the same pipeline as the challenges.
+// rule as challenges), validates the merged list before preparing the
+// atomic import alongside the challenges.
 describe("stories in the bundle (#463)", () => {
+  beforeEach(() => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: null }, { result: null }]);
+  });
+
   const story = (id: string, steps: string[], title = id) => ({ id, title, intro: "", steps });
   const withStories = (stories: ReturnType<typeof story>[]): ClassicBundle => ({ ...twoRowBundle, version: 2, stories });
-  const storedStories = () => JSON.parse(valueFor("ctf:classic:stories")) as ReturnType<typeof story>[];
 
   it("exports the stored stories", async () => {
     seedFullBoard();
@@ -1023,37 +1054,39 @@ describe("stories in the bundle (#463)", () => {
   });
 
   it("a v1 bundle reads and writes no stories at all", async () => {
-    seedChallenges([]);
+    seedChallenges();
+    mocks.upstashEval.mockResolvedValueOnce(["ok", "2", "0"]);
     const summary = await importBundle(twoRowBundle);
-    const keys = pipelineCalls().flat().map((c) => c[1]);
-    expect(keys).not.toContain("ctf:classic:stories");
+    const keys = evalCalls().at(-1)?.[1] as string[];
+    expect(keys).toContain("ctf:classic:stories");
+    expect((evalCalls().at(-1)?.[2] as string[])[4]).toBe("0");
+    expect(importPayload().stories).toBe("");
     expect(summary).toEqual({ created: 2, updated: 0, categories: 2 });
   });
 
-  it("replaces a story with the same id and appends a new one, in the write pipeline", async () => {
+  it("replaces a story with the same id and appends a new one in the atomic import", async () => {
     const ids = twoRowBundle.challenges.map((c) => c.id);
     mocks.upstashPipeline.mockResolvedValueOnce([
-      { result: [] },
       { result: null },
       { result: JSON.stringify([story("keep", ["legacy-zz99zz"]), story("op", ["old-aa11aa"], "Old")]) },
     ]);
     const summary = await importBundle(withStories([story("op", [ids[0]], "New"), story("side", [ids[1]])]));
-    expect(storedStories()).toEqual([
+    const payload = importPayload();
+    expect(JSON.parse(payload.stories)).toEqual([
       story("keep", ["legacy-zz99zz"]),
       story("op", [ids[0]], "New"),
       story("side", [ids[1]]),
     ]);
-    // Written with the challenges, not in a pipeline of its own.
-    const write = pipelineCalls().slice(-1)[0].map((c) => c[1]);
-    expect(write).toContain("ctf:classic:challenges");
-    expect(write).toContain("ctf:classic:stories");
+    // Stories and challenges are committed by the same EVAL.
+    const keys = evalCalls().at(-1)?.[1] as string[];
+    expect(keys).toContain("ctf:classic:challenges");
+    expect(keys).toContain("ctf:classic:stories");
     expect(summary.stories).toBe(2);
   });
 
   it("refuses the whole import before any write when the merge puts a challenge in two stories", async () => {
     const ids = twoRowBundle.challenges.map((c) => c.id);
     mocks.upstashPipeline.mockResolvedValueOnce([
-      { result: [] },
       { result: null },
       { result: JSON.stringify([story("keep", [ids[0]])]) },
     ]);
@@ -1062,13 +1095,13 @@ describe("stories in the bundle (#463)", () => {
   });
 
   it("refuses to write anything when the stories read failed", async () => {
-    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [] }, { result: null }, { error: "NOAUTH" }]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }, { error: "NOAUTH" }]);
     await expect(importBundle(withStories([]))).rejects.toThrow(/NOAUTH/);
     expect(pipelineCalls()).toHaveLength(1);
   });
 
   it("refuses a corrupt stored stories value rather than overwriting it", async () => {
-    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [] }, { result: null }, { result: "{not json" }]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }, { result: "{not json" }]);
     await expect(importBundle(withStories([]))).rejects.toThrow();
     expect(pipelineCalls()).toHaveLength(1);
   });
@@ -1077,6 +1110,10 @@ describe("stories in the bundle (#463)", () => {
 // #186: bundle attachments are metadata. Import creates a link, or an upload
 // the box lacks as "missing"; one it already holds (same sha256) is kept.
 describe("attachments in the bundle (#186)", () => {
+  beforeEach(() => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: null }]);
+  });
+
   const sha = "ab".repeat(32);
   const bundleWith = (attachments: unknown[]): ClassicBundle => ({
     ...twoRowBundle,
@@ -1085,45 +1122,64 @@ describe("attachments in the bundle (#186)", () => {
   });
   const firstId = () => twoRowBundle.challenges[0].id;
 
-  beforeEach(() => {
-    for (const f of [attachments.listAttachments, attachments.addLink, attachments.addMissingUpload, attachments.listAllAttachments]) f.mockClear();
-    attachments.listAttachments.mockResolvedValue([]);
-    attachments.listAllAttachments.mockResolvedValue(new Map());
+  it("prepares missing upload metadata and normalized link metadata for Lua", async () => {
+    await importBundle(bundleWith([
+      { name: "cap.pcap", size: 10, sha256: sha },
+      { name: "disk", url: " https://e.org/disk " },
+    ]));
+
+    const additions = importPayload().challenges[0].attachments;
+    expect(additions).toHaveLength(2);
+
+    expect(additions[0].attachment).toMatchObject({
+      kind: "upload",
+      name: "cap.pcap",
+      size: 10,
+      sha256: sha,
+      missing: true,
+    });
+
+    expect(additions[1].attachment).toMatchObject({
+      kind: "link",
+      name: "disk",
+      url: "https://e.org/disk",
+    });
+
+    expect(JSON.stringify(additions)).not.toContain("chunks");
+    expect(JSON.stringify(additions)).not.toContain("bytes");
   });
 
-  it("creates a missing upload and a link for a challenge that has neither", async () => {
-    await importBundle(bundleWith([{ name: "cap.pcap", size: 10, sha256: sha }, { name: "disk", url: "https://e.org/disk" }]));
-    expect(attachments.addMissingUpload).toHaveBeenCalledWith("classic", firstId(), "cap.pcap", 10, sha);
-    expect(attachments.addLink).toHaveBeenCalledWith("classic", firstId(), "disk", "https://e.org/disk");
-  });
+  it("maps the Lua attachment-limit verdict to a validation error", async () => {
+    mocks.upstashEval.mockResolvedValueOnce(["attachment_limit", firstId(), "10"]);
 
-  it("keeps an upload the box already holds by sha256, and a link it already has", async () => {
-    attachments.listAttachments.mockResolvedValue([
-      { id: "a1", kind: "upload", name: "old-name.pcap", size: 10, sha256: sha, chunks: 1 },
-      { id: "a2", kind: "link", name: "disk", url: "https://e.org/disk" },
-    ]);
-    await importBundle(bundleWith([{ name: "cap.pcap", size: 10, sha256: sha }, { name: "disk", url: "https://e.org/disk" }]));
-    expect(attachments.addMissingUpload).not.toHaveBeenCalled();
-    expect(attachments.addLink).not.toHaveBeenCalled();
-  });
-
-  // Review (PR3) I2: a hand-written link is stored normalized (URL href,
-  // sanitized name); comparing the raw bundle value re-added it every import.
-  it("matches a hand-written link against its stored, normalized form", async () => {
-    attachments.listAttachments.mockResolvedValue([{ id: "a2", kind: "link", name: "disk img", url: "https://example.com/" }]);
-    await importBundle(bundleWith([{ name: " ../disk img", url: " https://example.com" }]));
-    expect(attachments.addLink).not.toHaveBeenCalled();
-  });
-
-  it("refuses the whole import before any write when the box's files plus the bundle's pass the per-challenge cap", async () => {
-    attachments.listAttachments.mockResolvedValue(
-      Array.from({ length: 9 }, (_, i) => ({ id: `a${i}`, kind: "link", name: `l${i}`, url: `https://e.org/${i}` })),
-    );
     await expect(
-      importBundle(bundleWith([{ name: "x", url: "https://e.org/x" }, { name: "y", url: "https://e.org/y" }])),
-    ).rejects.toThrow(/At most 10 attachments/);
-    // Only the leading reads ran: no challenge, flag or category write.
-    expect(pipelineCalls().flat().some((c) => c[0] === "HSET" || c[0] === "SET")).toBe(false);
+      importBundle(bundleWith([
+        { name: "x", url: "https://e.org/x" },
+        { name: "y", url: "https://e.org/y" },
+      ])),
+    ).rejects.toMatchObject({
+      name: "ClassicValidationError",
+      field: "attachments",
+    });
+
+    expect(evalCalls()).toHaveLength(1);
+    expect(pipelineCalls()).toEqual([[["GET", "ctf:classic:categories"]]]);
+  });
+
+  it("maps invalid stored attachment metadata to an import error", async () => {
+    mocks.upstashEval.mockResolvedValueOnce(["invalid_attachment_metadata", firstId()]);
+
+    await expect(
+      importBundle(bundleWith([{ name: "x", url: "https://e.org/x" }])),
+    ).rejects.toThrow(/Invalid stored attachment metadata/);
+  });
+
+  it("maps an attachment ID collision verdict to an import error", async () => {
+    mocks.upstashEval.mockResolvedValueOnce(["attachment_id_conflict", "existing-id"]);
+
+    await expect(
+      importBundle(bundleWith([{ name: "x", url: "https://e.org/x" }])),
+    ).rejects.toThrow(/attachment/i);
   });
 
   it("exports each challenge's attachment metadata, never bytes or ids", async () => {

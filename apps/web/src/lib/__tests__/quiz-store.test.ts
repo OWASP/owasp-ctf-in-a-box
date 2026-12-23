@@ -689,6 +689,7 @@ describe("getTeamQuizTotalsBatch", () => {
   it.each([
     ["a command failed", [{ result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] }, { error: "unavailable" }]],
     ["a reply is missing", [{ result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] }]],
+    ["an answer is unreadable", [{ result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] }, { result: ["q2", "not json"] }]],
   ])("rejects an incomplete export read when %s", async (_reason, replies) => {
     mocks.upstashPipeline.mockResolvedValue(replies);
     await expect(getTeamQuizTotalsBatch([["ada", "cyd"]], true)).rejects.toThrow("Incomplete Quiz team scores");

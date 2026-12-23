@@ -124,8 +124,10 @@ export async function withModuleContributions(data: LeaderboardData, requireComp
       quizTotals = totalsResult.value;
       quizTotalsRead = true;
     } else {
-      // Only the live board can omit quiz scores when the read fails.
-      if (requireComplete) throw totalsResult.reason;
+      // Degrade to the quiz-less view rather than failing the whole board —
+      // same pattern as withHintPenalties/withTeamStandings. The standings
+      // export degrades too: these totals only reach contestant rows, and
+      // withTeamQuizPoints reads the team scores itself.
       console.error("quiz totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     }
     if (questionsResult.status === "fulfilled") {
@@ -159,8 +161,6 @@ export async function withModuleContributions(data: LeaderboardData, requireComp
       classicTotals = totalsResult.value;
       classicTotalsRead = true;
     } else {
-      // Exported results must include every enabled module.
-      if (requireComplete) throw totalsResult.reason;
       console.error("classic totals unavailable for leaderboard:", errorLabel(totalsResult.reason));
     }
     if (challengesResult.status === "fulfilled") {

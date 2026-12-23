@@ -850,6 +850,7 @@ describe("getTeamClassicTotalsBatch", () => {
     ["missing", [{ result: [] }]],
     ["invalid", [{ result: [] }, { result: null }]],
     ["truncated", [{ result: [] }, { result: ["chal-1"] }]],
+    ["corrupt", [{ result: [] }, { result: ["chal-1", "not json"] }]],
   ])("rejects a %s member reply for the export", async (_reason, replies) => {
     mocks.upstashPipeline.mockResolvedValueOnce(replies);
     await expect(getTeamClassicTotalsBatch([["alice", "bob"]], true)).rejects.toThrow("Incomplete Jeopardy team scores");

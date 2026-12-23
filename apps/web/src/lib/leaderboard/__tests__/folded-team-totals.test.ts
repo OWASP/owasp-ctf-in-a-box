@@ -235,8 +235,6 @@ describe("team standings CSV", () => {
 
   it.each([
     ["team roster", mocks.listTeams],
-    ["individual quiz scores", mocks.getQuizTotals],
-    ["individual Jeopardy scores", mocks.getClassicTotals],
     ["team quiz scores", mocks.getTeamQuizTotalsBatch],
     ["team Jeopardy scores", mocks.getTeamClassicTotalsBatch],
     ["hint penalties", mocks.getHintPenalties],
@@ -249,6 +247,19 @@ describe("team standings CSV", () => {
     expect(res.headers.get("Content-Disposition")).toBeNull();
     expect(await res.json()).toEqual({ error: "unavailable" });
     expect((await request()).status).toBe(200);
+  });
+
+  it.each([
+    ["quiz", mocks.getQuizTotals],
+    ["Jeopardy", mocks.getClassicTotals],
+  ])("exports the same standings when only the individual %s scores cannot be read", async (_name, read) => {
+    const expected = await (await request()).text();
+    read.mockRejectedValueOnce(new Error("private Redis details"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await request();
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe(expected);
   });
 });
 

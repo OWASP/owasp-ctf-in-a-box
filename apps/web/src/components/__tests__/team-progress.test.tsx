@@ -165,4 +165,89 @@ describe("TeamProgress adjustment marker (#591)", () => {
     );
     expect(html).toContain("−25 adjustment");
   });
+
+  it("omits the dedupe note when only a negative adjustment drops the team total below the member sum", () => {
+    const html = renderToStaticMarkup(
+      <TeamProgress
+        standing={{ ...standing, points: 120, adjustment: -30 }}
+        memberEntries={[
+          member("alice", entry("alice", 90)),
+          member("bob", entry("bob", 60)),
+        ]}
+        viewerId="id-alice"
+      />,
+    );
+    expect(html).toContain("−30 adjustment");
+    expect(html).not.toContain("banks each solve once");
+  });
+
+  it("still shows the dedupe note when a positive adjustment lifts the team total above the member sum", () => {
+    const html = renderToStaticMarkup(
+      <TeamProgress
+        standing={{ ...standing, points: 170, adjustment: 50 }}
+        memberEntries={[
+          member("alice", entry("alice", 90)),
+          member("bob", entry("bob", 60)),
+        ]}
+        viewerId="id-alice"
+      />,
+    );
+    // Gross team solve total is 120 vs. 150 member sum before the +50 bonus.
+    expect(html).toContain("150");
+    expect(html).toContain("120");
+    expect(html).toContain("banks each solve once");
+  });
+
+  it("omits the dedupe note when a member's hint penalty floored their score at 0 without shared solves", () => {
+    const aliceEntry: LeaderboardEntry = {
+      ...entry("alice", 0, {
+        quiz: { points: 10, completed: 1, lastActivityAt: null, detail: { kind: "quiz", answered: 1, total: 5, points: 10 } },
+      }),
+      hintPenalty: 20,
+    };
+    const html = renderToStaticMarkup(
+      <TeamProgress
+        standing={{ ...standing, points: 90, hintPenalty: 20 }}
+        memberEntries={[
+          member("alice", aliceEntry),
+          member("bob", entry("bob", 100)),
+        ]}
+        viewerId="id-alice"
+      />,
+    );
+    // Disjoint gross solves: 10 + 100 = 110; team gross = 90 + 20 = 110.
+    expect(html).not.toContain("banks each solve once");
+  });
+
+  it("omits the dedupe note when a negative adjustment floors the team total at 0 and modules are absent", () => {
+    const html = renderToStaticMarkup(
+      <TeamProgress
+        standing={{ ...standing, points: 0, adjustment: -200 }}
+        memberEntries={[
+          member("alice", entry("alice", 90)),
+          member("bob", entry("bob", 60)),
+        ]}
+        viewerId="id-alice"
+      />,
+    );
+    expect(html).not.toContain("banks each solve once");
+  });
+
+  it("omits the dedupe note when a hint penalty floors a member at 0 without complete module totals", () => {
+    const aliceEntry: LeaderboardEntry = {
+      ...entry("alice", 0),
+      hintPenalty: 20,
+    };
+    const html = renderToStaticMarkup(
+      <TeamProgress
+        standing={{ ...standing, points: 90, hintPenalty: 20 }}
+        memberEntries={[
+          member("alice", aliceEntry),
+          member("bob", entry("bob", 100)),
+        ]}
+        viewerId="id-alice"
+      />,
+    );
+    expect(html).not.toContain("banks each solve once");
+  });
 });

@@ -19,6 +19,25 @@ import { errorLabel } from "@/lib/error-label";
 import { upstashPipeline } from "@/lib/upstash";
 import { ACTIVITY_LOG_KEY, ACTIVITY_LOG_MAX, type ActivityType } from "@/lib/activity-keys";
 
+const ADMIN_SETTINGS_KEY = "ctf:admin:settings";
+
+// Atomic append + trim fenced on `resetAt`: an in-flight write started before
+// a master reset (`at < resetAt`) is dropped instead of landing on the freshly
+// cleared list. Missing/non-numeric `resetAt` or `at` fails open and writes.
+// KEYS: [1]=activity-log [2]=admin-settings
+// ARGV: [1]=entryJson [2]=atEpochMs [3]=cap-1
+const LOG_ACTIVITY_SCRIPT = `
+local ok, raw = pcall(redis.call, 'HGET', KEYS[2], 'resetAt')
+local resetAt = ok and tonumber(raw) or nil
+local at = tonumber(ARGV[2])
+if resetAt and at and at < resetAt then
+  return 0
+end
+redis.call('LPUSH', KEYS[1], ARGV[1])
+redis.call('LTRIM', KEYS[1], 0, tonumber(ARGV[3]))
+return 1
+`.trim();
+
 /** `type` is a plain string on the READ side, wider than `ActivityType` on
  *  the write side, on purpose: the list outlives deploys, so a reader must
  *  render entries written by builds with a different type vocabulary rather
@@ -74,7 +93,8 @@ async function resolveActor(actor: string | ActivityActor): Promise<ActivityActo
  */
 export async function logActivity(type: ActivityType, actor: string | ActivityActor, detail?: string): Promise<void> {
   try {
-    const at = new Date().toISOString();
+    const nowMs = Date.now();
+    const at = new Date(nowMs).toISOString();
     // The catch is attached to the write BEFORE the race: if the timeout wins
     // and the write rejects later, that rejection is already handled rather
     // than surfacing as an unhandled rejection. A bare id has its name looked
@@ -83,12 +103,14 @@ export async function logActivity(type: ActivityType, actor: string | ActivityAc
       .then((who) => {
         const entry = JSON.stringify({ at, type, userId: who.id, name: who.name, ...(detail ? { detail } : {}) });
         return upstashPipeline([
-          ["LPUSH", ACTIVITY_LOG_KEY, entry],
-          ["LTRIM", ACTIVITY_LOG_KEY, 0, ACTIVITY_LOG_MAX - 1],
+          ["EVAL", LOG_ACTIVITY_SCRIPT, 2, ACTIVITY_LOG_KEY, ADMIN_SETTINGS_KEY, entry, String(nowMs), ACTIVITY_LOG_MAX - 1],
         ]);
       })
       .then(
-        () => undefined,
+        (replies) => {
+          const failed = Array.isArray(replies) ? replies.find((r) => r?.error) : undefined;
+          if (failed?.error) console.warn("[activity] log write failed", failed.error);
+        },
         // The one place a lost log line surfaces at all. Deliberately not
         // rethrown — see rule 1 in the header.
         (err) => console.warn("[activity] log write failed", errorLabel(err)),

@@ -906,7 +906,11 @@ readable and writable while the stack is running, without a restart:
   submission paths, and a lost log line must never fail the action it
   describes — and the `detail` field carries **ids and slugs only, never
   flags, answers, or hint text**. Wiped by the master reset alongside the
-  other progress keys; distinct from `ctf:admin:audit`, which records what
+  other progress keys; both the app writer (`logActivity`) and sync's
+  `logActivity` fence on `ctf:admin:settings`'s `resetAt` inside a Lua
+  `EVAL` (with `LPUSH`+`LTRIM` in the same script), dropping any in-flight
+  entry whose timestamp precedes `resetAt` while failing open if `resetAt`
+  is absent. Distinct from `ctf:admin:audit`, which records what
   *organizers* changed.
 
 - **Discord announcements split organizer configuration from run state**

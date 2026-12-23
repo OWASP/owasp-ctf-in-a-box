@@ -39,18 +39,28 @@ beforeEach(() => {
 });
 
 describe("logActivity", () => {
-  it("LPUSHes the entry and trims to the cap in one pipeline", async () => {
+  it("LPUSHes the entry and trims to the cap in one resetAt-fenced EVAL", async () => {
     await logActivity("login", ID);
     expect(upstash.upstashPipeline).toHaveBeenCalledTimes(1);
     const commands = upstash.upstashPipeline.mock.calls[0][0] as (string | number)[][];
-    expect(commands).toHaveLength(2);
-    expect(commands[0].slice(0, 2)).toEqual(["LPUSH", ACTIVITY_LOG_KEY]);
-    expect(commands[1]).toEqual(["LTRIM", ACTIVITY_LOG_KEY, 0, ACTIVITY_LOG_MAX - 1]);
+    expect(commands).toHaveLength(1);
+    const [op, script, keyCount, logKey, settingsKey, entryJson, atMs, maxIndex] = commands[0];
+    expect(op).toBe("EVAL");
+    expect(String(script)).toContain("HGET");
+    expect(String(script)).toContain("resetAt");
+    expect(String(script)).toContain("LPUSH");
+    expect(String(script)).toContain("LTRIM");
+    expect(keyCount).toBe(2);
+    expect(logKey).toBe(ACTIVITY_LOG_KEY);
+    expect(settingsKey).toBe("ctf:admin:settings");
+    const parsed = JSON.parse(String(entryJson));
+    expect(Number(atMs)).toBe(Date.parse(parsed.at));
+    expect(maxIndex).toBe(ACTIVITY_LOG_MAX - 1);
   });
 
   it("writes at/type/userId/name, with detail present only when given", async () => {
     await logActivity("classic-solve", ID, "crypto-1");
-    const withDetail = JSON.parse(String((upstash.upstashPipeline.mock.calls[0][0] as string[][])[0][2]));
+    const withDetail = JSON.parse(String((upstash.upstashPipeline.mock.calls[0][0] as string[][])[0][5]));
     expect(withDetail).toEqual({
       at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       type: "classic-solve",
@@ -60,14 +70,14 @@ describe("logActivity", () => {
     });
 
     await logActivity("login", ID);
-    const bare = JSON.parse(String((upstash.upstashPipeline.mock.calls[1][0] as string[][])[0][2]));
+    const bare = JSON.parse(String((upstash.upstashPipeline.mock.calls[1][0] as string[][])[0][5]));
     expect(Object.keys(bare).sort()).toEqual(["at", "name", "type", "userId"]);
   });
 
   it("takes a name it is handed without a profile lookup", async () => {
     await logActivity("team-join", { id: ID, name: "Mona" }, "red-team");
     expect(players.getPlayerProfiles).not.toHaveBeenCalled();
-    const entry = JSON.parse(String((upstash.upstashPipeline.mock.calls[0][0] as string[][])[0][2]));
+    const entry = JSON.parse(String((upstash.upstashPipeline.mock.calls[0][0] as string[][])[0][5]));
     expect(entry).toMatchObject({ userId: ID, name: "Mona" });
   });
 
@@ -82,8 +92,16 @@ describe("logActivity", () => {
     } finally {
       warn.mockRestore();
     }
-    const names = upstash.upstashPipeline.mock.calls.map((c) => JSON.parse(String((c[0] as string[][])[0][2])).name);
+    const names = upstash.upstashPipeline.mock.calls.map((c) => JSON.parse(String((c[0] as string[][])[0][5])).name);
     expect(names).toEqual(["player 1c0f5a4d", "player 1c0f5a4d"]);
+  });
+
+  it("swallows a per-command Redis error reply instead of throwing (fail-open)", async () => {
+    upstash.upstashPipeline.mockResolvedValue([{ error: "ERR script error" }]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(logActivity("login", ID)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   // THE fail-open pin. A rejected pipeline resolves quietly; the caller's
@@ -139,7 +157,7 @@ describe("recordSignIn", () => {
     await recordSignIn("/callback/:id", session);
     await recordSignIn("/callback/github", session);
     expect(upstash.upstashPipeline).toHaveBeenCalledTimes(2);
-    const entry = JSON.parse(String((upstash.upstashPipeline.mock.calls[0][0] as string[][])[0][2]));
+    const entry = JSON.parse(String((upstash.upstashPipeline.mock.calls[0][0] as string[][])[0][5]));
     expect(entry.type).toBe("login");
     expect(entry.userId).toBe(ID);
     expect(entry.name).toBe("octocat");
@@ -159,7 +177,7 @@ describe("recordSignIn", () => {
   it.each(["/sign-in/username", "/sign-up/email"])("logs a login for a password %s that made a session, by the typed username", async (path) => {
     await recordSignIn(path, { user: { id: ID, username: "alice", displayUsername: "Alice", name: "Alice" } });
     expect(upstash.upstashPipeline).toHaveBeenCalledTimes(1);
-    const entry = JSON.parse(String((upstash.upstashPipeline.mock.calls[0][0] as string[][])[0][2]));
+    const entry = JSON.parse(String((upstash.upstashPipeline.mock.calls[0][0] as string[][])[0][5]));
     expect(entry).toMatchObject({ type: "login", userId: ID, name: "Alice" });
   });
 

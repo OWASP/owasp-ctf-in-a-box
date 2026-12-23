@@ -129,19 +129,27 @@ test("writeStatus: a per-command error reply is logged instead of vanishing", as
   assert.match(logs[0], /writeStatus.*WRONGTYPE/);
 });
 
-test("logActivity: pushes the row onto the app's activity log and trims it to the app's cap", async () => {
+test("logActivity: pushes the row onto the app's activity log and trims it to the app's cap via resetAt-fenced EVAL", async () => {
   let sent;
   const fetchImpl = async (_url, init) => {
     sent = JSON.parse(init.body);
-    return new Response(JSON.stringify([{ result: 1 }, { result: "OK" }]), { status: 200 });
+    return new Response(JSON.stringify([{ result: 1 }]), { status: 200 });
   };
   const redis = makeRedis(env, fetchImpl, () => {});
   const row = { at: PAST, type: "sd-held", userId: null, login: "octocat", name: "@octocat", detail: "dvwa PR #7, 1 challenge" };
   await redis.logActivity(row);
-  assert.deepEqual(sent, [
-    ["LPUSH", "ctf:activity:log", JSON.stringify(row)],
-    ["LTRIM", "ctf:activity:log", 0, 4999],
-  ]);
+  assert.equal(sent.length, 1);
+  const [op, script, keyCount, logKey, settingsKey, payload, atMs, maxIndex] = sent[0];
+  assert.equal(op, "EVAL");
+  assert.match(script, /HGET.*resetAt/);
+  assert.match(script, /LPUSH/);
+  assert.match(script, /LTRIM/);
+  assert.equal(keyCount, 2);
+  assert.equal(logKey, "ctf:activity:log");
+  assert.equal(settingsKey, "ctf:admin:settings");
+  assert.equal(payload, JSON.stringify(row));
+  assert.equal(atMs, String(Date.parse(PAST)));
+  assert.equal(maxIndex, "4999");
 });
 
 test("logActivity's key and cap match the app's activity log (apps/web/src/lib/activity-keys.ts)", async () => {

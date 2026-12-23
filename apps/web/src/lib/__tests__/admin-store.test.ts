@@ -89,7 +89,7 @@ describe("getAdminSettings", () => {
       quizMaxAttempts: null, quizRetryAfterMin: null, classicCooldownSec: null, teamMaxMembers: null, scoreCooldownMin: null,
       scoringStartsAt: null, scoringEndsAt: null, registrationStartsAt: null, registrationEndsAt: null,
       updatedBy: null, updatedAt: null, moduleOverrides: {},
-  enabledModuleIds: null, eventIdentity: {}, secureDevTargets: null, sponsorLogoSize: null,
+  enabledModuleIds: null, eventIdentity: {}, secureDevTargets: null, sponsorLogoSize: null, displayTheme: "dark",
     });
   });
 
@@ -160,7 +160,7 @@ describe("getAdminSettings", () => {
       enabledModuleIds: null,
       eventIdentity: {},
       secureDevTargets: null,
-      sponsorLogoSize: null,
+      sponsorLogoSize: null, displayTheme: "dark",
     });
   });
 
@@ -569,7 +569,7 @@ describe("scheduled windows", () => {
     quizMaxAttempts: null, quizRetryAfterMin: null, classicCooldownSec: null, teamMaxMembers: null, scoreCooldownMin: null,
     scoringStartsAt: null, scoringEndsAt: null, registrationStartsAt: null, registrationEndsAt: null,
     updatedBy: null, updatedAt: null, moduleOverrides: {}, enabledModuleIds: null,
-    eventIdentity: {}, secureDevTargets: null, sponsorLogoSize: null,
+    eventIdentity: {}, secureDevTargets: null, sponsorLogoSize: null, displayTheme: "dark",
   };
   const T = (iso: string) => Date.parse(iso);
 
@@ -949,6 +949,61 @@ describe("sponsorLogoSize", () => {
 
     mocks.upstashPipeline.mockResolvedValue([{ result: ["sponsorLogoSize", "xl"] }]);
     expect((await getAdminSettings()).sponsorLogoSize).toBeNull();
+  });
+});
+
+// --- displayTheme (#665) -----------------------------------------------------
+// The projector board's theme: "dark" (default) | "light". Mirrors
+// sponsorLogoSize: null/"" resets by HDEL, anything else is refused.
+
+describe("displayTheme", () => {
+  it("defaults to dark when nothing is stored", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: [] }]);
+    expect((await getAdminSettings()).displayTheme).toBe("dark");
+  });
+
+  it("decodes a stored light, and reads a stale/unknown value as dark", async () => {
+    mocks.upstashPipeline.mockResolvedValue([{ result: ["displayTheme", "light"] }]);
+    expect((await getAdminSettings()).displayTheme).toBe("light");
+
+    mocks.upstashPipeline.mockResolvedValue([{ result: ["displayTheme", "sepia"] }]);
+    expect((await getAdminSettings()).displayTheme).toBe("dark");
+  });
+
+  it("persists light as an HSET pair and returns it", async () => {
+    mocks.upstashEval.mockResolvedValue(["displayTheme", "light", "updatedBy", "alice", "updatedAt", "2026-08-14T00:00:00Z"]);
+    const out = await updateAdminSettings({ displayTheme: "light" }, actor("alice"));
+    const args = mocks.upstashEval.mock.calls[0][2].map(String);
+    expect(args[args.indexOf("displayTheme") + 1]).toBe("light");
+    expect(args[4]).toBe("0"); // nothing HDEL'd
+    expect(out.displayTheme).toBe("light");
+  });
+
+  it("persists dark explicitly too", async () => {
+    mocks.upstashEval.mockResolvedValue(["displayTheme", "dark", "updatedBy", "alice", "updatedAt", "2026-08-14T00:00:00Z"]);
+    const out = await updateAdminSettings({ displayTheme: "dark" }, actor("alice"));
+    const args = mocks.upstashEval.mock.calls[0][2].map(String);
+    expect(args[args.indexOf("displayTheme") + 1]).toBe("dark");
+    expect(out.displayTheme).toBe("dark");
+  });
+
+  it.each([null, ""] as const)("%j clears the field (HDEL) and reads back as dark", async (v) => {
+    mocks.upstashEval.mockClear();
+    mocks.upstashEval.mockResolvedValue(["updatedBy", "alice", "updatedAt", "2026-08-14T00:00:00Z"]);
+    const out = await updateAdminSettings({ displayTheme: v }, actor("alice"));
+    const args = mocks.upstashEval.mock.calls[0][2].map(String);
+    expect(args[4]).toBe("1");
+    expect(args[5]).toBe("displayTheme");
+    expect(args).not.toContain("light");
+    expect(out.displayTheme).toBe("dark");
+  });
+
+  it.each(["sepia", "LIGHT", "Dark", " light", 1, true])("rejects %j", async (bad) => {
+    mocks.upstashEval.mockClear();
+    await expect(
+      updateAdminSettings({ displayTheme: bad } as never, actor("alice")),
+    ).rejects.toBeInstanceOf(AdminValidationError);
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
   });
 });
 

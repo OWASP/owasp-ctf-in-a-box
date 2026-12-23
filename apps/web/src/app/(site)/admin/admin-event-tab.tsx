@@ -26,6 +26,8 @@ import { DEFAULT_EVENT_TIME_ZONE, instantToWall, resolveTimeZone, wallToInstant,
 import AdminEventControls from "@/components/admin-event-controls";
 import AdminNumberField, { FieldStatusLine, type FieldStatus } from "@/components/admin-number-field";
 import AdminSwitch from "@/components/admin-switch";
+import AdminSelectField from "@/components/admin-select-field";
+import { DISPLAY_THEME_OPTIONS, displayThemePatch } from "@/lib/display-theme";
 import { deleteAllAccountsConfirm } from "./admin-danger-actions";
 import { FREEZE_HELP, freezeConfirm } from "./freeze-copy";
 import { IdentityField } from "./admin-module-identity";
@@ -352,6 +354,16 @@ export default function AdminEventTab({
           disabled={pending}
           status={statusOf("displayQr")}
           onChange={(next) => void applyField("displayQr", { displayQr: next }, "Projector QR code")}
+        />
+        <AdminSelectField
+          id="event-display-theme"
+          label="Projector theme"
+          help="Dark is the kit's look. High-contrast light is a white board with near-black type, for a projector in a bright room; sponsor logos show as black silhouettes on it. Applies to the display mode only; contestants' pages stay dark."
+          value={settings.displayTheme}
+          options={DISPLAY_THEME_OPTIONS}
+          disabled={pending}
+          status={statusOf("displayTheme")}
+          onChange={(next) => void applyField("displayTheme", displayThemePatch(next), "Projector theme")}
         />
       </section>
 

@@ -15,6 +15,7 @@ import { getFoldedLeaderboard } from "@/lib/leaderboard/folded";
 import { formatRelativeTime } from "@/lib/relative-time";
 import { getPlayer } from "@/lib/player";
 import DisplayBoard from "@/components/display-board";
+import { DEFAULT_DISPLAY_THEME } from "@/lib/display-theme";
 import { resolvePhase } from "@/components/phase-line";
 import { completedCount } from "@/lib/leaderboard/rank";
 import { getSite } from "@/lib/site";
@@ -129,6 +130,7 @@ export default async function LeaderboardPage({
         eventName={event.name}
         phaseLabel={phaseInfo ? phaseInfo.phase : null}
         logoSize={settings?.sponsorLogoSize ?? undefined}
+        displayTheme={settings?.displayTheme ?? DEFAULT_DISPLAY_THEME}
         eventLogo={images.logo ? { src: eventImageUrl("logo", images.logo), w: images.logo.w, h: images.logo.h } : null}
         scoringStartsAt={settings?.scoringStartsAt ?? null}
         scoringEndsAt={settings?.scoringEndsAt ?? null}

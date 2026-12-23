@@ -16,6 +16,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import DisplayClock from "@/components/display-clock";
 import type { SponsorLogoSize } from "@/lib/sponsors-keys";
+import { LIGHT_DISPLAY, type DisplayTheme } from "@/lib/display-theme";
 
 type DisplayRow = {
   key: string;
@@ -82,6 +83,7 @@ export default function DisplayBoard({
   scoringStartsAt = null,
   scoringEndsAt = null,
   qr = null,
+  displayTheme = "dark",
 }: {
   rows: DisplayRow[];
   eventName: string;
@@ -103,8 +105,20 @@ export default function DisplayBoard({
   /** A QR code of the event URL (#592), encoded on the server (lib/qr-code.ts)
    *  and drawn here as one path; null when the organizer turned it off. */
   qr?: { size: number; path: string; url: string } | null;
+  /** The organizer's `displayTheme` (#665). Absent or "dark" renders the
+   *  board exactly as before; "light" is the high-contrast projector variant. */
+  displayTheme?: DisplayTheme;
 }) {
   const router = useRouter();
+  const light = displayTheme === "light";
+  const canvasClass = light ? LIGHT_DISPLAY.canvas : "bg-[#1a1a2e]";
+  const textClass = light ? LIGHT_DISPLAY.text : "text-white";
+  const quietClass = light ? LIGHT_DISPLAY.quiet : "text-[#8f8f9b]";
+  const solvedClass = light ? LIGHT_DISPLAY.solved : "text-[#22c55e]";
+  const exitClass = light ? `${LIGHT_DISPLAY.link} underline underline-offset-2` : "ds-link";
+  const rankColor = (rank: number) =>
+    light ? (LIGHT_DISPLAY.podium[rank] ?? LIGHT_DISPLAY.rankDefault) : (PODIUM[rank] ?? "#8f8f9b");
+  const logoFilter = light ? LIGHT_DISPLAY.logoFilter : "brightness-0 invert";
   const logoClasses = LOGO_SIZE_CLASSES[logoSize ?? "md"];
   const fallbackTextClasses = LOGO_FALLBACK_TEXT_CLASSES[logoSize ?? "md"];
   useEffect(() => {
@@ -113,7 +127,7 @@ export default function DisplayBoard({
   }, [router]);
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#1a1a2e] px-[4vw] py-[3vh]">
+    <div className={`fixed inset-0 z-50 flex flex-col ${canvasClass} px-[4vw] py-[3vh]`}>
       <div className="flex items-baseline justify-between gap-6">
         <div className="flex min-w-0 items-center gap-[1.5vw]">
           {eventLogo && (
@@ -133,21 +147,21 @@ export default function DisplayBoard({
               width={eventLogo.w}
               height={eventLogo.h}
               decoding="async"
-              className="h-[6vh] w-auto max-w-[20vw] object-contain"
+              className={`h-[6vh] w-auto max-w-[20vw] object-contain${light ? ` ${LIGHT_DISPLAY.logoPlate}` : ""}`}
             />
           )}
-          <h1 className="truncate font-display text-[3.5vh] font-black tracking-tight text-white">
+          <h1 className={`truncate font-display text-[3.5vh] font-black tracking-tight ${textClass}`}>
             {eventName}
           </h1>
         </div>
         <div className="flex items-baseline gap-6">
-          <DisplayClock startsAt={scoringStartsAt} endsAt={scoringEndsAt} />
+          <DisplayClock startsAt={scoringStartsAt} endsAt={scoringEndsAt} textClass={textClass} />
           {phaseLabel && (
-            <span className="font-mono text-[2vh] uppercase tracking-widest text-[#8f8f9b]">
+            <span className={`font-mono text-[2vh] uppercase tracking-widest ${quietClass}`}>
               {phaseLabel}
             </span>
           )}
-          <Link href="/leaderboard" className="ds-link font-mono text-[1.6vh]">
+          <Link href="/leaderboard" className={`${exitClass} font-mono text-[1.6vh]`}>
             exit
           </Link>
         </div>
@@ -158,19 +172,19 @@ export default function DisplayBoard({
           <li key={row.key} className="flex items-baseline gap-[2vw]">
             <span
               className="w-[6vw] flex-none text-right font-display text-[4.2vh] font-black tabular-nums"
-              style={{ color: PODIUM[row.rank] ?? "#8f8f9b" }}
+              style={{ color: rankColor(row.rank) }}
             >
               {row.rank}
             </span>
-            <span className="min-w-0 flex-1 truncate font-display text-[4.2vh] font-bold text-white">
+            <span className={`min-w-0 flex-1 truncate font-display text-[4.2vh] font-bold ${textClass}`}>
               <bdi>{row.name}</bdi>
             </span>
             {row.solved !== undefined && (
-              <span className="flex-none font-mono text-[2vh] tabular-nums text-[#22c55e]">
+              <span className={`flex-none font-mono text-[2vh] tabular-nums ${solvedClass}`}>
                 {row.solved} solved
               </span>
             )}
-            <span className="w-[14vw] flex-none text-right font-mono text-[4.2vh] font-bold tabular-nums text-white">
+            <span className={`w-[14vw] flex-none text-right font-mono text-[4.2vh] font-bold tabular-nums ${textClass}`}>
               {row.points.toLocaleString("en-US")}
             </span>
           </li>
@@ -179,7 +193,10 @@ export default function DisplayBoard({
 
       <div className="mt-[2vh] flex items-center justify-between gap-[2vw]">
         {sponsors.length > 0 ? (
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[1.5vw] opacity-70">
+          /* The dim is dark-board styling. On white it would composite the quiet
+              text (#52525b) down to ~3.6:1, under AA, so the light board draws the
+              credit row at full strength (the logos are already black). */
+          <div className={`flex min-w-0 flex-1 flex-wrap items-center gap-[1.5vw]${light ? "" : " opacity-70"}`}>
             {sponsors.map((sponsor) =>
               sponsor.logoSrc ? (
                 // Native <img>, not next/image: this is a logo credit row on
@@ -194,11 +211,11 @@ export default function DisplayBoard({
                   className={
                     sponsor.logoType === "image/jpeg"
                       ? `${logoClasses} w-auto object-contain`
-                      : `${logoClasses} w-auto object-contain brightness-0 invert`
+                      : `${logoClasses} w-auto object-contain ${logoFilter}`
                   }
                 />
               ) : (
-                <span key={sponsor.key} className={`font-mono ${fallbackTextClasses} text-[#8f8f9b]`}>
+                <span key={sponsor.key} className={`font-mono ${fallbackTextClasses} ${quietClass}`}>
                   {sponsor.name}
                 </span>
               ),
@@ -210,7 +227,7 @@ export default function DisplayBoard({
         <div className="flex flex-none items-end gap-[1.5vw]">
           {/* Not `text-[#8f8f9b]/60` — that composites to 2.86:1 (issue #316),
               and this is a projector surface read from across a room. */}
-          <p className="text-right font-mono text-[1.4vh] text-muted">refreshes every 30s</p>
+          <p className={`text-right font-mono text-[1.4vh] ${light ? LIGHT_DISPLAY.quiet : "text-muted"}`}>refreshes every 30s</p>
           {qr && (
             // Below the standings, never over them. Dark modules on a white
             // card: phones read dark-on-light, and the path already carries
@@ -226,7 +243,7 @@ export default function DisplayBoard({
               >
                 <path d={qr.path} fill="#1a1a2e" />
               </svg>
-              <figcaption className="max-w-[22vw] truncate font-mono text-[1.6vh] text-white">{qr.url}</figcaption>
+              <figcaption className={`max-w-[22vw] truncate font-mono text-[1.6vh] ${textClass}`}>{qr.url}</figcaption>
             </figure>
           )}
         </div>

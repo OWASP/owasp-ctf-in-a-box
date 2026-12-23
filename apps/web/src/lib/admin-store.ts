@@ -43,6 +43,7 @@ import {
   ANNOUNCE_WEBHOOK_GENERATION_KEY,
 } from "@/lib/announce/keys";
 import { ADMIN_AUDIT_KEY, AUDIT_CAP, type AuditActor } from "@/lib/admin-audit-keys";
+import { DEFAULT_DISPLAY_THEME, isDisplayTheme, type DisplayTheme } from "@/lib/display-theme";
 import { SPONSORS_KEY, SPONSORS_LOGO_KEY, isSponsorLogoSize, type SponsorLogoSize } from "@/lib/sponsors-keys";
 import { PROVIDER_SWITCH_FIELD, SIGN_IN_PROVIDERS, type SignInProviderId } from "@/lib/sign-in-providers";
 
@@ -207,6 +208,10 @@ export type AdminSettings = {
    *  sponsors-keys.ts. Scoped to the strip alone; /sponsors and the
    *  leaderboard display board keep their own fixed sizes. */
   sponsorLogoSize: SponsorLogoSize | null;
+  /** The projector board's theme: "dark" (the default) or the
+   *  high-contrast "light" variant. Absent or unrecognised reads as the
+   *  default. Display-only; no other surface reads it. */
+  displayTheme: DisplayTheme;
 };
 
 // The window check itself lives in schedule-window.ts (a dependency-free
@@ -296,6 +301,9 @@ export type SettingsPatch = {
   /** null/"" clears back to the default ("md") — same contract as the
    *  schedule fields. */
   sponsorLogoSize?: SponsorLogoSize | null | "";
+  /** null/"" clears back to the default ("dark") — same contract as
+   *  sponsorLogoSize. */
+  displayTheme?: DisplayTheme | null | "";
 } & Partial<Record<ModuleFieldKey, string>>;
 
 const SCHEDULE_FIELDS = ["scoringStartsAt", "scoringEndsAt", "registrationStartsAt", "registrationEndsAt"] as const;
@@ -374,6 +382,7 @@ function decodeSettings(h: Record<string, string>): AdminSettings {
     eventIdentity,
     secureDevTargets: normalizeSecureDevTargets(h.secureDevTargets),
     sponsorLogoSize: isSponsorLogoSize(h.sponsorLogoSize) ? h.sponsorLogoSize : null,
+    displayTheme: isDisplayTheme(h.displayTheme) ? h.displayTheme : DEFAULT_DISPLAY_THEME,
   };
 }
 
@@ -544,6 +553,19 @@ export async function updateAdminSettings(patch: SettingsPatch, actor: AuditActo
         }
         fields.push(k, String(v));
         changed[k] = v;
+      }
+    } else if (k === "displayTheme") {
+      // null/"" clears back to the default ("dark") by HDEL, like
+      // sponsorLogoSize.
+      if (v === null || v === "") {
+        dels.push(k);
+        changed[k] = DEFAULT_DISPLAY_THEME as unknown as boolean;
+      } else {
+        if (!isDisplayTheme(v)) {
+          throw new AdminValidationError(k, 'displayTheme must be "dark", "light", or null');
+        }
+        fields.push(k, v);
+        changed[k] = v as unknown as boolean;
       }
     } else if (k === "sponsorLogoSize") {
       // null/"" clears back to the default ("md") — same two-state contract

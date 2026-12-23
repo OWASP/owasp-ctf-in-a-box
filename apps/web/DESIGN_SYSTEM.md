@@ -9,7 +9,7 @@ CRT scanlines, monospace terminal cues, and subtle glow/float motion.
 ## 1. Design Principles
 
 - **Terminal-native.** Lean on monospace, command prompts, blinking cursors, and `$`/`init` language. The UI should feel like a hacker console, not a marketing page.
-- **Dark by default.** There is no light theme. Everything sits on a near-black indigo canvas.
+- **Dark by default.** There is no light theme for the site: everything sits on a near-black indigo canvas. The one exception is the projector display, which has an organizer-selected light variant (see "Projector display: light variant" below).
 - **Neon accents, sparingly.** One dominant accent (blue) carries the brand. The other accents (red/yellow/teal/green) are semantic punctuation, not decoration.
 - **Quiet motion.** Animations are slow, looping, and atmospheric (glow, float, scanline, cursor blink) — never attention-grabbing transitions.
 - **Low-contrast chrome, high-contrast content.** Borders and overlays use white at 3–10% opacity; text and accents carry the contrast.
@@ -53,6 +53,24 @@ Use white at low opacity for borders, dividers, and glass surfaces:
 - Accent dividers: blue at `20%`–`40%` opacity, faded to transparent on both ends.
 
 ---
+
+### Projector display: light variant
+
+`/leaderboard?display=1` (the projector board) has a display-only light variant, chosen by the organizer in /admin → Event → Projector board → "Projector theme" (`displayTheme`: `dark` | `light`, default `dark`). It exists for projectors in bright rooms; it is not a site theme, and no contestant page reads the setting.
+
+The palette lives in one file, `src/lib/display-theme.ts` (`LIGHT_DISPLAY`), as the literal classes the board renders. `display-theme-contrast.test.ts` reads the colours from those classes and pins them to WCAG AA on the white canvas (4.5:1 for normal text; 3:1 for large text, which is the ranks and points).
+
+| Role | Dark | Light | Light on white |
+|------|------|-------|----------------|
+| Canvas | `#1a1a2e` | `#ffffff` | n/a |
+| Title, names, points, clock | `#ffffff` | `#18181b` | 17.7:1 |
+| Phase label, footer, sponsor-name fallback | `#8f8f9b` | `#52525b` | 7.7:1 |
+| Solved count | `#22c55e` | `#15803d` | 5.0:1 |
+| Exit link | `--accent-blue-link` | `#1d4ed8` | 6.7:1 |
+| Rank 1 / 2 / 3 | `#d4a017` / `#a1a1aa` / `#14b8a6` | `#a16207` / `#71717a` / `#0f766e` | 4.9 / 4.8 / 5.5:1 |
+| Rank 4 and below | `#8f8f9b` | `#52525b` | 7.7:1 |
+
+The dark board's podium and green colours are below 3:1 on white, which is why the light variant has its own. Sponsor logos stay silhouettes: `brightness-0 invert` (white) on dark, `brightness-0` alone (black) on light, so a white-on-transparent logo is still visible. JPEG logos are shown unfiltered on both. The event logo is drawn in its own colours on both, on a dark plate (`#1a1a2e`) in the light variant, because logo artwork is expected to suit a dark background. The QR card is already dark modules on white and is the same in both.
 
 ## 3. Typography
 

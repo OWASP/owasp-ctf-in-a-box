@@ -189,4 +189,65 @@ describe.skipIf(!liveConfigured)("Classic bundle category union against real Red
     await expect(importBundle(bundle)).rejects.toThrow(/Upstash read failed before import:.*WRONGTYPE/);
     expect(await snapshot()).toEqual(before);
   });
+  it("preserves existing challenges that are absent from the imported bundle", async () => {
+    const legacyId = "legacy-zz99zz";
+    const legacyRecord = {
+      id: legacyId,
+      title: "Legacy challenge",
+      category: "Legacy",
+      description: "Keep this challenge",
+      points: 50,
+      order: 3,
+    };
+
+    await commands([
+      ["SET", CLASSIC_CATEGORIES_KEY, JSON.stringify(["Legacy"])],
+      ["HSET", CLASSIC_CHALLENGES_KEY, legacyId, JSON.stringify(legacyRecord)],
+      ["HSET", CLASSIC_FLAG_KEY, legacyId, "Flag{Legacy}"],
+      ["HSET", CLASSIC_FLAGNORM_KEY, legacyId, "flag{legacy}"],
+      ["HSET", CLASSIC_HINTS_KEY, legacyId, "Legacy hint"],
+    ]);
+
+    await importBundle(parsed({
+      version: 3,
+      categories: ["Imported"],
+      challenges: [challenge("new-challenge-aa11aa", "Imported")],
+    }));
+
+    const [record, flag, flagNorm, hint] = await commands([
+      ["HGET", CLASSIC_CHALLENGES_KEY, legacyId],
+      ["HGET", CLASSIC_FLAG_KEY, legacyId],
+      ["HGET", CLASSIC_FLAGNORM_KEY, legacyId],
+      ["HGET", CLASSIC_HINTS_KEY, legacyId],
+    ]);
+
+    expect(JSON.parse(String(record))).toEqual(legacyRecord);
+    expect(flag).toBe("Flag{Legacy}");
+    expect(flagNorm).toBe("flag{legacy}");
+    expect(hint).toBe("Legacy hint");
+  });
+
+  it("preflights a wrong-type attachment index before writing any imported data", async () => {
+    await commands([["SET", ATTACHMENTS_INDEX_KEY, "wrong-type"]]);
+
+    const bundle = parsed({
+      version: 3,
+      categories: ["Imported"],
+      challenges: [{
+        ...challenge("atomicity-hazard", "Imported"),
+        attachments: [{
+          name: "Reference",
+          url: "https://example.org/reference",
+        }],
+      }],
+    });
+
+    const before = await snapshot();
+
+    await expect(importBundle(bundle)).rejects.toThrow(
+      /unexpected Redis key type \(8\)/,
+    );
+
+    expect(await snapshot()).toEqual(before);
+  });
 });

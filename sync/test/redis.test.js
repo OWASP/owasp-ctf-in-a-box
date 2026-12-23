@@ -167,6 +167,19 @@ test("logActivity: a failed write is logged and never thrown (fail-open)", async
   assert.match(logs[0], /activity log write failed/);
 });
 
+test("logActivity: uses protected pcall HGET on resetAt and passes empty epoch on unparseable at", async () => {
+  let seenBody;
+  const redis = makeRedis(env, async (_url, { body }) => {
+    seenBody = JSON.parse(body);
+    return new Response(JSON.stringify([{ result: 1 }]), { status: 200 });
+  });
+  await redis.logActivity({ kind: "solve", actor: "a", summary: "s", at: "not-a-timestamp" });
+  const [cmd] = seenBody;
+  assert.equal(cmd[0], "EVAL");
+  assert.match(cmd[1], /pcall\(redis\.call,\s*'HGET',\s*KEYS\[2\],\s*'resetAt'\)/);
+  assert.equal(cmd[6], "");
+});
+
 // A backend that accepts the connection and never answers must not stall the
 // tick forever — `restart: on-failure` cannot help a process that never exits.
 /** A fake fetch that settles only when its signal aborts. The ref'd timer does

@@ -46,7 +46,8 @@ return 1`;
 
 // KEYS[1] = ctf:activity:log, KEYS[2] = ctf:admin:settings,
 // ARGV[1] = entry JSON, ARGV[2] = epoch ms string, ARGV[3] = cap - 1.
-const LOG_ACTIVITY_SCRIPT = `local resetAt = tonumber(redis.call('HGET', KEYS[2], 'resetAt'))
+const LOG_ACTIVITY_SCRIPT = `local ok, raw = pcall(redis.call, 'HGET', KEYS[2], 'resetAt')
+local resetAt = ok and tonumber(raw) or nil
 local at = tonumber(ARGV[2])
 if resetAt and at and at < resetAt then
   return 0

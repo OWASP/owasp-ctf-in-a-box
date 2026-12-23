@@ -47,6 +47,7 @@ describe("logActivity", () => {
     const [op, script, keyCount, logKey, settingsKey, entryJson, atMs, maxIndex] = commands[0];
     expect(op).toBe("EVAL");
     expect(String(script)).toContain("HGET");
+    expect(String(script)).toContain("pcall");
     expect(String(script)).toContain("resetAt");
     expect(String(script)).toContain("LPUSH");
     expect(String(script)).toContain("LTRIM");

@@ -116,6 +116,7 @@ import ImportPanel from "@/components/admin/import-panel";
 import { downloadJson, useBundleImport } from "@/components/admin/use-bundle-import";
 import { NETWORK_ERROR, parseJson } from "@/components/admin/fetch";
 import AdminClassicStories from "@/components/admin-classic-stories";
+import { type StoryList, storyListAfterRead } from "@/components/admin-classic-stories-model";
 import ChallengeFrame from "@/components/admin/challenge-frame";
 import { useCategoryEditor } from "@/components/admin/use-category-editor";
 import { useAdminResource } from "@/components/admin/use-admin-resource";
@@ -197,11 +198,11 @@ export default function AdminClassicControls({
   // first paint; the hook's mount-time GET replaces them in the browser
   // (never under `renderToStaticMarkup`).
   // The story list (#463) rides the same GET as the board: every read of it
-  // (mount, Retry, an import's refresh) hands the stories over here, and the
-  // bump remounts the story editor on the fresh list rather than leaving a
-  // stale draft on screen.
-  const [stories, setStories] = useState<Story[]>(initialStories);
-  const [storiesRev, setStoriesRev] = useState(0);
+  // (mount, a category rename, an import's refresh) hands the stories over
+  // here. When the stored stories changed, a new `rev` remounts the editor on
+  // the fresh list rather than leaving a stale draft on screen; when they did
+  // not, an unsaved draft stays.
+  const [{ stories, rev: storiesRev }, setStoryList] = useState<StoryList>({ stories: initialStories, rev: 0 });
   // #186: attachment metadata, for the Export button — same GET, same capture.
   const [attachmentMetaById, setAttachmentMetaById] = useState<Record<string, AttachmentMeta[]>>({});
   // #595: how many teams and players solved each challenge — same GET.
@@ -222,17 +223,17 @@ export default function AdminClassicControls({
   // The clock the status chips read, taken once per mount: a chip is a
   // statement about the stored state, not a live countdown.
   const [nowMs] = useState(() => Date.now());
-  function takeStories(next: Story[]) {
-    setStories(next);
-    setStoriesRev((n) => n + 1);
-  }
 
   const resource = useAdminResource<AdminChallenge, Challenge, ChallengeEditor, ChallengePayload>({
     endpoint: "/api/admin/classic",
     describeError: describeClassicError,
     rows: CHALLENGE_ROWS,
     parseList: (data) => {
-      if (Array.isArray(data.stories)) takeStories(data.stories as Story[]);
+      const rows = Array.isArray(data.challenges) ? (data.challenges as AdminChallenge[]) : [];
+      if (Array.isArray(data.stories)) {
+        const read = data.stories as Story[];
+        setStoryList((prev) => storyListAfterRead(prev, read, rows.map((row) => row.challenge.id)));
+      }
       if (data.attachments && typeof data.attachments === "object") {
         setAttachmentMetaById(data.attachments as Record<string, AttachmentMeta[]>);
       }
@@ -242,7 +243,7 @@ export default function AdminClassicControls({
         setHintPurchases({ known: true, byId: data.hintPurchases as Record<string, ClassicHintPurchaseSummary> });
       }
       return {
-        rows: Array.isArray(data.challenges) ? (data.challenges as AdminChallenge[]) : [],
+        rows,
         categories: Array.isArray(data.categories) ? (data.categories as string[]) : [],
       };
     },
@@ -435,7 +436,7 @@ export default function AdminClassicControls({
               loading={!resource.loaded}
               challenges={challenges.map((row) => ({ id: row.challenge.id, title: row.challenge.title }))}
               stories={stories}
-              onSaved={takeStories}
+              onSaved={(saved) => setStoryList((prev) => ({ stories: saved, rev: prev.rev + 1 }))}
             />
           }
           afterPanel={

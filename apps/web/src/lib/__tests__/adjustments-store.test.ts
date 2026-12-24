@@ -4,7 +4,11 @@
 // atomic script.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ upstashEval: vi.fn(), upstashPipeline: vi.fn(), logActivity: vi.fn(async () => {}) }));
+const m = vi.hoisted(() => ({
+  upstashEval: vi.fn(),
+  upstashPipeline: vi.fn(),
+  logActivity: vi.fn(async (_type: string, _actor: { id: string; name: string }, _detail?: string) => {}),
+}));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/upstash", () => ({ upstashEval: m.upstashEval, upstashPipeline: m.upstashPipeline }));
 vi.mock("@/lib/admin-store", () => ({ ADMIN_AUDIT_KEY: "ctf:admin:audit", AUDIT_CAP: 500 }));
@@ -38,12 +42,13 @@ describe("addAdjustment", () => {
     expect(script).toContain("LPUSH");
     expect(keys).toEqual([ADJUSTMENTS_KEY, "ctf:team:red-team", "ctf:admin:audit"]);
     expect(JSON.parse(String(args[1]))).toMatchObject({ id: adj.id, points: -10 });
-    expect(JSON.parse(String(args[2]))).toMatchObject({ action: "adjustment:add", by: ADMIN.id, name: "admin", slug: "red-team", points: -10 });
+    expect(JSON.parse(String(args[2]))).toMatchObject({ action: "adjustment:add", by: ADMIN.id, name: "admin", slug: "red-team", points: -10, reason: "late flag sharing" });
     expect(m.logActivity).toHaveBeenCalledExactlyOnceWith(
       "adjustment",
       { id: ADMIN.id, name: "admin" },
-      "added −10 red-team · late flag sharing",
+      "added −10 red-team",
     );
+    expect(String(m.logActivity.mock.calls[0][2])).not.toContain("late flag sharing");
   });
 
   it.each([
@@ -79,8 +84,9 @@ describe("removeAdjustment", () => {
     expect(m.logActivity).toHaveBeenCalledExactlyOnceWith(
       "adjustment",
       { id: ADMIN.id, name: "admin" },
-      "removed −10 red · r",
+      "removed −10 red",
     );
+    expect(String(m.logActivity.mock.calls[0][2])).not.toContain(" · ");
   });
 
   it("answers the removed row", async () => {

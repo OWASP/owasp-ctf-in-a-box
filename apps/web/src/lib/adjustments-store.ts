@@ -25,12 +25,13 @@ export const ADJUSTMENT_REASON_MAX = 200;
 
 export type Adjustment = { id: string; slug: string; points: number; reason: string; by: string; at: string };
 
-/** The activity-log detail for one adjustment change. The reason is the
- *  organizer's own text, already shown on Support; it is not a contestant
- *  answer. Add and remove share the `adjustment` type so one chip shows both. */
-export function adjustmentActivityDetail(verb: "added" | "removed", row: Pick<Adjustment, "slug" | "points" | "reason">): string {
+/** The activity-log detail for one adjustment change: verb, signed points
+ *  and team slug. The reason stays on the ledger and the audit line;
+ *  `ctf:activity:log` details hold ids, slugs and numbers only. Add and
+ *  remove share the `adjustment` type so one chip shows both. */
+export function adjustmentActivityDetail(verb: "added" | "removed", row: Pick<Adjustment, "slug" | "points">): string {
   const points = `${row.points > 0 ? "+" : "−"}${Math.abs(row.points)}`;
-  return `${verb} ${points} ${row.slug} · ${row.reason}`;
+  return `${verb} ${points} ${row.slug}`;
 }
 
 export class AdjustmentValidationError extends Error {

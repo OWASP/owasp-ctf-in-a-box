@@ -126,11 +126,11 @@ function parseSearch(text: string): { field: Field; needle: string }[] {
 }
 
 /** The team an adjustment detail names. A normal row is
- *  `added|removed ±N slug · reason`; the reason is the organizer's own
- *  text, so `team:` must not match it. A removal whose stored row did not
- *  parse is logged as `removed <id>`, which has no slug. */
+ *  `added|removed ±N slug`. Older rows may still carry ` · reason` after
+ *  the slug; `team:` matches the slug only. A removal whose stored row did
+ *  not parse is logged as `removed <id>`, which has no slug. */
 function adjustmentSlug(detail: string | undefined): string | undefined {
-  const match = /^(?:added|removed) [+−]\d+ (\S+) · /.exec(detail ?? "");
+  const match = /^(?:added|removed) [+−]\d+ (\S+)(?: · .*)?$/.exec(detail ?? "");
   const slug = match?.[1];
   return slug && isTeamSlug(slug) ? slug : undefined;
 }
@@ -382,8 +382,7 @@ export default function AdminActivityTab({
       {!entries && !error && (
         <p className="text-sm text-muted">
           Sign-ins, solves, team changes, and score adjustments, newest first. Entries name the
-          challenge, question, or team involved — never a flag or an answer. A score adjustment also
-          carries the organizer&apos;s reason, which must not contain a flag, an answer, or hint text.
+          challenge, question, or team involved — never a flag or an answer.
         </p>
       )}
 

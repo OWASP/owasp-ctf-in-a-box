@@ -30,7 +30,7 @@ describe("AdminActivityTab initial view", () => {
     const html = renderToStaticMarkup(<AdminActivityTab />);
     expect(html).toContain("Load activity");
     expect(html).toMatch(/never a flag or an answer/i);
-    expect(html).toContain("score adjustment also carries");
+    expect(html).not.toContain("organizer");
     expect(html).not.toContain("<table");
   });
 
@@ -181,19 +181,19 @@ describe("filterEntries", () => {
 
   it("shows an added and a removed adjustment under the one chip, and team: finds the slug", () => {
     const adjustments: ActivityEntry[] = [
-      { at: "2026-08-24T19:00:00.000Z", type: "adjustment", userId: "admin", name: "admin", detail: "added −10 red-team · late flag" },
-      { at: "2026-08-24T19:01:00.000Z", type: "adjustment", userId: "admin", name: "admin", detail: "removed −10 red-team · late flag" },
+      { at: "2026-08-24T19:00:00.000Z", type: "adjustment", userId: "admin", name: "admin", detail: "added −10 red-team" },
+      { at: "2026-08-24T19:01:00.000Z", type: "adjustment", userId: "admin", name: "admin", detail: "removed −10 red-team" },
       { at: "2026-08-24T19:02:00.000Z", type: "login", userId: "octocat", name: "octocat" },
     ];
     const shown = filterEntries(adjustments, { type: "adjustment", text: "", zone: "UTC" });
     expect(shown.map((e) => e.detail)).toEqual([
-      "added −10 red-team · late flag",
-      "removed −10 red-team · late flag",
+      "added −10 red-team",
+      "removed −10 red-team",
     ]);
     expect(filterEntries(adjustments, { type: null, text: "team:red-team", zone: "UTC" })).toEqual(adjustments.slice(0, 2));
   });
 
-  it("does not match team: against an adjustment reason that names another team", () => {
+  it("does not match team: against an older adjustment reason that names another team", () => {
     const row: ActivityEntry = {
       at: "2026-08-24T19:00:00.000Z",
       type: "adjustment",
@@ -214,7 +214,7 @@ describe("filterEntries", () => {
       detail: "removed a1",
     };
     expect(filterEntries([row], { type: null, text: "team:a1", zone: "UTC" })).toEqual([]);
-    const named: ActivityEntry = { ...row, detail: "removed −10 a1 · late flag" };
+    const named: ActivityEntry = { ...row, detail: "removed −10 a1" };
     expect(filterEntries([named], { type: null, text: "team:a1", zone: "UTC" })).toEqual([named]);
   });
 

@@ -905,12 +905,9 @@ readable and writable while the stack is running, without a restart:
   `activity-log.ts`: the writer **fails open** — it sits inside sign-in and
   submission paths, and a lost log line must never fail the action it
   describes — and the `detail` field carries **ids and slugs only, never
-  flags, answers, or hint text**. An adjustment row is the exception on
-  purpose: its detail also carries the organizer's reason, which Support
-  already shows, and the audit line remains the fail-closed record of the
-  change. That reason is free text, so it must not contain a flag, an answer,
-  or hint text; Activity shows it, and that page should be checked before it
-  is screen-shared. Wiped by the master reset alongside the
+  flags, answers, or hint text**. An adjustment row names the verb, the
+  signed points and the team slug; the organizer's reason stays on the
+  Support ledger and the audit line. Wiped by the master reset alongside the
   other progress keys; distinct from `ctf:admin:audit`, which records what
   *organizers* changed.
 

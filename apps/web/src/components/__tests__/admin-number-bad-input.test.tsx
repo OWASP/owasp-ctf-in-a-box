@@ -1,44 +1,103 @@
-// @vitest-environment happy-dom
 // A number input reports text it can't read (`12-`) as an empty `value`, the
 // same as an emptied field, and only `validity.badInput` tells them apart.
 // Emptying a setting resets it, so every field has to pass the difference on.
-// happy-dom has no typed text behind an input, so `badInput` is set by hand.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import type { ReactElement } from "react";
+// The handlers are called directly with a stand-in input: a static render
+// fires no events, and there is no browser harness in this repo.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+type FieldProps = { id: string; onBlur: (raw: string) => void };
+const rendered = vi.hoisted(() => new Map<string, FieldProps>());
+vi.mock("@/components/admin-number-field", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/admin-number-field")>()),
+  default: (props: FieldProps) => {
+    rendered.set(props.id, props);
+    return null;
+  },
+}));
 
 import AdminEventTab, { type AdminEventTabProps } from "@/app/(site)/admin/admin-event-tab";
 import AdminHintsTab from "@/app/(site)/admin/admin-hints-tab";
 import AdminSecureDevTab from "@/app/(site)/admin/admin-secure-dev-tab";
-import AdminClassicControls, { ChallengeForm, editorFromChallenge } from "@/components/admin-classic-controls";
-import { parseNumberCommit } from "@/components/admin-number-field";
+import { clearRejected } from "@/app/(site)/admin/use-admin-settings";
+import AdminClassicControls from "@/components/admin-classic-controls";
+import { HintLadderField } from "@/components/admin-classic-form";
+import { parseNumberCommit, typedNumber } from "@/components/admin-number-field";
 import AdminQuizControls from "@/components/admin-quiz-controls";
 import type { AdminSettings } from "@/lib/admin-store";
 
-const settings = {
-  signInProviders: { github: true },
-  moduleOverrides: {},
-  enabledModuleIds: null,
-  eventIdentity: {},
-  secureDevTargets: null,
-} as unknown as AdminSettings;
-
 const noop = () => {};
-const shell = { settings, pending: false, applyField: async () => true, statusOf: () => ({ state: "idle" }) as const };
+const typed = (value: string, badInput: boolean) => ({ value, validity: { badInput } });
 
-function setTyped(input: HTMLInputElement, value: string, badInput: boolean) {
-  Object.defineProperty(input, "validity", { configurable: true, value: { badInput } });
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+/** The props of the one number input in a rendered element tree. */
+function numberInputProps(node: ReactNode): Record<string, (e: unknown) => void> {
+  const found: ReactElement<Record<string, unknown>>[] = [];
+  const walk = (n: ReactNode) =>
+    Children.forEach(n, (child) => {
+      if (!isValidElement<Record<string, unknown>>(child)) return;
+      if (child.type === "input" && child.props.type === "number") found.push(child);
+      walk(child.props.children as ReactNode);
+    });
+  walk(node);
+  expect(found).toHaveLength(1);
+  return found[0].props as Record<string, (e: unknown) => void>;
 }
 
-beforeEach(() => {
-  vi.stubGlobal("fetch", vi.fn(() => new Promise(noop)));
-});
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
+describe("typedNumber", () => {
+  it("tells unreadable text from an emptied field", () => {
+    expect(parseNumberCommit(typedNumber(typed("", true)), 25)).toEqual({
+      kind: "snapback",
+      message: "Whole numbers only — kept 25.",
+    });
+    expect(parseNumberCommit(typedNumber(typed("", false)), 25)).toEqual({ kind: "post", value: null });
+    expect(typedNumber(typed("40", false))).toBe("40");
+  });
 });
 
+describe("AdminNumberField's blur", () => {
+  it("clears unreadable text off the screen and hands on that it was unreadable", async () => {
+    const { default: AdminNumberField } = await vi.importActual<typeof import("@/components/admin-number-field")>(
+      "@/components/admin-number-field",
+    );
+    const onBlur = vi.fn();
+    const input = numberInputProps(
+      AdminNumberField({
+        id: "hint-cost",
+        label: "Hint cost",
+        value: "",
+        placeholder: "10",
+        disabled: false,
+        status: { state: "idle" },
+        onChange: noop,
+        onBlur,
+      }),
+    );
+
+    const unreadable = typed("12-", true);
+    input.onBlur({ currentTarget: unreadable });
+    expect(unreadable.value).toBe("");
+    expect(parseNumberCommit(onBlur.mock.lastCall![0], 25).kind).toBe("snapback");
+
+    const number = typed("40", false);
+    input.onBlur({ currentTarget: number });
+    expect(number.value).toBe("40");
+    expect(onBlur).toHaveBeenLastCalledWith("40");
+  });
+});
+
+const shell = {
+  settings: {
+    signInProviders: { github: true },
+    moduleOverrides: {},
+    enabledModuleIds: null,
+    eventIdentity: {},
+    secureDevTargets: null,
+  } as unknown as AdminSettings,
+  pending: false,
+  applyField: async () => true,
+  statusOf: () => ({ state: "idle" }) as const,
+};
 type Commit = (key: string, raw: string) => void;
 const hints = (commitNumber: Commit) => (
   <AdminHintsTab
@@ -62,116 +121,94 @@ const quiz = (commitNumber: Commit) => (
     setQuizRetryAfterInput={noop}
   />
 );
-const FIELDS: [key: string, id: string, panel: (commitNumber: Commit) => ReactElement][] = [
-  ["hintCost", "hint-cost", hints],
-  ["hintsMinSolves", "hints-min-solves", hints],
-  ["hintsUnlockAfterMin", "hints-unlock-after-min", hints],
-  ["quizMaxAttempts", "quiz-max-attempts", quiz],
-  ["quizRetryAfterMin", "quiz-retry-after-min", quiz],
-  [
-    "classicCooldownSec",
-    "classic-cooldown-sec",
-    (commitNumber) => (
-      <AdminClassicControls
-        pending={false}
-        commitNumber={commitNumber}
-        classicCooldownSecInput=""
-        setClassicCooldownSecInput={noop}
-      />
-    ),
-  ],
-  [
-    "scoreCooldownMin",
-    "score-cooldown-min",
-    (commitNumber) => (
-      <AdminSecureDevTab
-        {...shell}
-        apply={async () => true}
-        commitNumber={commitNumber}
-        cooldownInput=""
-        setCooldownInput={noop}
-      />
-    ),
-  ],
-  [
-    "teamMaxMembers",
-    "team-max-members",
-    (commitNumber) => (
-      <AdminEventTab
-        {...({
-          ...shell,
-          resetInfo: null,
-          eventName: "Fixture CTF",
-          configuredSignInProviders: [],
-          setConfirm: noop,
-          doReset: noop,
-          doSeed: noop,
-          doClearDemo: noop,
-          doDeleteAllAccounts: noop,
-          teamMaxMembersInput: "",
-          setTeamMaxMembersInput: noop,
-          commitNumber,
-          moduleChoices: [],
-          liveModuleIds: [],
-          nowMs: 0,
-        } as unknown as AdminEventTabProps)}
-      />
-    ),
-  ],
-];
+const classic = (commitNumber: Commit) => (
+  <AdminClassicControls
+    pending={false}
+    commitNumber={commitNumber}
+    classicCooldownSecInput=""
+    setClassicCooldownSecInput={noop}
+  />
+);
+const secureDev = (commitNumber: Commit) => (
+  <AdminSecureDevTab
+    {...shell}
+    apply={async () => true}
+    commitNumber={commitNumber}
+    cooldownInput=""
+    setCooldownInput={noop}
+  />
+);
+const event = (commitNumber: Commit) => (
+  <AdminEventTab
+    {...({
+      ...shell,
+      resetInfo: null,
+      eventName: "Fixture CTF",
+      configuredSignInProviders: [],
+      setConfirm: noop,
+      doReset: noop,
+      doSeed: noop,
+      doClearDemo: noop,
+      doDeleteAllAccounts: noop,
+      teamMaxMembersInput: "",
+      setTeamMaxMembersInput: noop,
+      commitNumber,
+      moduleChoices: [],
+      liveModuleIds: [],
+      nowMs: 0,
+    } as unknown as AdminEventTabProps)}
+  />
+);
 
 describe("a numeric setting", () => {
-  it.each(FIELDS)("%s keeps its stored value on unreadable text, and resets only when emptied", (key, id, panel) => {
+  beforeEach(() => rendered.clear());
+
+  it.each([
+    ["hintCost", "hint-cost", hints],
+    ["hintsMinSolves", "hints-min-solves", hints],
+    ["hintsUnlockAfterMin", "hints-unlock-after-min", hints],
+    ["quizMaxAttempts", "quiz-max-attempts", quiz],
+    ["quizRetryAfterMin", "quiz-retry-after-min", quiz],
+    ["classicCooldownSec", "classic-cooldown-sec", classic],
+    ["scoreCooldownMin", "score-cooldown-min", secureDev],
+    ["teamMaxMembers", "team-max-members", event],
+  ])("%s commits what the field hands it, not its draft", (key, id, panel) => {
     const commitNumber = vi.fn<Commit>();
-    const { container } = render(panel(commitNumber));
-    const input = container.querySelector<HTMLInputElement>(`#${id}`)!;
+    renderToStaticMarkup(panel(commitNumber));
+    rendered.get(id)!.onBlur("from the field");
+    expect(commitNumber.mock.calls.map((call) => call.slice(0, 2))).toEqual([[key, "from the field"]]);
+  });
+});
 
-    setTyped(input, "12", true);
-    fireEvent.blur(input);
-    expect(input.value).toBe("");
-    setTyped(input, "", false);
-    fireEvent.blur(input);
+describe("clearRejected", () => {
+  const saving = { state: "pending" } as const;
+  const refused = { state: "rejected", message: "Whole numbers only — kept 25." } as const;
 
-    expect(commitNumber.mock.calls.map((call) => call[0])).toEqual([key, key]);
-    const [unreadable, emptied] = commitNumber.mock.calls.map((call) => parseNumberCommit(call[1], 25));
-    expect(unreadable).toEqual({ kind: "snapback", message: "Whole numbers only — kept 25." });
-    expect(emptied).toEqual({ kind: "post", value: null });
+  it("drops a refusal once the field is left unchanged, and nothing else", () => {
+    expect(clearRejected({ hintCost: refused, quizMaxAttempts: refused }, "hintCost")).toEqual({
+      hintCost: { state: "idle" },
+      quizMaxAttempts: refused,
+    });
+    expect(clearRejected({ hintCost: saving }, "hintCost")).toEqual({ hintCost: saving });
   });
 });
 
 describe("a hint's price in the challenge form", () => {
-  const row = {
-    challenge: { id: "c1", title: "One", category: "Web", description: "", points: 100, order: 1 },
-    flag: "flag{x}",
-    hints: [{ text: "look here", cost: null }],
-  } as unknown as Parameters<typeof editorFromChallenge>[0];
-
-  it.each(["change", "input"] as const)("marks unreadable text on %s, and clears the mark once it is readable", (event) => {
+  // React skips onChange while `value` stays "", which is what typing "-"
+  // into a blank price does, so onInput has to report it too.
+  it.each(["onChange", "onInput"])("marks unreadable text on %s, and drops the mark once it is readable", (handler) => {
     const onChange = vi.fn();
-    const { getByLabelText } = render(
-      <ChallengeForm
-        editor={editorFromChallenge(row)}
-        categories={["Web"]}
-        pending={false}
-        error={null}
-        flagRevealed={false}
-        setFlagRevealed={noop}
-        onChange={onChange}
-        onCancel={noop}
-        onSubmit={noop}
-      />,
+    const input = numberInputProps(
+      HintLadderField({
+        hints: [{ id: "h", text: "look here", cost: "", costUnreadable: true }],
+        disabled: false,
+        warning: null,
+        onChange,
+      }),
     );
-    const input = getByLabelText(/^Hint 1 price/) as HTMLInputElement;
-
-    // "-" over a blank price leaves `value` at "", which React's onChange
-    // never reports; only the input event does.
-    setTyped(input, event === "change" ? "6" : "", true);
-    fireEvent.input(input);
-    expect(onChange.mock.lastCall![0].hints[0].costUnreadable).toBe(true);
-
-    setTyped(input, "60", false);
-    fireEvent.input(input);
-    expect(onChange.mock.lastCall![0].hints[0]).toMatchObject({ cost: "60" });
-    expect(onChange.mock.lastCall![0].hints[0].costUnreadable).toBeUndefined();
+    input[handler]({ currentTarget: typed("", true) });
+    expect(onChange.mock.lastCall![0][0]).toMatchObject({ cost: "", costUnreadable: true });
+    input[handler]({ currentTarget: typed("60", false) });
+    expect(onChange.mock.lastCall![0][0]).toEqual({ id: "h", text: "look here", cost: "60", costUnreadable: undefined });
   });
 });

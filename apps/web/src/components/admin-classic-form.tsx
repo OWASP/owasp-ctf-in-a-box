@@ -41,8 +41,9 @@ import {
 
 /** The ordered ladder editor. One row per rung, in purchase order;
  *  blank price means the event-wide hintCost. Reordering is explicit
- *  up/down buttons rather than drag so keyboard users get the same control. */
-function HintLadderField({
+ *  up/down buttons rather than drag so keyboard users get the same control.
+ *  Exported for direct testing. */
+export function HintLadderField({
   hints,
   disabled,
   warning,

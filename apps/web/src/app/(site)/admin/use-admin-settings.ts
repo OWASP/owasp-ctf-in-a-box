@@ -37,6 +37,13 @@ async function postSettings(patch: Record<string, unknown>): Promise<{ settings?
   return { settings: data.settings };
 }
 
+/** The field statuses after a blur that changed nothing. A refusal still
+ *  showing is about text that has since been put back, so it goes; "Saving…"
+ *  and "Saved" describe a real write and stay. Exported for direct testing. */
+export function clearRejected(statuses: Record<string, FieldStatus>, key: string): Record<string, FieldStatus> {
+  return statuses[key]?.state === "rejected" ? { ...statuses, [key]: { state: "idle" } } : statuses;
+}
+
 /** After a settings write: the name the Event tab's master-reset
  *  confirmation should ask for. Unchanged unless the just-saved patch
  *  touched `eventName` — in which case this reads the STORED value back off
@@ -246,7 +253,10 @@ export function useAdminSettingsDrafts({
   const commitNumber: CommitNumber = (key, raw, reset, label) => {
     const current = settings[key];
     const decision = parseNumberCommit(raw, current);
-    if (decision.kind === "noop") return;
+    if (decision.kind === "noop") {
+      setFieldStatus((prev) => clearRejected(prev, key));
+      return;
+    }
     if (decision.kind === "snapback") {
       reset(current === null ? "" : String(current));
       setStatus(key, { state: "rejected", message: decision.message });

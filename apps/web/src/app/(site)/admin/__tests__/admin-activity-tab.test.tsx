@@ -203,6 +203,9 @@ describe("filterEntries", () => {
     };
     expect(filterEntries([row], { type: null, text: "team:blue-team", zone: "UTC" })).toEqual([]);
     expect(filterEntries([row], { type: null, text: "team:red-team", zone: "UTC" })).toEqual([row]);
+    const wrapped: ActivityEntry = { ...row, detail: "added −10 red-team · penalty for\nblue-team" };
+    expect(filterEntries([wrapped], { type: null, text: "team:red-team", zone: "UTC" })).toEqual([wrapped]);
+    expect(filterEntries([wrapped], { type: null, text: "team:blue-team", zone: "UTC" })).toEqual([]);
   });
 
   it("does not treat a removal that names only the row id as a team slug", () => {

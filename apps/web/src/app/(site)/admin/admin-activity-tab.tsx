@@ -130,7 +130,7 @@ function parseSearch(text: string): { field: Field; needle: string }[] {
  *  the slug; `team:` matches the slug only. A removal whose stored row did
  *  not parse is logged as `removed <id>`, which has no slug. */
 function adjustmentSlug(detail: string | undefined): string | undefined {
-  const match = /^(?:added|removed) [+−]\d+ (\S+)(?: · .*)?$/.exec(detail ?? "");
+  const match = /^(?:added|removed) [+−]\d+ (\S+)(?: · [\s\S]*)?$/.exec(detail ?? "");
   const slug = match?.[1];
   return slug && isTeamSlug(slug) ? slug : undefined;
 }

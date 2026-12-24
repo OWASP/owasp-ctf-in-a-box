@@ -92,7 +92,7 @@ vi.mock("@/lib/auth", () => ({ auth: { $context: Promise.resolve({ internalAdapt
 
 // renameUser reads the old username and writes the new one through the
 // username store (the auth adapter), which these suites do not stand up.
-const nameDeps = vi.hoisted(() => ({ renameUsername: vi.fn(), currentUsername: vi.fn() }));
+const nameDeps = vi.hoisted(() => ({ renameUsername: vi.fn(), currentUsername: vi.fn(), hasPassword: vi.fn() }));
 vi.mock("@/lib/username-store", () => nameDeps);
 
 import {
@@ -234,6 +234,8 @@ beforeEach(() => {
     authRow = false;
   });
   playerDeps.getPlayerProfiles.mockImplementation(async (ids: string[]) => new Map(ids.map((id) => [id, profile(id, "octocat")])));
+  nameDeps.currentUsername.mockResolvedValue(null);
+  nameDeps.hasPassword.mockResolvedValue(false);
 });
 
 describe("resetUserProgress brackets its writes as score-lowering (#553)", () => {
@@ -1424,6 +1426,28 @@ describe("lookupUser — github", () => {
     mocks.upstashPipeline.mockResolvedValueOnce(replies(userHmget(null), [], [], null, null, [], [], null, null, 0, null));
     mockNoSecureDevKeys();
     expect((await lookupUser(id)).github).toBeNull();
+  });
+
+  it("still answers the card when the unlink sign-in reads fail", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce(
+      replies(userHmget(null), [], [], null, null, [], [], null, null, 0, null),
+    );
+    mockNoSecureDevKeys();
+    nameDeps.currentUsername.mockRejectedValueOnce(new Error("auth down"));
+    const detail = await lookupUser(OCTO);
+    expect(detail.name).toBe("octocat");
+    expect(detail.hasUsername).toBeNull();
+    expect(detail.hasPassword).toBeNull();
+
+    mocks.upstashPipeline.mockResolvedValueOnce(
+      replies(userHmget(null), [], [], null, null, [], [], null, null, 0, null),
+    );
+    mockNoSecureDevKeys();
+    nameDeps.hasPassword.mockRejectedValueOnce(new Error("auth down"));
+    const again = await lookupUser(OCTO);
+    expect(again.name).toBe("octocat");
+    expect(again.hasUsername).toBeNull();
+    expect(again.hasPassword).toBeNull();
   });
 });
 

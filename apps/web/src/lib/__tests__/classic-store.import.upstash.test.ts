@@ -227,6 +227,43 @@ describe.skipIf(!liveConfigured)("Classic bundle category union against real Red
     expect(hint).toBe("Legacy hint");
   });
 
+  it("clears existing hints when imported challenges have no hint", async () => {
+    const id = "hint-clear-test";
+
+    await commands([
+      ["HSET", CLASSIC_HINTS_KEY, id, "Old secret hint"],
+    ]);
+
+    const incoming = parsed({
+      version: 2,
+      categories: ["Imported"],
+      challenges: [{
+        id,
+        title: "Imported challenge",
+        category: "Imported",
+        description: "No hint",
+        points: 25,
+        order: 0,
+        flag: "Flag{Imported}",
+      }],
+    });
+
+    await expect(importBundle(incoming)).resolves.toMatchObject({
+      created: 1,
+      updated: 0,
+    });
+
+    const [hint, challengeRecord, flag] = await commands([
+      ["HGET", CLASSIC_HINTS_KEY, id],
+      ["HGET", CLASSIC_CHALLENGES_KEY, id],
+      ["HGET", CLASSIC_FLAG_KEY, id],
+    ]);
+
+    expect(hint).toBeNull();
+    expect(challengeRecord).not.toBeNull();
+    expect(flag).toBe("Flag{Imported}");
+  });
+
   it("preflights a wrong-type attachment index before writing any imported data", async () => {
     await commands([["SET", ATTACHMENTS_INDEX_KEY, "wrong-type"]]);
 

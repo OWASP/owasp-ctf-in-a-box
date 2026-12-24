@@ -74,7 +74,7 @@ export default function AdminSecureDevTab({
         disabled={pending}
         status={statusOf("scoreCooldownMin")}
         onChange={setCooldownInput}
-        onBlur={() => commitNumber("scoreCooldownMin", cooldownInput, setCooldownInput, COOLDOWN_LABEL)}
+        onBlur={(raw) => commitNumber("scoreCooldownMin", raw, setCooldownInput, COOLDOWN_LABEL)}
       />
       <AdminHeldScores />
     </>

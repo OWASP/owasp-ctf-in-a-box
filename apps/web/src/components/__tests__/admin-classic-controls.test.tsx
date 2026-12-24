@@ -751,6 +751,12 @@ describe("isDraftValid", () => {
     expect(isDraftValid({ ...base, points: String(CLASSIC_POINTS_MAX + 1) }, categories)).toBe(false);
   });
 
+  it("rejects a hint price the browser can't read, but accepts a blank one", () => {
+    const hint = { id: "h", text: "look here", cost: "" };
+    expect(isDraftValid({ ...base, hints: [hint] }, categories)).toBe(true);
+    expect(isDraftValid({ ...base, hints: [{ ...hint, costUnreadable: true }] }, categories)).toBe(false);
+  });
+
   it("accepts points at the maximum", () => {
     expect(isDraftValid({ ...base, points: String(CLASSIC_POINTS_MAX) }, categories)).toBe(true);
   });

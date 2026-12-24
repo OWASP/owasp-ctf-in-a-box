@@ -62,6 +62,8 @@ function HintLadderField({
     [next[index], next[to]] = [next[to], next[index]];
     onChange(next);
   };
+  const setCost = (index: number, input: HTMLInputElement) =>
+    replace(index, { cost: input.value, costUnreadable: input.validity.badInput || undefined });
   return (
     <div className="flex flex-col gap-2">
       <span className="text-sm text-muted">
@@ -124,7 +126,10 @@ function HintLadderField({
               disabled={disabled}
               placeholder="Event default"
               aria-label={`Hint ${i + 1} price (blank uses the event default)`}
-              onChange={(e) => replace(i, { cost: e.target.value })}
+              onChange={(e) => setCost(i, e.currentTarget)}
+              // React skips onChange while `value` stays "", which is what
+              // typing "-" into a blank price does.
+              onInput={(e) => setCost(i, e.currentTarget)}
               className={`${INPUT_CLASS} w-32`}
             />
             <span>blank = event default</span>

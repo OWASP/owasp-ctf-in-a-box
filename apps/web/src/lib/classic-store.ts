@@ -768,7 +768,7 @@ for _, challenge in ipairs(payload.challenges) do
   redis.call('HSET', KEYS[2], challenge.id, challenge.flag)
   redis.call('HSET', KEYS[3], challenge.id, challenge.flagNorm)
 
-  if challenge.hint then
+  if type(challenge.hint) == 'string' then
     redis.call('HSET', KEYS[4], challenge.id, challenge.hint)
   else
     redis.call('HDEL', KEYS[4], challenge.id)

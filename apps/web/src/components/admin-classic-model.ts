@@ -130,8 +130,10 @@ export type ChallengeDraft = {
   caseSensitive: boolean;
   /** Ordered paid-hint ladder. An empty list clears every hint; a blank
    *  price means the event-wide hintCost. `id` is a client-only row identity:
-   *  React keys must survive reorder/removal or focus and edits jump rows. */
-  hints: { id: string; text: string; cost: string }[];
+   *  React keys must survive reorder/removal or focus and edits jump rows.
+   *  `costUnreadable` marks a price the browser can't read as a number: its
+   *  `cost` is "", like a blank one, but it must not save as the default. */
+  hints: { id: string; text: string; cost: string; costUnreadable?: boolean }[];
   /** "Visible to contestants". Off keeps the challenge out of every
    *  contestant payload until it is switched back on, or until `releaseAt`. */
   enabled: boolean;
@@ -255,6 +257,7 @@ export function isDraftValid(d: ChallengeDraft, categories: readonly string[]): 
   if (d.hints.length > HINT_LEVELS_MAX) return false;
   for (const hint of d.hints) {
     if (!hint.text.trim() || hint.text.length > CLASSIC_HINT_MAX) return false;
+    if (hint.costUnreadable) return false;
     if (hint.cost.trim() === "") continue;
     const cost = Number(hint.cost);
     if (!Number.isInteger(cost) || cost < 0 || cost > HINT_COST_MAX) return false;

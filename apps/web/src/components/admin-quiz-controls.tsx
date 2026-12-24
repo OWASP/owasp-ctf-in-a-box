@@ -208,7 +208,7 @@ export default function AdminQuizControls({
         disabled={pending}
         status={statusOf("quizMaxAttempts")}
         onChange={setQuizMaxAttemptsInput}
-        onBlur={() => commitNumber("quizMaxAttempts", quizMaxAttemptsInput, setQuizMaxAttemptsInput, "Max attempts")}
+        onBlur={(raw) => commitNumber("quizMaxAttempts", raw, setQuizMaxAttemptsInput, "Max attempts")}
       />
 
       <AdminNumberField
@@ -220,7 +220,7 @@ export default function AdminQuizControls({
         disabled={pending}
         status={statusOf("quizRetryAfterMin")}
         onChange={setQuizRetryAfterInput}
-        onBlur={() => commitNumber("quizRetryAfterMin", quizRetryAfterInput, setQuizRetryAfterInput, "Retry after (min)")}
+        onBlur={(raw) => commitNumber("quizRetryAfterMin", raw, setQuizRetryAfterInput, "Retry after (min)")}
       />
     </>
   );

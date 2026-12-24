@@ -81,6 +81,20 @@ export function pruneSteps(stories: readonly Story[], existing: ReadonlySet<stri
   return stories.map((st) => ({ ...st, steps: st.steps.filter((step) => existing.has(step)) }));
 }
 
+/** The stored list as the panel last saw it. `rev` keys the story editor, so
+ *  a bump remounts it on `stories` and drops any unsaved draft. */
+export type StoryList = { stories: Story[]; rev: number };
+
+/** The list after a re-read of the board. The panel re-reads for reasons that
+ *  leave stories alone (a category rename, a failed reorder), so `rev` moves
+ *  only when the stored stories changed. A step dropped because its challenge
+ *  was deleted is not a change: the editor already prunes it. */
+export function storyListAfterRead(prev: StoryList, read: readonly Story[], challengeIds: readonly string[]): StoryList {
+  const content = (stories: readonly Story[]) => JSON.stringify(stories.map((st) => [st.id, st.title, st.intro, st.steps]));
+  const same = content(pruneSteps(prev.stories, new Set(challengeIds))) === content(read);
+  return { stories: [...read], rev: same ? prev.rev : prev.rev + 1 };
+}
+
 /** The challenge ids no story holds, in `ids` order — the "Add step" options. */
 export function freeChallengeIds(stories: readonly Story[], ids: readonly string[]): string[] {
   const held = new Set(stories.flatMap((st) => st.steps));

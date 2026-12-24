@@ -13,6 +13,7 @@ import {
   renameStory,
   setIntro,
   storyIdFor,
+  storyListAfterRead,
 } from "@/components/admin-classic-stories-model";
 import type { Story } from "@/lib/story-lock";
 
@@ -85,5 +86,33 @@ describe("pruneSteps / freeChallengeIds", () => {
   });
   it("lists the challenges no story holds, in the order given", () => {
     expect(freeChallengeIds([s("op", ["b"])], ["a", "b", "c"])).toEqual(["a", "c"]);
+  });
+});
+
+// `rev` is the story editor's key: a bump remounts it on the stored list and
+// drops an unsaved draft, so a read that brings nothing new must not bump it.
+describe("storyListAfterRead", () => {
+  const op = s("op", ["a", "b"]);
+  const prev = { stories: [op, s("side")], rev: 3 };
+
+  it("keeps the revision when the stored stories are the same", () => {
+    const read = [s("op", ["a", "b"]), s("side")];
+    expect(storyListAfterRead(prev, read, ["a", "b", "c"])).toEqual({ stories: read, rev: 3 });
+  });
+
+  it("keeps it when the only difference is a step whose challenge was deleted", () => {
+    const read = [s("op", ["a"]), s("side")];
+    expect(storyListAfterRead(prev, read, ["a", "c"])).toEqual({ stories: read, rev: 3 });
+  });
+
+  it.each([
+    ["a title", [{ ...op, title: "New" }, s("side")]],
+    ["an intro", [{ ...op, intro: "Once upon" }, s("side")]],
+    ["the step order", [s("op", ["b", "a"]), s("side")]],
+    ["a removed step", [s("op", ["a"]), s("side")]],
+    ["an added story", [op, s("side"), s("new")]],
+    ["a removed story", [op]],
+  ])("bumps it when %s changed in the store", (_what, read) => {
+    expect(storyListAfterRead(prev, read, ["a", "b"])).toEqual({ stories: read, rev: 4 });
   });
 });

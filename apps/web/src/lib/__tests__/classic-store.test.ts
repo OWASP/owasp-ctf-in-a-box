@@ -783,6 +783,18 @@ describe("importBundle", () => {
     expect((evalCalls()[0][2] as string[])[6]).toBe("10");
   });
 
+  it("handles null hints in the atomic import payload", async () => {
+    await importBundle(twoRowBundle);
+
+    const [script] = evalCalls()[0] as [string, string[], string[]];
+
+    expect(importPayload().challenges.every(
+      (item: { hint: string | null }) => item.hint === null,
+    )).toBe(true);
+
+    expect(script).toContain("type(challenge.hint) == 'string'");
+  });
+
   it("refuses to write anything when the read pipeline itself failed — a failed GET must not become an empty category list (#261)", async () => {
     mocks.upstashPipeline.mockResolvedValueOnce([{ error: "NOAUTH Authentication required." }]);
     await expect(importBundle(twoRowBundle)).rejects.toThrow(/NOAUTH/);

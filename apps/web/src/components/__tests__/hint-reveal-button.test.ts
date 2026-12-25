@@ -94,7 +94,8 @@ describe("HintRevealButton confirms before charging and acknowledges the cost (#
   // bound; the page refresh that follows shows the live figure.
   it("acknowledges the points left next to the deduction, from the server's balance", () => {
     expect(src).toMatch(/typeof data\.balance === "number"/);
-    expect(src).toMatch(/\{balance\} pts left/);
+    expect(src).toMatch(/\{hintBalanceTag\(balance\)\}/);
+    expect(src).not.toMatch(/\{balance\} pts left/);
     expect(src).not.toMatch(/your score is now/);
     // Never shown without a deduction: the balance state is set inside the
     // same positive-deduction branch that sets chargedCost.

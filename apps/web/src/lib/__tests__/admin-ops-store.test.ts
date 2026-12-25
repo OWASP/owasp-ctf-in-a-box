@@ -1494,6 +1494,12 @@ describe("forceAddToTeam (#597)", () => {
     await expect(forceAddToTeam("red-team", BOB, ADMIN)).rejects.toThrow(message);
     expect(teamDeps.logActivity).not.toHaveBeenCalled();
   });
+
+  it("names a cap of 1 in the singular", async () => {
+    teamDeps.resolveTeamMaxMembers.mockResolvedValueOnce(1);
+    mocks.upstashEval.mockResolvedValueOnce(["full"]);
+    await expect(forceAddToTeam("red-team", BOB, ADMIN)).rejects.toThrow('"red-team" is full (1 player). Tick override');
+  });
 });
 
 describe("renameUser", () => {

@@ -20,6 +20,7 @@ import { describeClassicError } from "@/components/admin-classic-model";
 import {
   addStep,
   addStory,
+  dropDeletedSteps,
   freeChallengeIds,
   moveStep,
   pruneSteps,
@@ -64,7 +65,8 @@ export default function AdminClassicStories({
   onSaved: (stories: Story[]) => void;
   describeError?: DescribeError;
 }) {
-  const existing = new Set(challenges.map((c) => c.id));
+  const ids = challenges.map((c) => c.id);
+  const existing = new Set(ids);
   const titleOf = new Map(challenges.map((c) => [c.id, c.title]));
   const [draft, setDraft] = useState<Story[]>(() => [...stories]);
   const [newTitle, setNewTitle] = useState("");
@@ -79,12 +81,17 @@ export default function AdminClassicStories({
     const seeded = draftOnLoad(wasLoading, loading, stories);
     if (seeded) setDraft(seeded);
   }
+  const [knownIds, setKnownIds] = useState(ids);
+  if (knownIds.length !== ids.length || knownIds.some((id) => !existing.has(id))) {
+    setKnownIds(ids);
+    setDraft((prev) => dropDeletedSteps(prev, knownIds, ids));
+  }
 
   // Every view and every edit works on the PRUNED list: a challenge deleted
   // while this draft is open has already left its story in the store, so the
   // editor agrees with that and Save never POSTs a ghost step.
   const shown = pruneSteps(draft, existing);
-  const free = freeChallengeIds(shown, challenges.map((c) => c.id));
+  const free = freeChallengeIds(shown, ids);
 
   function edit(next: Story[]) {
     if (next === shown) return;

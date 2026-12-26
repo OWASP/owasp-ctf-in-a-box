@@ -81,17 +81,29 @@ export function pruneSteps(stories: readonly Story[], existing: ReadonlySet<stri
   return stories.map((st) => ({ ...st, steps: st.steps.filter((step) => existing.has(step)) }));
 }
 
+/** Removes the steps whose challenge was listed in `before` and is not in
+ *  `now`. `pruneSteps` only hides a step, so one left in the draft would come
+ *  back if the challenge did. A step `before` never listed stays: an import's
+ *  stories can land ahead of its challenges. */
+export function dropDeletedSteps(stories: readonly Story[], before: readonly string[], now: readonly string[]): Story[] {
+  const deleted = new Set(before.filter((id) => !now.includes(id)));
+  return stories.map((st) => ({ ...st, steps: st.steps.filter((step) => !deleted.has(step)) }));
+}
+
 /** The stored list as the panel last saw it. `rev` keys the story editor, so
  *  a bump remounts it on `stories` and drops any unsaved draft. */
 export type StoryList = { stories: Story[]; rev: number };
 
 /** The list after a re-read of the board. The panel re-reads for reasons that
  *  leave stories alone (a category rename, a failed reorder), so `rev` moves
- *  only when the stored stories changed. A step dropped because its challenge
- *  was deleted is not a change: the editor already prunes it. */
+ *  only when the stored stories changed. A step whose challenge was deleted is
+ *  not a change, whether or not the store has dropped it yet: the editor
+ *  never shows it. */
 export function storyListAfterRead(prev: StoryList, read: readonly Story[], challengeIds: readonly string[]): StoryList {
-  const content = (stories: readonly Story[]) => JSON.stringify(stories.map((st) => [st.id, st.title, st.intro, st.steps]));
-  const same = content(pruneSteps(prev.stories, new Set(challengeIds))) === content(read);
+  const existing = new Set(challengeIds);
+  const content = (stories: readonly Story[]) =>
+    JSON.stringify(pruneSteps(stories, existing).map((st) => [st.id, st.title, st.intro, st.steps]));
+  const same = content(prev.stories) === content(read);
   return { stories: [...read], rev: same ? prev.rev : prev.rev + 1 };
 }
 

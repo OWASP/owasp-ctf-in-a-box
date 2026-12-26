@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   addStep,
   addStory,
+  dropDeletedSteps,
   freeChallengeIds,
   moveStep,
   pruneSteps,
@@ -89,6 +90,19 @@ describe("pruneSteps / freeChallengeIds", () => {
   });
 });
 
+describe("dropDeletedSteps", () => {
+  const draft = [{ ...s("op", ["a", "b"]), intro: "Unsaved" }];
+
+  it("removes a deleted challenge's step for good, so restoring the challenge does not bring it back", () => {
+    const afterDelete = dropDeletedSteps(draft, ["a", "b"], ["a"]);
+    expect(afterDelete).toEqual([{ ...s("op", ["a"]), intro: "Unsaved" }]);
+    expect(dropDeletedSteps(afterDelete, ["a"], ["a", "b"])).toEqual(afterDelete);
+  });
+  it("keeps a step whose challenge was not listed before: an import's stories can land ahead of its challenges", () => {
+    expect(dropDeletedSteps(draft, ["a"], ["a"])).toEqual(draft);
+  });
+});
+
 // `rev` is the story editor's key: a bump remounts it on the stored list and
 // drops an unsaved draft, so a read that brings nothing new must not bump it.
 describe("storyListAfterRead", () => {
@@ -103,6 +117,12 @@ describe("storyListAfterRead", () => {
   it("keeps it when the only difference is a step whose challenge was deleted", () => {
     const read = [s("op", ["a"]), s("side")];
     expect(storyListAfterRead(prev, read, ["a", "c"])).toEqual({ stories: read, rev: 3 });
+  });
+
+  it("keeps it when the store still lists a deleted challenge's step", () => {
+    const read = [s("op", ["a", "b"]), s("side")];
+    expect(storyListAfterRead(prev, read, ["a"])).toEqual({ stories: read, rev: 3 });
+    expect(storyListAfterRead(prev, [{ ...read[0], intro: "New" }, read[1]], ["a"]).rev).toBe(4);
   });
 
   it.each([

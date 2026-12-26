@@ -14,7 +14,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "better-auth": "1.7.30",
+    "better-auth": "1.7.31",
     "next": "16.5.2",
     "qrcode-generator": "2.0.4",
     "react": "19.3.1",

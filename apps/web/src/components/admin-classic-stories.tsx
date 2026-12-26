@@ -45,6 +45,21 @@ export function draftOnLoad(wasLoading: boolean, loading: boolean, stories: read
   return wasLoading && !loading ? [...stories] : null;
 }
 
+/** Takes a deleted challenge's step out of the story list `update` writes, as
+ *  soon as `ids` (the listed challenges) loses the challenge. The panel's list
+ *  and the editor's draft both run it, so they stay comparable. */
+export function useDropDeletedSteps(
+  ids: readonly string[],
+  update: (drop: (stories: readonly Story[]) => Story[]) => void,
+) {
+  const [known, setKnown] = useState(ids);
+  const now = new Set(ids);
+  if (known.length !== ids.length || known.some((id) => !now.has(id))) {
+    setKnown(ids);
+    update((stories) => dropDeletedSteps(stories, known, ids));
+  }
+}
+
 export default function AdminClassicStories({
   challenges,
   stories,
@@ -81,11 +96,7 @@ export default function AdminClassicStories({
     const seeded = draftOnLoad(wasLoading, loading, stories);
     if (seeded) setDraft(seeded);
   }
-  const [knownIds, setKnownIds] = useState(ids);
-  if (knownIds.length !== ids.length || knownIds.some((id) => !existing.has(id))) {
-    setKnownIds(ids);
-    setDraft((prev) => dropDeletedSteps(prev, knownIds, ids));
-  }
+  useDropDeletedSteps(ids, setDraft);
 
   // Every view and every edit works on the PRUNED list: a challenge deleted
   // while this draft is open has already left its story in the store, so the

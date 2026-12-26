@@ -90,21 +90,23 @@ export function dropDeletedSteps(stories: readonly Story[], before: readonly str
   return stories.map((st) => ({ ...st, steps: st.steps.filter((step) => !deleted.has(step)) }));
 }
 
-/** The stored list as the panel last saw it. `rev` keys the story editor, so
- *  a bump remounts it on `stories` and drops any unsaved draft. */
+/** The stored list as the story editor last showed it, so without the steps of
+ *  challenges the panel does not list. `rev` keys the editor: a bump remounts
+ *  it on `stories` and drops any unsaved draft. */
 export type StoryList = { stories: Story[]; rev: number };
 
 /** The list after a re-read of the board. The panel re-reads for reasons that
  *  leave stories alone (a category rename, a failed reorder), so `rev` moves
  *  only when the stored stories changed. A step whose challenge was deleted is
  *  not a change, whether or not the store has dropped it yet: the editor
- *  never shows it. */
+ *  never shows it. One whose challenge has appeared since is: an import can
+ *  land between the route's two reads, its steps ahead of its challenges. */
 export function storyListAfterRead(prev: StoryList, read: readonly Story[], challengeIds: readonly string[]): StoryList {
   const existing = new Set(challengeIds);
-  const content = (stories: readonly Story[]) =>
-    JSON.stringify(pruneSteps(stories, existing).map((st) => [st.id, st.title, st.intro, st.steps]));
-  const same = content(prev.stories) === content(read);
-  return { stories: [...read], rev: same ? prev.rev : prev.rev + 1 };
+  const content = (stories: readonly Story[]) => JSON.stringify(stories.map((st) => [st.id, st.title, st.intro, st.steps]));
+  const stories = pruneSteps(read, existing);
+  const same = content(pruneSteps(prev.stories, existing)) === content(stories);
+  return { stories, rev: same ? prev.rev : prev.rev + 1 };
 }
 
 /** The challenge ids no story holds, in `ids` order — the "Add step" options. */

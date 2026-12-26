@@ -115,7 +115,7 @@ import { parseBundle, serializeBundle } from "@/lib/classic-io";
 import ImportPanel from "@/components/admin/import-panel";
 import { downloadJson, useBundleImport } from "@/components/admin/use-bundle-import";
 import { NETWORK_ERROR, parseJson } from "@/components/admin/fetch";
-import AdminClassicStories from "@/components/admin-classic-stories";
+import AdminClassicStories, { useDropDeletedSteps } from "@/components/admin-classic-stories";
 import { type StoryList, storyListAfterRead } from "@/components/admin-classic-stories-model";
 import ChallengeFrame from "@/components/admin/challenge-frame";
 import { useCategoryEditor } from "@/components/admin/use-category-editor";
@@ -269,6 +269,10 @@ export default function AdminClassicControls({
     onWrite: () => bundleImport.retire(),
   });
   const { rows: challenges, categories, loaded, reorderPending } = resource;
+  useDropDeletedSteps(
+    challenges.map((row) => row.challenge.id),
+    (drop) => setStoryList((prev) => ({ ...prev, stories: drop(prev.stories) })),
+  );
 
   // Ordered hint purchases are position-based; the editor warns before a
   // ladder is reshaped. Refresh hint purchases when entering edit mode so

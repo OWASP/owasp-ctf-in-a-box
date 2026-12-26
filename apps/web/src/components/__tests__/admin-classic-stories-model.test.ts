@@ -121,8 +121,21 @@ describe("storyListAfterRead", () => {
 
   it("keeps it when the store still lists a deleted challenge's step", () => {
     const read = [s("op", ["a", "b"]), s("side")];
-    expect(storyListAfterRead(prev, read, ["a"])).toEqual({ stories: read, rev: 3 });
+    expect(storyListAfterRead(prev, read, ["a"])).toEqual({ stories: [s("op", ["a"]), s("side")], rev: 3 });
     expect(storyListAfterRead(prev, [{ ...read[0], intro: "New" }, read[1]], ["a"]).rev).toBe(4);
+  });
+
+  it("bumps it once an imported step's challenge arrives, when an earlier read had only the step", () => {
+    const before = { stories: [s("op", ["a"])], rev: 3 };
+    const imported = [s("op", ["a", "b"])];
+    const early = storyListAfterRead(before, imported, ["a"]);
+    expect(early.rev).toBe(3);
+    expect(storyListAfterRead(early, imported, ["a", "b"])).toEqual({ stories: imported, rev: 4 });
+  });
+
+  it("bumps it when an import restores a deleted challenge along with its step", () => {
+    const afterDelete = { ...prev, stories: dropDeletedSteps(prev.stories, ["a", "b"], ["a"]) };
+    expect(storyListAfterRead(afterDelete, prev.stories, ["a", "b"])).toEqual({ stories: prev.stories, rev: 4 });
   });
 
   it.each([

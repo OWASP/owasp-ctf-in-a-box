@@ -19,9 +19,14 @@ import { inspect } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 // The activity log, so the dry-run test below can see that nothing was logged.
 const activityLog = vi.hoisted(() => ({ logActivity: vi.fn(async () => {}) }));
+const recentSolves = vi.hoisted(() => ({
+  captureRecentSolvesGeneration: vi.fn(async () => "0"),
+  recordRecentSolve: vi.fn(async () => {}),
+}));
 const accountExists = vi.hoisted(() => vi.fn<(id: string) => Promise<boolean>>(async () => true));
 vi.mock("@/lib/account-exists", () => ({ accountExists }));
 vi.mock("@/lib/activity-log", () => activityLog);
+vi.mock("@/lib/recent-solves", () => recentSolves);
 // The first-blood hook (#590): asserted below, and mocked so no test can
 // reach the real announcer (Redis + Discord).
 const announceNotify = vi.hoisted(() => ({ notifyFirstBlood: vi.fn(async () => {}) }));
@@ -386,6 +391,38 @@ describe("the first-blood hook (#590)", () => {
     const res = await answerPOST(answerReq({ questionId: "q1", choices: ["b"] }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ correct: true, points: 10 });
+  });
+});
+
+describe("the recent-solves feed hook", () => {
+  it("records a fresh quiz solve with playerId and the pre-grading generation", async () => {
+    recentSolves.captureRecentSolvesGeneration.mockReset();
+    recentSolves.captureRecentSolvesGeneration.mockResolvedValueOnce("9");
+    recentSolves.recordRecentSolve.mockClear();
+    answerQuestion.mockResolvedValue({ ok: true, correct: true, points: 10 });
+    await answerPOST(answerReq({ questionId: "q1", choices: ["b"] }));
+    expect(recentSolves.captureRecentSolvesGeneration.mock.invocationCallOrder[0]).toBeLessThan(
+      answerQuestion.mock.invocationCallOrder[0],
+    );
+    expect(recentSolves.recordRecentSolve).toHaveBeenCalledWith({
+      module: "quiz",
+      challengeId: "q1",
+      points: 10,
+      playerId: ALICE_ID,
+      generation: "9",
+    });
+  });
+
+  it("does not record an idempotent re-submission or a preview", async () => {
+    recentSolves.recordRecentSolve.mockClear();
+    answerQuestion.mockResolvedValue({ ok: true, correct: true, points: 0, already: true });
+    await answerPOST(answerReq({ questionId: "q1", choices: ["b"] }));
+    expect(recentSolves.recordRecentSolve).not.toHaveBeenCalled();
+
+    launchApiAccess.mockResolvedValue({ refused: null, preview: true });
+    answerQuestion.mockResolvedValue({ ok: true, correct: true, points: 10, dryRun: true });
+    await answerPOST(answerReq({ questionId: "q1", choices: ["b"] }));
+    expect(recentSolves.recordRecentSolve).not.toHaveBeenCalled();
   });
 });
 

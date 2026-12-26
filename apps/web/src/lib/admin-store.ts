@@ -35,6 +35,12 @@ import {
 } from "@/lib/classic-keys";
 import { ACTIVITY_LOG_KEY } from "@/lib/activity-keys";
 import {
+  RECENT_SOLVES_DATA_KEY,
+  RECENT_SOLVES_GENERATION_KEY,
+  RECENT_SOLVES_KEY,
+  RECENT_SOLVES_SEEN_KEY,
+} from "@/lib/recent-solves-keys";
+import {
   ANNOUNCE_FIRST_ANNOUNCED_KEY,
   ANNOUNCE_MILESTONE_KEY,
   ANNOUNCE_RELEASE_KEY,
@@ -782,6 +788,10 @@ export const RESET_PREFIXES: readonly [string, string][] = [
   // solves — a record of what people did during the event — so a reset wipes
   // it. Leaving it would let a "fresh" event open with last event's sign-ins.
   ["activity", ACTIVITY_LOG_KEY],
+  // The projector board's recent-solves feed is event progress: a master reset
+  // wipes it alongside the solves it reflects, and RESET_SCRIPT advances its
+  // generation fence atomically so in-flight pre-reset writes are rejected.
+  ["feed", "ctf:feed:*"],
   // Discord-announcement STATE: the dedup ledgers, the delivery
   // outbox, the lifecycle observations and the status counters are
   // PROGRESS — a record of what this run announced — so a reset wipes them
@@ -846,6 +856,8 @@ export async function scanDelByPrefix(pattern: string): Promise<number> {
 // KEYS: [1]=settings [2]=audit [3]=pause log [4]=webhook generation
 //       [5]=milestone claims [6]=first-blood announcement claims
 //       [7]=release claims [8]=release seeded marker [9]=release next instant
+//       [10]=feed generation [11]=feed sorted set [12]=feed data hash
+//       [13]=feed seen set
 // ARGV: [1]=actor [2]=at [3]=resetAt [4]=auditLine [5]=cap-1
 export const RESET_SCRIPT = `
 redis.call('HSET', KEYS[1], 'paused', '1', 'pausedSince', ARGV[2], 'resetAt', ARGV[3], 'updatedBy', ARGV[1], 'updatedAt', ARGV[2])
@@ -862,7 +874,11 @@ if KEYS[5] then redis.call('DEL', KEYS[5]) end
 if KEYS[6] then redis.call('DEL', KEYS[6]) end
 if KEYS[7] then redis.call('DEL', KEYS[7]) end
 if KEYS[8] then redis.call('DEL', KEYS[8]) end
-if KEYS[9] then redis.call('DEL', KEYS[9]) end`;
+if KEYS[9] then redis.call('DEL', KEYS[9]) end
+if KEYS[10] then redis.call('INCR', KEYS[10]) end
+if KEYS[11] then redis.call('DEL', KEYS[11]) end
+if KEYS[12] then redis.call('DEL', KEYS[12]) end
+if KEYS[13] then redis.call('DEL', KEYS[13]) end`;
 
 // The reset's first write, before its sweep: the freeze, the new `resetAt`
 // epoch and a `reset:start` audit line, in one atomic script, so the pause it
@@ -942,6 +958,10 @@ export async function resetEvent(actor: AuditActor): Promise<{ cleared: Record<s
         ANNOUNCE_RELEASE_KEY,
         ANNOUNCE_RELEASE_SEEDED_KEY,
         ANNOUNCE_RELEASE_NEXT_KEY,
+        RECENT_SOLVES_GENERATION_KEY,
+        RECENT_SOLVES_KEY,
+        RECENT_SOLVES_DATA_KEY,
+        RECENT_SOLVES_SEEN_KEY,
       ],
       [actor.name, at, resetAt, audit, String(AUDIT_CAP - 1)],
     );

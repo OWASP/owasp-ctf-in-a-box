@@ -43,8 +43,13 @@ const foldCache = vi.hoisted(() => ({ beginScoreLowering: vi.fn(), endScoreLower
 vi.mock("@/lib/leaderboard/fold-cache", () => foldCache);
 // #597: the admin add/move reads the team-size cap and writes the activity log.
 const teamDeps = vi.hoisted(() => ({ resolveTeamMaxMembers: vi.fn(async () => 4), logActivity: vi.fn(async () => {}) }));
+const feedDeps = vi.hoisted(() => ({
+  snapshotPlayerFeedContext: vi.fn(async () => null),
+  clearPlayerRecentSolves: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/team-store", () => ({ resolveTeamMaxMembers: teamDeps.resolveTeamMaxMembers }));
 vi.mock("@/lib/activity-log", () => ({ logActivity: teamDeps.logActivity }));
+vi.mock("@/lib/recent-solves", () => feedDeps);
 // Profiles name the subject on the card and prove an add targets a real
 // account. The id regex is the real one.
 const playerDeps = vi.hoisted(() => ({ getPlayerProfiles: vi.fn() }));

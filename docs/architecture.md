@@ -909,6 +909,27 @@ readable and writable while the stack is running, without a restart:
   other progress keys; distinct from `ctf:admin:audit`, which records what
   *organizers* changed.
 
+- **`ctf:feed:recent-solves` + `ctf:feed:recent-solves:data` +
+  `ctf:feed:recent-solves:seen`** (issue #542) — the projector's latest
+  solves. The sorted set scores deterministic team-incarnation-plus-challenge
+  ids by solve time; the hash holds one small event per id (module, optional
+  app, challenge id, points, team id, team `createdAt` incarnation, time); the
+  separate seen set tracks announced ids independently of the 50-entry display
+  trim, so evicting an older line never lets a teammate's later solve of the
+  same item announce it again. All three are updated atomically by a Lua
+  script. The app writes classic and quiz lines on a fresh solve; the scorer
+  writes Secure Development lines when its solve script reports newly banked
+  solves. Neither player id nor login is stored. The public read resolves
+  current team names and `createdAt` from `ctf:team:<id>` (so renames appear
+  immediately, disbanded teams are omitted, and a recreated team reusing a
+  slug cannot inherit historical rows) and titles from the current public
+  listers, dropping any line whose module, target, challenge, or story step is
+  no longer visible. Support progress resets remove feed rows and seen entries
+  for solves no remaining teammate holds. Wiped by the master reset alongside
+  an atomic increment of `ctf:admin:feed-generation` to fence in-flight
+  pre-reset writes. Cosmetic and fail-open: a feed write never fails the solve
+  that produced it.
+
 - **Discord announcements split organizer configuration from run state**
   (`apps/web/src/lib/announce/keys.ts`, #590). **`ctf:admin:discord`** is a
   hash of the non-secret per-kind switches and options, including the
@@ -1157,7 +1178,7 @@ all event data — `SCAN`+`DEL` of `ctf:solves:*`, `ctf:team:*`, `ctf:user:*`,
 `ctf:classic:solved`/`ctf:classic:solvecount`/`ctf:classic:lastAt`/
 `ctf:classic:opened:*` (the first-open times
 Insights measures from, #616), the activity log
-(`ctf:activity:log`), the announcement run state (`ctf:announce:*` — the
+(`ctf:activity:log`), the projector feed (`ctf:feed:*`), the announcement run state (`ctf:announce:*` — the
 first-solver records and claims, lifecycle observation, outbox, leases,
 cooldown and status, so a fresh run announces its own launches and first
 bloods), both sponsor hashes (`ctf:sponsors` and

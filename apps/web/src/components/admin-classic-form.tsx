@@ -22,6 +22,7 @@ import {
   CategorySelect,
   DescriptionField,
   FlagField,
+  INCOMPLETE_TIME,
   INPUT_CLASS,
   NumberField,
   PositionReadout,
@@ -261,7 +262,8 @@ export function ChallengeForm({
       />
 
       {/* Switching it on clears a release time (it is live now); setting a
-          release time switches it off until then. */}
+          release time switches it off until then. A half-typed one decides
+          nothing: emptying it again must leave the switch as it was. */}
       <VisibleField
         checked={draft.enabled}
         disabled={pending}
@@ -271,7 +273,7 @@ export function ChallengeForm({
         value={draft.releaseAt}
         zone={zone}
         disabled={pending}
-        onChange={(releaseAt) => set(releaseAt ? { releaseAt, enabled: false } : { releaseAt })}
+        onChange={(releaseAt) => set(releaseAt && releaseAt !== INCOMPLETE_TIME ? { releaseAt, enabled: false } : { releaseAt })}
       />
 
       <HintLadderField

@@ -163,7 +163,11 @@ export function ScheduleField({
   useEffect(() => {
     // Deferred so this reads as subscribing to the applied value rather than
     // a render-time computation — satisfies react-hooks/set-state-in-effect.
-    const timeout = setTimeout(() => setInput(toZoneInput(value, zone)), 0);
+    const timeout = setTimeout(() => {
+      setInput(toZoneInput(value, zone));
+      // The refusal quotes the stored time, which is not the one shown now.
+      setRefusal(null);
+    }, 0);
     return () => clearTimeout(timeout);
   }, [value, zone]);
   const canonical = toZoneInput(value, zone);

@@ -214,9 +214,15 @@ export const INCOMPLETE_TIME = "incomplete";
 /** What the "Release at" input shows: the text as typed while the draft still
  *  holds what that text was read as, else the draft's own instant. Writing the
  *  instant back on each keystroke would replace a year still being typed.
- *  Exported for direct testing. */
-export function releaseWall(typed: { wall: string; instant: string }, value: string, zone: string): string {
-  return typed.instant === value ? typed.wall : instantToWall(value || null, zone);
+ *  Text read on another zone's clock is not this instant's wall time any more;
+ *  incomplete text was never read on one. Exported for direct testing. */
+export function releaseWall(
+  typed: { wall: string; instant: string; zone: string },
+  value: string,
+  zone: string,
+): string {
+  const current = typed.instant === value && (typed.zone === zone || value === INCOMPLETE_TIME);
+  return current ? typed.wall : instantToWall(value || null, zone);
 }
 
 /** "Release at": the instant a hidden challenge goes live on its own. The
@@ -231,12 +237,12 @@ export function ReleaseAtField({
   disabled,
   onChange,
 }: ValueField & { zone: string }) {
-  const [typed, setTyped] = useState({ wall: instantToWall(value || null, zone), instant: value });
+  const [typed, setTyped] = useState({ wall: instantToWall(value || null, zone), instant: value, zone });
   const incomplete = value === INCOMPLETE_TIME;
   const report = (input: HTMLInputElement) => {
     const read = readWallInput(input, zone);
     const instant = read.kind === "instant" ? read.iso : read.kind === "empty" ? "" : INCOMPLETE_TIME;
-    setTyped({ wall: input.value, instant });
+    setTyped({ wall: input.value, instant, zone });
     onChange(instant);
   };
   const ms = value ? Date.parse(value) : NaN;
@@ -258,7 +264,7 @@ export function ReleaseAtField({
         // on the stored instant, which a time the clock skips moves.
         onBlur={(e) => {
           if ((readWallInput(e.currentTarget, zone).kind === "incomplete") !== incomplete) report(e.currentTarget);
-          else if (!incomplete) setTyped({ wall: instantToWall(value || null, zone), instant: value });
+          else if (!incomplete) setTyped({ wall: instantToWall(value || null, zone), instant: value, zone });
         }}
         className={INPUT_CLASS}
       />

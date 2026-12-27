@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ScheduleField, scheduleCommit } from "@/app/(site)/admin/admin-event-tab";
+import { ChallengeForm } from "@/components/admin-classic-form";
 import { emptyDraft, isDraftValid } from "@/components/admin-classic-model";
 import { INCOMPLETE_TIME, ReleaseAtField, releaseWall } from "@/components/admin/editor-fields";
 
@@ -114,10 +115,48 @@ describe("the Release at field", () => {
   });
 
   it("shows the text as typed until the draft holds something else", () => {
-    const typed = { wall: "0202-12-26T09:00", instant: INCOMPLETE_TIME };
+    const typed = { wall: "0202-12-26T09:00", instant: INCOMPLETE_TIME, zone: "UTC" };
     expect(releaseWall(typed, INCOMPLETE_TIME, "UTC")).toBe("0202-12-26T09:00");
+    expect(releaseWall(typed, INCOMPLETE_TIME, "America/Argentina/Buenos_Aires")).toBe("0202-12-26T09:00");
     expect(releaseWall(typed, "", "UTC")).toBe("");
     expect(releaseWall(typed, STORED_ISO, "UTC")).toBe(STORED);
+  });
+
+  it("shows the same instant on the new clock when the event's zone changes", () => {
+    const typed = { wall: STORED, instant: STORED_ISO, zone: "UTC" };
+    expect(releaseWall(typed, STORED_ISO, "UTC")).toBe(STORED);
+    expect(releaseWall(typed, STORED_ISO, "America/Argentina/Buenos_Aires")).toBe("2026-12-26T06:00");
+  });
+
+  it("switches a visible challenge off for a release time, never for an incomplete one", () => {
+    const onChange = vi.fn();
+    let release: ((value: string) => void) | undefined;
+    const walk = (n: ReactNode) =>
+      Children.forEach(n, (child) => {
+        if (!isValidElement<{ children?: ReactNode; onChange: (value: string) => void }>(child)) return;
+        if (child.type === ReleaseAtField) release = child.props.onChange;
+        walk(child.props.children);
+      });
+    function Probe() {
+      const tree = ChallengeForm({
+        editor: { mode: "new", order: 1, draft: emptyDraft("Web") },
+        categories: ["Web"],
+        pending: false,
+        error: null,
+        flagRevealed: false,
+        setFlagRevealed: () => {},
+        onChange,
+        onCancel: () => {},
+        onSubmit: () => {},
+      });
+      walk(tree);
+      return tree;
+    }
+    renderToStaticMarkup(<Probe />);
+    release!(INCOMPLETE_TIME);
+    expect(onChange.mock.lastCall![0]).toMatchObject({ enabled: true, releaseAt: INCOMPLETE_TIME });
+    release!(STORED_ISO);
+    expect(onChange.mock.lastCall![0]).toMatchObject({ enabled: false, releaseAt: STORED_ISO });
   });
 
   it("reports a cleared part as incomplete and an emptied field as no release time", () => {

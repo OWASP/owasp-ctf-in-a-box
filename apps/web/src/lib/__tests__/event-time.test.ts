@@ -95,6 +95,8 @@ describe("wall clock <-> instant", () => {
   it("returns null / empty for empty or malformed input", () => {
     expect(wallToInstant("", "UTC")).toBeNull();
     expect(wallToInstant("tomorrow", "UTC")).toBeNull();
+    // Date.UTC would read this year as 1926.
+    expect(wallToInstant("0026-10-03T09:00", "UTC")).toBeNull();
     expect(instantToWall(null, "UTC")).toBe("");
     expect(instantToWall("garbage", "UTC")).toBe("");
   });

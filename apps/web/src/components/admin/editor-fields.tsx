@@ -10,9 +10,9 @@
 // Presentational: every field takes its value and a change callback. The
 // form owns the draft and decides what a change means.
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { MARKDOWN_MAX } from "@/lib/markdown";
-import { instantToWall, wallToInstant, zoneLabel } from "@/lib/event-time";
+import { instantToWall, readWallInput, zoneLabel } from "@/lib/event-time";
 import Markdown from "@/components/markdown";
 
 /** The text control style every admin form field uses. */
@@ -206,17 +206,39 @@ export function VisibleField({
   );
 }
 
+/** The release time of a date that is only partly typed. Not an instant, so
+ *  `isDraftValid` holds Save on it: read as "" it would mean "no release
+ *  time", which publishes a new challenge at once. */
+export const INCOMPLETE_TIME = "incomplete";
+
+/** What the "Release at" input shows: the text as typed while the draft still
+ *  holds what that text was read as, else the draft's own instant. Writing the
+ *  instant back on each keystroke would replace a year still being typed.
+ *  Exported for direct testing. */
+export function releaseWall(typed: { wall: string; instant: string }, value: string, zone: string): string {
+  return typed.instant === value ? typed.wall : instantToWall(value || null, zone);
+}
+
 /** "Release at": the instant a hidden challenge goes live on its own. The
  *  datetime-local value is a wall time read on the EVENT's clock (`zone`),
  *  never the organizer's laptop; `value` and `onChange` carry the UTC ISO
- *  instant it stands for, "" for none. The form only opens on a click, so
- *  the server never renders a value the browser would disagree with. */
+ *  instant it stands for, "" for none, or INCOMPLETE_TIME, which no draft may
+ *  save. The form only opens on a click, so the server never renders a value
+ *  the browser would disagree with. */
 export function ReleaseAtField({
   value,
   zone,
   disabled,
   onChange,
 }: ValueField & { zone: string }) {
+  const [typed, setTyped] = useState({ wall: instantToWall(value || null, zone), instant: value });
+  const incomplete = value === INCOMPLETE_TIME;
+  const report = (input: HTMLInputElement) => {
+    const read = readWallInput(input, zone);
+    const instant = read.kind === "instant" ? read.iso : read.kind === "empty" ? "" : INCOMPLETE_TIME;
+    setTyped({ wall: input.value, instant });
+    onChange(instant);
+  };
   const ms = value ? Date.parse(value) : NaN;
   const offset = zoneLabel(zone, Number.isFinite(ms) ? ms : Date.parse("2000-01-01T00:00:00Z"));
   return (
@@ -226,15 +248,26 @@ export function ReleaseAtField({
       </span>
       <input
         type="datetime-local"
-        value={instantToWall(value || null, zone)}
+        value={releaseWall(typed, value, zone)}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value ? (wallToInstant(e.target.value, zone) ?? "") : "")}
+        aria-invalid={incomplete ? true : undefined}
+        aria-describedby="release-at-status"
+        onChange={(e) => report(e.currentTarget)}
+        // A date typed into an empty field without its time fires no change
+        // event, so leaving the field reports it. Otherwise the input settles
+        // on the stored instant, which a time the clock skips moves.
+        onBlur={(e) => {
+          if ((readWallInput(e.currentTarget, zone).kind === "incomplete") !== incomplete) report(e.currentTarget);
+          else if (!incomplete) setTyped({ wall: instantToWall(value || null, zone), instant: value });
+        }}
         className={INPUT_CLASS}
       />
-      <span className="text-xs text-muted">
-        {value
-          ? `Hidden until then, then live on its own with nothing to run. Stored as ${value}.`
-          : "No release time: the switch above decides."}
+      <span id="release-at-status" className={`text-xs ${incomplete ? "text-[#e53e3e]" : "text-muted"}`}>
+        {incomplete
+          ? "Not a complete date and time. Finish it, or empty the field, to save."
+          : value
+            ? `Hidden until then, then live on its own with nothing to run. Stored as ${value}.`
+            : "No release time: the switch above decides."}
       </span>
     </label>
   );

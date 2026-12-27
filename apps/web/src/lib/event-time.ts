@@ -111,7 +111,9 @@ export function instantToWall(iso: string | null, zone: string): string {
   return `${w.y}-${pad(w.mo)}-${pad(w.d)}T${pad(w.h)}:${pad(w.mi)}`;
 }
 
-const WALL_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+// Year 1000 on: typing 2026 passes through 0002, 0020 and 0202, and Date.UTC
+// reads a year under 100 as 19xx.
+const WALL_RE = /^([1-9]\d{3})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
 
 const DAY_MS = 86_400_000;
 
@@ -134,4 +136,18 @@ export function wallToInstant(wall: string, zone: string): string | null {
   const exact = candidates.filter((ms) => instantToWall(new Date(ms).toISOString(), zone) === typed);
   const pick = exact.length > 0 ? Math.min(...exact) : Math.max(...candidates);
   return new Date(pick).toISOString();
+}
+
+/** What a datetime-local input holds, read on the event's clock. A date with
+ *  a part missing reports an empty `value`, the same as an emptied field, and
+ *  only `badInput` tells them apart. Empty clears a setting, so a half-typed
+ *  date must never read as empty. */
+export function readWallInput(
+  input: { value: string; validity: { badInput: boolean } },
+  zone: string,
+): { kind: "empty" } | { kind: "incomplete" } | { kind: "instant"; iso: string } {
+  if (input.validity.badInput) return { kind: "incomplete" };
+  if (input.value === "") return { kind: "empty" };
+  const iso = wallToInstant(input.value, zone);
+  return iso === null ? { kind: "incomplete" } : { kind: "instant", iso };
 }

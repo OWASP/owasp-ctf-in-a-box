@@ -594,8 +594,9 @@ The panel offers:
   means no bound on that side — **except Scoring opens**: an event with no
   scoring start is **not launched**, and nothing scores (flags, quiz,
   and Secure Development PRs in the scorer and the poller) until one is
-  set. Every event needs that official launch (#464) — until then module
-  pages redirect to `/` (see [Before launch](#before-launch)). They stack **on top of** the manual toggles
+  set. A date with a part missing is not blank: the field goes back to the
+  stored time and nothing is saved. Every event needs that official launch
+  (#464) — until then module pages redirect to `/` (see [Before launch](#before-launch)). They stack **on top of** the manual toggles
   rather than replacing them: scoring is live only when it is not frozen
   *and* inside its window, registration is open only when the switch is open
   *and* inside its window — either condition on its own closes it. Because
@@ -2030,7 +2031,9 @@ it with Redis's clock, so a submission racing the instant is decided once.
 The time is entered on the event's clock (Event tab → Timezone, the same zone
 the schedule uses) and the form shows the UTC instant it stores. Setting a
 release time switches the challenge off until then; switching it on clears
-the release time; saving a time that has already passed saves it live.
+the release time; saving a time that has already passed saves it live. A
+release time with a part missing holds **Save changes** until it is finished
+or emptied.
 Give the steps of a story the same release time to release the story
 together: release is per challenge. A
 hidden challenge does not exist on the contestant side: it is left out of the

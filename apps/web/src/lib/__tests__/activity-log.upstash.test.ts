@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RUN, liveConfigured } from "./live-redis";
 
@@ -5,10 +7,23 @@ vi.mock("server-only", () => ({}));
 
 const ADMIN_SETTINGS_KEY = "ctf:admin:settings";
 
+function loadSyncLogActivityScript(): string {
+  const syncRedisPath = path.resolve(process.cwd(), "../../sync/src/redis.js");
+  const src = readFileSync(syncRedisPath, "utf8");
+  const match = src.match(/const LOG_ACTIVITY_SCRIPT = `([\s\S]*?)`;/);
+  if (!match) {
+    throw new Error(`Could not locate LOG_ACTIVITY_SCRIPT in ${syncRedisPath}`);
+  }
+  return match[1].trim();
+}
+
 describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis", () => {
   let logActivity: (typeof import("@/lib/activity-log"))["logActivity"];
   let listActivity: (typeof import("@/lib/activity-log"))["listActivity"];
+  let webScript: string;
+  let syncScript: string;
   let ACTIVITY_LOG_KEY: string;
+  let ACTIVITY_LOG_MAX: number;
   let pipeline: (typeof import("@/lib/upstash"))["upstashPipeline"];
   let assertPipelineOk: (typeof import("@/lib/upstash"))["assertPipelineOk"];
 
@@ -17,9 +32,10 @@ describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis"
 
   beforeAll(async () => {
     vi.resetModules();
-    ({ logActivity, listActivity } = await import("@/lib/activity-log"));
-    ({ ACTIVITY_LOG_KEY } = await import("@/lib/activity-keys"));
+    ({ logActivity, listActivity, LOG_ACTIVITY_SCRIPT: webScript } = await import("@/lib/activity-log"));
+    ({ ACTIVITY_LOG_KEY, ACTIVITY_LOG_MAX } = await import("@/lib/activity-keys"));
     ({ upstashPipeline: pipeline, assertPipelineOk } = await import("@/lib/upstash"));
+    syncScript = loadSyncLogActivityScript();
 
     const [settingsRes, logRes] = assertPipelineOk(
       await pipeline([
@@ -62,36 +78,73 @@ describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis"
     }
   });
 
-  it("drops entries older than resetAt and keeps entries at or after resetAt", async () => {
-    const resetAt = Date.now();
+  it("keeps web and sync LOG_ACTIVITY_SCRIPT identical", () => {
+    expect(syncScript).toBe(webScript);
+  });
+
+  it("drops entries older than resetAt and keeps entries at or after resetAt (web + sync)", async () => {
+    const futureResetAt = Date.now() + 60_000;
     assertPipelineOk(
       await pipeline([
         ["DEL", ACTIVITY_LOG_KEY],
-        ["HSET", ADMIN_SETTINGS_KEY, "resetAt", String(resetAt)],
+        ["HSET", ADMIN_SETTINGS_KEY, "resetAt", String(futureResetAt)],
       ]),
-      "activity-log live test: set resetAt",
+      "activity-log live test: set future resetAt",
     );
 
-    const staleSummary = `vt-${RUN}-stale`;
-    const freshSummary = `vt-${RUN}-fresh`;
+    const actor = { id: `vt-${RUN}-user`, name: "Test User" };
+    const staleDetail = `vt-${RUN}-stale`;
+    const syncStaleDetail = `vt-${RUN}-sync-stale`;
 
-    await logActivity({
-      kind: "solve",
-      actor: `vt-${RUN}-user`,
-      summary: staleSummary,
-      at: new Date(resetAt - 5000).toISOString(),
-    });
-    await logActivity({
-      kind: "solve",
-      actor: `vt-${RUN}-user`,
-      summary: freshSummary,
-      at: new Date(resetAt + 1000).toISOString(),
-    });
+    await logActivity("quiz-solve", actor, staleDetail);
+    assertPipelineOk(
+      await pipeline([
+        [
+          "EVAL",
+          syncScript,
+          2,
+          ACTIVITY_LOG_KEY,
+          ADMIN_SETTINGS_KEY,
+          JSON.stringify({ at: new Date().toISOString(), type: "solve", userId: actor.id, name: actor.name, detail: syncStaleDetail }),
+          String(Date.now()),
+          ACTIVITY_LOG_MAX - 1,
+        ],
+      ]),
+      "activity-log live test: sync stale eval",
+    );
 
-    const entries = await listActivity(20);
-    const summaries = entries.map((e) => e.summary);
-    expect(summaries).toContain(freshSummary);
-    expect(summaries).not.toContain(staleSummary);
+    const pastResetAt = Date.now() - 60_000;
+    assertPipelineOk(
+      await pipeline([["HSET", ADMIN_SETTINGS_KEY, "resetAt", String(pastResetAt)]]),
+      "activity-log live test: set past resetAt",
+    );
+
+    const freshDetail = `vt-${RUN}-fresh`;
+    const syncFreshDetail = `vt-${RUN}-sync-fresh`;
+
+    await logActivity("quiz-solve", actor, freshDetail);
+    assertPipelineOk(
+      await pipeline([
+        [
+          "EVAL",
+          syncScript,
+          2,
+          ACTIVITY_LOG_KEY,
+          ADMIN_SETTINGS_KEY,
+          JSON.stringify({ at: new Date().toISOString(), type: "solve", userId: actor.id, name: actor.name, detail: syncFreshDetail }),
+          String(Date.now()),
+          ACTIVITY_LOG_MAX - 1,
+        ],
+      ]),
+      "activity-log live test: sync fresh eval",
+    );
+
+    const { entries } = await listActivity(0, 20);
+    const details = entries.map((e) => e.detail);
+    expect(details).toContain(freshDetail);
+    expect(details).toContain(syncFreshDetail);
+    expect(details).not.toContain(staleDetail);
+    expect(details).not.toContain(syncStaleDetail);
   });
 
   it("writes normally when resetAt is missing (fail-open fallback)", async () => {
@@ -103,16 +156,11 @@ describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis"
       "activity-log live test: clear resetAt",
     );
 
-    const summary = `vt-${RUN}-no-reset`;
-    await logActivity({
-      kind: "register",
-      actor: `vt-${RUN}-user`,
-      summary,
-      at: new Date().toISOString(),
-    });
+    const detail = `vt-${RUN}-no-reset`;
+    await logActivity("login", { id: `vt-${RUN}-user`, name: "Test User" }, detail);
 
-    const entries = await listActivity(20);
-    expect(entries.map((e) => e.summary)).toContain(summary);
+    const { entries } = await listActivity(0, 20);
+    expect(entries.map((e) => e.detail)).toContain(detail);
   });
 
   it("fails open when ctf:admin:settings is a non-hash key (WRONGTYPE)", async () => {
@@ -124,15 +172,10 @@ describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis"
       "activity-log live test: set wrongtype",
     );
 
-    const summary = `vt-${RUN}-wrongtype`;
-    await logActivity({
-      kind: "register",
-      actor: `vt-${RUN}-user`,
-      summary,
-      at: new Date().toISOString(),
-    });
+    const detail = `vt-${RUN}-wrongtype`;
+    await logActivity("login", { id: `vt-${RUN}-user`, name: "Test User" }, detail);
 
-    const entries = await listActivity(20);
-    expect(entries.map((e) => e.summary)).toContain(summary);
+    const { entries } = await listActivity(0, 20);
+    expect(entries.map((e) => e.detail)).toContain(detail);
   });
 });

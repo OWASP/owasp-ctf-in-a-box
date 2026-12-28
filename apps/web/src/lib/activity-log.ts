@@ -26,7 +26,7 @@ const ADMIN_SETTINGS_KEY = "ctf:admin:settings";
 // cleared list. Missing/non-numeric `resetAt` or `at` fails open and writes.
 // KEYS: [1]=activity-log [2]=admin-settings
 // ARGV: [1]=entryJson [2]=atEpochMs [3]=cap-1
-const LOG_ACTIVITY_SCRIPT = `
+export const LOG_ACTIVITY_SCRIPT = `
 local ok, raw = pcall(redis.call, 'HGET', KEYS[2], 'resetAt')
 local resetAt = ok and tonumber(raw) or nil
 local at = tonumber(ARGV[2])

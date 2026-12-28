@@ -198,7 +198,7 @@ to an anonymous viewer. It is public because those facts are already on the
 board; the finding to watch for is an internal id, slug, or player id reaching
 that projection, or the read happening before the launch lock.
 `sponsors/logo/[id]` (issue #405, ADR 57)
-is the newest, and its own reason is a privacy one rather than a launch-time
+has its own reason, a privacy one rather than a launch-time
 one: it exists so a contestant's browser NEVER fetches a sponsor's logo from
 the sponsor's own CDN, which would leak that contestant's IP to the sponsor on
 every page load. It validates `id` against `SPONSOR_ID_RE` before any Redis

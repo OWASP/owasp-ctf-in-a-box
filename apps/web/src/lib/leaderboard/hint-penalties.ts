@@ -49,7 +49,7 @@ export async function withHintPenalties(data: LeaderboardData, requireComplete =
 
   let penalties: Map<string, number>;
   try {
-    penalties = await getHintPenalties();
+    penalties = await (requireComplete ? getHintPenalties(true) : getHintPenalties());
   } catch (err) {
     // Missing hint spend would inflate exported points.
     if (requireComplete) throw err;

@@ -114,7 +114,7 @@ export default function AdminHintsTab({
         disabled={pending}
         status={statusOf("hintCost")}
         onChange={setHintCostInput}
-        onBlur={() => commitNumber("hintCost", hintCostInput, setHintCostInput, "Hint cost")}
+        onBlur={(raw) => commitNumber("hintCost", raw, setHintCostInput, "Hint cost")}
       />
 
       <AdminNumberField
@@ -126,7 +126,7 @@ export default function AdminHintsTab({
         disabled={pending}
         status={statusOf("hintsMinSolves")}
         onChange={setMinSolvesInput}
-        onBlur={() => commitNumber("hintsMinSolves", minSolvesInput, setMinSolvesInput, "Hints: solves required")}
+        onBlur={(raw) => commitNumber("hintsMinSolves", raw, setMinSolvesInput, "Hints: solves required")}
       />
       {thresholdWarning && (
         <p role="status" className="rounded-md border border-[#d4a017]/40 bg-[#d4a017]/10 px-3 py-2 text-sm text-[#f3d27a]">
@@ -143,8 +143,8 @@ export default function AdminHintsTab({
         disabled={pending}
         status={statusOf("hintsUnlockAfterMin")}
         onChange={setUnlockAfterInput}
-        onBlur={() =>
-          commitNumber("hintsUnlockAfterMin", unlockAfterInput, setUnlockAfterInput, "Hints: unlock after (min)")
+        onBlur={(raw) =>
+          commitNumber("hintsUnlockAfterMin", raw, setUnlockAfterInput, "Hints: unlock after (min)")
         }
       />
     </section>

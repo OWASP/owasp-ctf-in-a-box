@@ -487,7 +487,7 @@ export default function AdminEventTab({
         disabled={pending}
         status={statusOf("teamMaxMembers")}
         onChange={setTeamMaxMembersInput}
-        onBlur={() => commitNumber("teamMaxMembers", teamMaxMembersInput, setTeamMaxMembersInput, "Players per team")}
+        onBlur={(raw) => commitNumber("teamMaxMembers", raw, setTeamMaxMembersInput, "Players per team")}
       />
 
       {/* #464: every event needs an official launch. The launch IS the

@@ -26,6 +26,15 @@ export type FieldStatus =
   | { state: "saved" }
   | { state: "rejected"; message: string };
 
+/** What a number input holds, as the string a commit judges. The browser
+ *  reports text it can't read as a number (`12-`, `5e`) as an empty `value`,
+ *  the same as an emptied field, and says so only through `badInput`. Empty
+ *  means "use the default", so the two must not look alike: unreadable text
+ *  comes back as a string that is not a number. */
+export function typedNumber(input: { value: string; validity: { badInput: boolean } }): string {
+  return input.validity.badInput ? "not a number" : input.value;
+}
+
 /** The shell's decision on blur, as data. `noop` when nothing changed;
  *  `post` with the parsed whole number, or null when a stored value is blanked
  *  (the server clears it and the default applies again); `snapback` with the
@@ -133,7 +142,9 @@ export default function AdminNumberField({
   disabled: boolean;
   status: FieldStatus;
   onChange: (raw: string) => void;
-  onBlur: () => void;
+  /** Receives what was typed (see `typedNumber`). Commit this, not the draft:
+   *  the draft is "" for unreadable text. */
+  onBlur: (raw: string) => void;
 }) {
   const statusId = `${id}-status`;
   const rejected = status.state === "rejected";
@@ -156,7 +167,14 @@ export default function AdminNumberField({
           aria-invalid={rejected ? true : undefined}
           aria-describedby={hasLine ? statusId : undefined}
           onChange={(e) => onChange(e.target.value)}
-          onBlur={onBlur}
+          onBlur={(e) => {
+            const input = e.currentTarget;
+            const raw = typedNumber(input);
+            // React sees "" before and after a snap back to an unset value,
+            // so it would leave the unreadable text on screen.
+            if (input.validity.badInput) input.value = "";
+            onBlur(raw);
+          }}
           onWheel={blurOnWheel}
           className={INPUT_CLASS}
         />

@@ -378,8 +378,8 @@ export default function AdminClassicControls({
       disabled={pending}
       status={statusOf("classicCooldownSec")}
       onChange={setClassicCooldownSecInput}
-      onBlur={() =>
-        commitNumber("classicCooldownSec", classicCooldownSecInput, setClassicCooldownSecInput, "Submission cooldown (sec)")
+      onBlur={(raw) =>
+        commitNumber("classicCooldownSec", raw, setClassicCooldownSecInput, "Submission cooldown (sec)")
       }
     />
   );

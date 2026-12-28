@@ -224,9 +224,10 @@ play solo, and a captain cannot remove a member, disband, rename or issue a
 new code, confirmed or not: each would change the final standings (a join
 would carry banked Secure Development solves onto a team). The request is
 refused with "Scoring has closed: teams are final". An organizer can still
-move people from **Support**. Before launch and during play nothing changes.
-If the settings read fails, these actions are allowed and the failure is
-logged, the same fail-open direction as the registration check.
+move people from **Support**. Before launch and during play nothing changes,
+even with a Scoring closes left over from an earlier run, as after a master
+reset. If the settings read fails, these actions are allowed and the failure
+is logged, the same fail-open direction as the registration check.
 
 ![A contestant's profile: the header shows their points plus one done-out-of-available stat per enabled module, and the team card below carries the join code, invite link and captain controls](assets/profile.jpg)
 

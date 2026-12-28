@@ -1544,8 +1544,9 @@ describe("a create name with no letter or digit for its id", () => {
 describe("team changes after scoring closes (#824)", () => {
   const PAST = "2020-01-01T00:00:00.000Z";
   const FUTURE = "2999-01-01T00:00:00.000Z";
-  const windows = (scoringEndsAt: string | null, regOpen: string | null = null) =>
-    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [regOpen, null, null, scoringEndsAt] }]);
+  const LAUNCHED = "2019-12-31T00:00:00.000Z";
+  const windows = (scoringEndsAt: string | null, regOpen: string | null = null, scoringStartsAt: string | null = LAUNCHED) =>
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [regOpen, null, null, scoringEndsAt, scoringStartsAt] }]);
 
   it("refuses leaving once scoringEndsAt has passed, even when confirmed, and writes nothing", async () => {
     const store = await loadStore(true);
@@ -1595,6 +1596,33 @@ describe("team changes after scoring closes (#824)", () => {
     expect(await store.createTeam("octocat", "Late Team")).toEqual({ ok: false, error: store.SCORING_CLOSED_TEAM_ERROR });
     windows(PAST);
     expect(await store.createSoloTeam("octocat", "octocat")).toEqual({ ok: false, error: store.SCORING_CLOSED_TEAM_ERROR });
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no scoring start", null],
+    ["an unreadable one", "soon"],
+  ])("ignores a close left from an earlier run while the event is not launched (%s), as after a master reset", async (_name, start) => {
+    const store = await loadStore(true);
+    mocks.upstashEval.mockResolvedValue("ok");
+    windows(PAST, null, start);
+    expect((await store.createTeam("octocat", "New Team")).ok).toBe(true);
+    windows(PAST, null, start);
+    expect((await store.createSoloTeam("octocat", "octocat")).ok).toBe(true);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: "red-team" }]);
+    windows(PAST, null, start);
+    expect(await store.leaveTeam("octocat")).toEqual({ ok: true, team: null });
+    windows(PAST, null, start);
+    expect((await store.disbandTeam("captain", "red-team")).ok).toBe(true);
+    // The scripts get no deadline either, but still refuse if the close moves.
+    for (const call of mocks.upstashEval.mock.calls) expect(call[2].slice(-2)).toEqual([PAST, ""]);
+    expect(mocks.upstashPipeline.mock.calls[0][0][0]).toContain("scoringStartsAt");
+  });
+
+  it("still applies closed registration while the event is not launched", async () => {
+    const store = await loadStore(true);
+    windows(PAST, "0", null);
+    expect(await store.createTeam("octocat", "New Team")).toMatchObject({ ok: false, error: expect.stringMatching(/registration/i) });
     expect(mocks.upstashEval).not.toHaveBeenCalled();
   });
 

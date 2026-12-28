@@ -340,8 +340,9 @@ type TeamWindows = { registrationClosed: boolean; scoringOver: boolean; guardArg
 /** The registration window and whether scoring has ended, in one HMGET.
  *  Registration is closed by the organizer's toggle ("0"; the field is absent,
  *  i.e. open, by default) or outside its scheduled window. `scoringOver` is
- *  true only after `scoringEndsAt` has passed: an event that has not launched
- *  yet is not over.
+ *  true only after `scoringEndsAt` has passed on an event with a scoring
+ *  start: without one it is not launched, so not over, and the close is left
+ *  from an earlier run (a master reset clears the start and keeps the close).
  *
  *  Fails OPEN on either read-error shape: a transport failure
  *  (`upstashPipeline` throws) or a resolved per-command error (decodes as
@@ -352,7 +353,7 @@ type TeamWindows = { registrationClosed: boolean; scoringOver: boolean; guardArg
 async function readTeamWindows(): Promise<TeamWindows> {
   try {
     const [res] = await upstashPipeline([
-      ["HMGET", ADMIN_SETTINGS_KEY, "teamRegistrationOpen", "registrationStartsAt", "registrationEndsAt", "scoringEndsAt"],
+      ["HMGET", ADMIN_SETTINGS_KEY, "teamRegistrationOpen", "registrationStartsAt", "registrationEndsAt", "scoringEndsAt", "scoringStartsAt"],
     ]);
     if (res.error) {
       // A resolved per-command error (e.g. WRONGTYPE) — not a thrown
@@ -362,12 +363,13 @@ async function readTeamWindows(): Promise<TeamWindows> {
       console.error("team windows: settings read failed, failing open:", errorLabel(new Error(res.error)));
       return { registrationClosed: false, scoringOver: false, guardArgs: ["*", ""] };
     }
-    const [open, startsAt, endsAt, scoringEndsAt] = Array.isArray(res.result) ? (res.result as (string | null)[]) : [];
+    const [open, startsAt, endsAt, scoringEndsAt, scoringStartsAt] = Array.isArray(res.result) ? (res.result as (string | null)[]) : [];
     // Closed by the manual toggle OR by the scheduled registration window
     // (before start / after end). Mirrors admin-store's effectiveRegistrationOpen.
     const registrationClosed = open === "0" || outsideWindow(Date.now(), startsAt ?? null, endsAt ?? null);
-    const scoringOver = outsideWindow(Date.now(), null, scoringEndsAt ?? null);
-    const endsMs = scoringEndsAt ? Date.parse(scoringEndsAt) : NaN;
+    const launchSet = Number.isFinite(Date.parse(scoringStartsAt ?? ""));
+    const endsMs = launchSet ? Date.parse(scoringEndsAt ?? "") : NaN;
+    const scoringOver = Date.now() > endsMs;
     return { registrationClosed, scoringOver, guardArgs: [scoringEndsAt ?? "", Number.isFinite(endsMs) ? String(endsMs) : ""] };
   } catch (err) {
     console.error("team windows: settings read failed, failing open:", errorLabel(err));

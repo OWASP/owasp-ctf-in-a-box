@@ -1272,7 +1272,8 @@ rubric. The default is **5** minutes (a blank field means the default; it is
 the same `5` the fork workflow carries as `COOLDOWN_MINUTES`), the field
 accepts 0 to **1440** — a day, long enough for any "one scored run per
 session" policy and short enough that a typo cannot freeze scoring for a
-week — and `0` disables it.
+week — and `0` disables it. A run that was cancelled by a newer push, or
+that failed, gave no result and starts no cooldown.
 
 It takes effect on the **next push**, with no re-rendering of any fork's
 workflow: each fork's Action reads the current value from the event when it

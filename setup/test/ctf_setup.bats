@@ -2153,6 +2153,13 @@ EOF
   [ "$v" -ge 4 ]
 }
 
+@test "the workflow version was bumped for the cooldown that ignores unscored runs" {
+  # A fork still on stamp 4 starts the cooldown after a cancelled or failed
+  # run, so a second push during scoring goes unscored.
+  v="$(template_version)"
+  [ "$v" -ge 5 ]
+}
+
 # `allow-unsafe-pr-checkout` is load-bearing (ADR 43). actions/checkout refuses
 # a fork-PR checkout under `pull_request_target` without it, and that is step 3
 # of the scoring job — so removing this flag does not harden the workflow, it

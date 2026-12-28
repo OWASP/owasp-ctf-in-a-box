@@ -44,10 +44,16 @@ import {
  *  replace the draft silently, the exact failure being guarded against. */
 type EditorSnapshot = { kind: "none" } | { kind: "value"; json: string } | { kind: "unserializable" };
 
+/** What the form can change: everything but the position, which belongs to
+ *  the list, so moving an open item leaves its draft clean. */
+function serializeDraft(editor: unknown): string {
+  return JSON.stringify({ ...(editor as object), order: undefined });
+}
+
 /** Records what an editor looks like at the moment it opens. */
 export function snapshotEditor<Editor>(editor: Editor): EditorSnapshot {
   try {
-    return { kind: "value", json: JSON.stringify(editor) };
+    return { kind: "value", json: serializeDraft(editor) };
   } catch {
     // No draft type has a cycle. If one ever does, the cost of being wrong is
     // a confirmation nobody needed, not work thrown away.
@@ -67,7 +73,7 @@ export function editorIsDirty<Editor>(current: Editor | null, snapshot: EditorSn
   if (current === null || snapshot.kind === "none") return false;
   if (snapshot.kind === "unserializable") return true;
   try {
-    return JSON.stringify(current) !== snapshot.json;
+    return serializeDraft(current) !== snapshot.json;
   } catch {
     return true;
   }
@@ -160,22 +166,22 @@ export async function postRow<Row, Editor, Payload>(
   return { ok: true, row };
 }
 
-type ReorderOutcome<Row> = { ok: true } | { ok: false; message: string; fresh: LoadResult<Row> };
+type ReorderOutcome<Row> = { ok: true } | { ok: false; message: string; written: readonly Row[]; fresh: LoadResult<Row> };
 
 /** The reorder write-back: re-saves each changed row, in order, through the
  *  upsert route. On the FIRST failure it stops and re-reads the lists from
  *  the store — earlier rows are already stored with their new order, so the
  *  pre-move list is no longer what the store has (#283) — and returns the
- *  reorder's own message alongside that fresh read. Exported for direct
- *  testing against a stubbed `fetch`. */
+ *  reorder's own message alongside that fresh read and the rows that were
+ *  written. Exported for direct testing against a stubbed `fetch`. */
 export async function writeBackReorder<Row, Editor, Payload>(
   config: Pick<AdminResourceConfig<Row, Editor, Payload>, "endpoint" | "describeError" | "rows" | "parseList" | "loadErrorMessage" | "parseUpsert">,
   changed: readonly Row[],
   rowPayload: (row: Row) => Payload,
 ): Promise<ReorderOutcome<Row>> {
-  for (const row of changed) {
+  for (const [i, row] of changed.entries()) {
     const result = await postRow(config, rowPayload(row));
-    if (!result.ok) return { ok: false, message: result.message, fresh: await loadResource(config) };
+    if (!result.ok) return { ok: false, message: result.message, written: changed.slice(0, i), fresh: await loadResource(config) };
   }
   return { ok: true };
 }
@@ -213,8 +219,9 @@ export type AdminResource<Row, Item, Editor> = {
   confirmDraftSwitch: () => void;
   /** Keeps the current draft; the parked editor is dropped. */
   cancelDraftSwitch: () => void;
-  /** True while a save OR a reorder is in flight, as is `reorderPending`: both
-   *  post whole rows, so overlapping ones overwrite each other's change. */
+  /** True while ANY write is in flight, as is `reorderPending`. A save and a
+   *  reorder post whole rows, so one that overlaps another write puts back
+   *  what that write changed, or an item it deleted. */
   formPending: boolean;
   formError: string | null;
   /** Closes the form unless a save is in flight. */
@@ -269,7 +276,7 @@ export function useAdminResource<Row, Item, Editor, Payload>(
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [reorderPending, setReorderPending] = useState(false);
-  const writePending = formPending || reorderPending;
+  const writePending = formPending || reorderPending || deletePending;
 
   /** Replaces local state with a fresh read of the store. Shared by the mount
    *  effect and `reload`, so an import's refresh and a Retry click land the
@@ -371,6 +378,7 @@ export function useAdminResource<Row, Item, Editor, Payload>(
   }
 
   async function remove(id: string): Promise<void> {
+    if (writePending) return;
     setDeletePending(true);
     setDeleteError(null);
     try {
@@ -408,13 +416,13 @@ export function useAdminResource<Row, Item, Editor, Payload>(
     if (!outcome.ok) {
       // The store, not `before`, is the source of truth for what landed:
       // rows written before the failure keep their new order there. Show
-      // the store's list when it can be read, the pre-move list when it
-      // cannot, and the reorder's own error either way.
+      // the store's list when it can be read, the pre-move list with those
+      // rows moved when it cannot, and the reorder's own error either way.
       if (outcome.fresh.ok) {
         setRows(outcome.fresh.rows);
         setCategories(outcome.fresh.categories);
       } else {
-        setRows(before);
+        setRows(outcome.written.reduce((list, row) => upsertRow(list, row, accessors), before));
       }
       setListError(outcome.message);
     }

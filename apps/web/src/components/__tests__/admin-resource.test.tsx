@@ -301,10 +301,11 @@ describe("useAdminResource — a reorder and an open editor", () => {
   const editorFor = (row: Row): Positioned => ({ mode: "edit", ...row.item });
 
   /** The hook over a store that keeps what is posted. `hold()` parks replies
-   *  until the returned release is called. */
+   *  until the returned release is called; `refuse` picks requests to fail. */
   async function mounted() {
     const store = new Map(["a", "b", "c"].map((id, i) => [id, item(id, i + 1).item]));
     let gate: Promise<void> = Promise.resolve();
+    const server: { refuse?: (method: string, posted?: Item) => boolean } = {};
     const hold = () => {
       let release = () => {};
       gate = new Promise((resolve) => (release = resolve));
@@ -313,9 +314,14 @@ describe("useAdminResource — a reorder and an open editor", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (_url: string, init?: RequestInit) => {
-        if (!init?.body) return jsonResponse(200, { things: [...store.values()].map((stored) => ({ item: stored, secret: "" })) });
-        const posted = JSON.parse(String(init.body)) as Item;
+        const posted = init?.body ? (JSON.parse(String(init.body)) as Item) : undefined;
         await gate;
+        if (server.refuse?.(init?.method ?? "GET", posted)) return jsonResponse(503, { error: "redis down" });
+        if (!posted) return jsonResponse(200, { things: [...store.values()].map((stored) => ({ item: stored, secret: "" })) });
+        if (init?.method === "DELETE") {
+          store.delete(posted.id);
+          return jsonResponse(200, { ok: true });
+        }
         store.set(posted.id, posted);
         return jsonResponse(200, { item: posted });
       }),
@@ -328,7 +334,7 @@ describe("useAdminResource — a reorder and an open editor", () => {
       }),
     );
     await waitFor(() => expect(result.current.loaded).toBe(true));
-    return { result, store, hold };
+    return { result, store, hold, server };
   }
 
   it("saves an item where it was moved to while its editor was open", async () => {
@@ -346,6 +352,8 @@ describe("useAdminResource — a reorder and an open editor", () => {
     const { result } = await mounted();
     act(() => void result.current.openEditor(editorFor(result.current.rows[2])));
     await act(() => result.current.move(2, 0));
+    act(() => result.current.setEditing({ ...result.current.editing!, title: "typed" }));
+    act(() => result.current.setEditing({ ...result.current.editing!, title: "C" }));
     act(() => void result.current.openEditor({ mode: "edit", id: "new", title: "", order: 4 }));
     expect(result.current.pendingEditor).toBeNull();
     expect(result.current.editing).toMatchObject({ id: "new", order: 4 });
@@ -374,6 +382,46 @@ describe("useAdminResource — a reorder and an open editor", () => {
     await act(() => saving);
     expect([...store.values()]).toEqual([{ id: "a", title: "A edited", order: 1 }, item("b", 2).item, item("c", 3).item]);
     expect(result.current.reorderPending).toBe(false);
+  });
+
+  it("refuses a delete while a reorder is writing, and keeps its confirmation open", async () => {
+    const { result, store, hold } = await mounted();
+    act(() => result.current.requestDelete(result.current.rows[0].item));
+    const release = hold();
+    let moving: Promise<void> = Promise.resolve();
+    act(() => void (moving = result.current.move(1, 0)));
+    await act(() => result.current.remove("a"));
+    expect(result.current.deleteTarget).toMatchObject({ id: "a" });
+    release();
+    await act(() => moving);
+    expect(store.has("a")).toBe(true);
+
+    await act(() => result.current.remove("a"));
+    expect(store.has("a")).toBe(false);
+    expect(result.current.deleteTarget).toBeNull();
+  });
+
+  it("holds the form and the list while a delete is writing", async () => {
+    const { result, store, hold } = await mounted();
+    const release = hold();
+    let removing: Promise<void> = Promise.resolve();
+    act(() => void (removing = result.current.remove("c")));
+    expect(result.current.formPending).toBe(true);
+    expect(result.current.reorderPending).toBe(true);
+    await act(() => result.current.move(2, 0));
+    release();
+    await act(() => removing);
+    expect([...store.keys()]).toEqual(["a", "b"]);
+    expect(result.current.formPending).toBe(false);
+  });
+
+  it("shows the positions that were stored when a reorder fails and the list can't be re-read", async () => {
+    const { result, store, server } = await mounted();
+    server.refuse = (method, posted) => method === "GET" || posted?.id === "a";
+    await act(() => result.current.move(2, 0));
+    expect(result.current.listError).toContain("redis down");
+    expect(store.get("c")?.order).toBe(1);
+    expect(Object.fromEntries(result.current.rows.map((r) => [r.item.id, r.item.order]))).toEqual({ a: 1, b: 2, c: 1 });
   });
 });
 

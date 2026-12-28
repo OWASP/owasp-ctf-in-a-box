@@ -381,8 +381,9 @@ answer-set format even though they're separate code paths:
   (drag, or per-row Move up/Move down for keyboard operation) and the pure
   `reorderQuestions(list, from, to)` recomputes every row's `order` from its
   new position, with only the changed rows POSTed back. An editor open
-  meanwhile saves the item where the list now has it, and a save and a
-  reorder never overlap, because each POSTs whole rows. Storage and the
+  meanwhile saves the item where the list now has it, and a save, a
+  reorder and a delete never overlap, because a save or a reorder POSTs whole
+  rows. Storage and the
   read path are unchanged — `listQuestions` still sorts by `order`.
 - `ctf:quiz:key` — the correct-choice-id set per question, always stored as
   a sorted JSON array (a `"single"` question is simply the one-element

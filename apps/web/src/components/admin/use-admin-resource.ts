@@ -24,7 +24,7 @@
 // list looks like. This hook decides when a write happens and what state it
 // moves; the panel decides what is written and what is shown.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type DescribeError, parseJson, sendJson } from "@/components/admin/fetch";
 import {
   type RowAccessors,
@@ -277,6 +277,23 @@ export function useAdminResource<Row, Item, Editor, Payload>(
 
   const [reorderPending, setReorderPending] = useState(false);
   const writePending = formPending || reorderPending || deletePending;
+  const lastWrite = useRef<Promise<unknown>>(Promise.resolve());
+
+  function tracked<T>(write: Promise<T>): Promise<T> {
+    lastWrite.current = write;
+    return write;
+  }
+
+  /** Re-reads the lists with no write in flight. A read that a write overtook
+   *  holds the rows from before it, so it is dropped and read again. */
+  async function readLists(): Promise<LoadResult<Row>> {
+    for (;;) {
+      const write = lastWrite.current;
+      await write;
+      const result = await loadResource(config);
+      if (lastWrite.current === write) return result;
+    }
+  }
 
   /** Replaces local state with a fresh read of the store. Shared by the mount
    *  effect and `reload`, so an import's refresh and a Retry click land the
@@ -310,13 +327,13 @@ export function useAdminResource<Row, Item, Editor, Payload>(
   }, []);
 
   async function reload(): Promise<void> {
-    applyLoad(await loadResource(config));
+    applyLoad(await readLists());
   }
 
   async function submitEditor(editor: Editor): Promise<void> {
     setFormPending(true);
     setFormError(null);
-    const result = await postRow(config, config.toPayload(editor));
+    const result = await tracked(postRow(config, config.toPayload(editor)));
     setFormPending(false);
     if (!result.ok) {
       setFormError(result.message);
@@ -382,7 +399,7 @@ export function useAdminResource<Row, Item, Editor, Payload>(
     setDeletePending(true);
     setDeleteError(null);
     try {
-      const result = await sendJson<{ error?: string }>(config.endpoint, { method: "DELETE", body: { id } }, config.describeError);
+      const result = await tracked(sendJson<{ error?: string }>(config.endpoint, { method: "DELETE", body: { id } }, config.describeError));
       if (!result.ok) {
         setDeleteError(result.message);
         return;
@@ -412,7 +429,7 @@ export function useAdminResource<Row, Item, Editor, Payload>(
     onWrite?.();
     setReorderPending(true);
     setListError(null);
-    const outcome = await writeBackReorder(config, changed, rowPayload);
+    const outcome = await tracked(writeBackReorder(config, changed, rowPayload));
     if (!outcome.ok) {
       // The store, not `before`, is the source of truth for what landed:
       // rows written before the failure keep their new order there. Show

@@ -85,7 +85,8 @@ export default function EditorFrame({
 }: {
   heading: string;
   /** Identifies what is being edited (the item's id, or "new"); a change
-   *  re-runs the scroll-into-view and focus. */
+   *  re-runs the scroll-into-view and focus. The focus waits for `pending`
+   *  to clear, because a disabled field cannot take it. */
   focusKey: string;
   pending: boolean;
   /** Whether the draft could be submitted as-is; gates the submit button. */
@@ -100,14 +101,19 @@ export default function EditorFrame({
   children: ReactNode;
 }) {
   const formRef = useRef<HTMLDivElement>(null);
+  const focusedKey = useRef<string | null>(null);
   useEffect(() => {
+    formRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [focusKey]);
+  useEffect(() => {
+    if (pending || focusedKey.current === focusKey) return;
+    focusedKey.current = focusKey;
     const card = formRef.current;
-    card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     const target =
       card?.querySelector<HTMLElement>(`[${EDITOR_FOCUS_ATTR}]`) ??
       card?.querySelector<HTMLElement>("input[type='text']");
     target?.focus({ preventScroll: true });
-  }, [focusKey]);
+  }, [focusKey, pending]);
 
   return (
     <div ref={formRef} className="flex flex-col gap-3 rounded-md border border-[#2563eb]/30 bg-white/[0.04] p-4">

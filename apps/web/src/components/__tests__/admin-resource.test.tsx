@@ -315,9 +315,10 @@ describe("useAdminResource — a reorder and an open editor", () => {
       "fetch",
       vi.fn(async (_url: string, init?: RequestInit) => {
         const posted = init?.body ? (JSON.parse(String(init.body)) as Item) : undefined;
+        const listed = [...store.values()];
         await gate;
         if (server.refuse?.(init?.method ?? "GET", posted)) return jsonResponse(503, { error: "redis down" });
-        if (!posted) return jsonResponse(200, { things: [...store.values()].map((stored) => ({ item: stored, secret: "" })) });
+        if (!posted) return jsonResponse(200, { things: listed.map((stored) => ({ item: stored, secret: "" })) });
         if (init?.method === "DELETE") {
           store.delete(posted.id);
           return jsonResponse(200, { ok: true });
@@ -413,6 +414,30 @@ describe("useAdminResource — a reorder and an open editor", () => {
     await act(() => removing);
     expect([...store.keys()]).toEqual(["a", "b"]);
     expect(result.current.formPending).toBe(false);
+  });
+
+  it("drops a list read that a reorder overtook, and reads again", async () => {
+    const { result, hold } = await mounted();
+    const releaseRead = hold();
+    let reading: Promise<void> = Promise.resolve();
+    act(() => void (reading = result.current.reload()));
+    hold()();
+    await act(() => result.current.move(2, 0));
+    releaseRead();
+    await act(() => reading);
+    expect(result.current.rows.map((r) => [r.item.id, r.item.order])).toEqual([["c", 1], ["a", 2], ["b", 3]]);
+  });
+
+  it("holds a list read until the reorder in flight is stored", async () => {
+    const { result, hold } = await mounted();
+    const release = hold();
+    let moving: Promise<void> = Promise.resolve();
+    let reading: Promise<void> = Promise.resolve();
+    act(() => void (moving = result.current.move(2, 0)));
+    act(() => void (reading = result.current.reload()));
+    release();
+    await act(() => Promise.all([moving, reading]));
+    expect(result.current.rows.map((r) => [r.item.id, r.item.order])).toEqual([["c", 1], ["a", 2], ["b", 3]]);
   });
 
   it("shows the positions that were stored when a reorder fails and the list can't be re-read", async () => {

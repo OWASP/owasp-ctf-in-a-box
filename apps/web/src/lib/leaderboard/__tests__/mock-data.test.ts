@@ -40,6 +40,25 @@ describe("buildMockTeams", () => {
     expect(segFault.points).toBe(expected);
   });
 
+  it("gives a team the union of its members' solves in every target one of them started", () => {
+    const team = buildMockTeams(buildMockEntries()).find((t) => t.slug === "seg-fault")!;
+
+    // Both members started juice-shop; only octocat patched its third challenge.
+    expect(team.apps?.["juice-shop"]).toEqual({
+      app: "juice-shop",
+      points: 5,
+      maxPoints: 8,
+      patched: 3,
+      total: 4,
+      solvedIds: ["redirectCryptoCurrencyChallenge", "loginAdminChallenge", "reflectedXssChallenge"],
+    });
+    // vampi is octocat's alone, vulnerableapp is mona's alone, and neither
+    // started securityshepherd.
+    expect(team.apps?.vampi?.patched).toBe(2);
+    expect(team.apps?.vulnerableapp?.patched).toBe(1);
+    expect(team.apps).not.toHaveProperty("securityshepherd");
+  });
+
   it("includes a captain and full membership on every team", () => {
     const entries = buildMockEntries();
     const teams = buildMockTeams(entries);

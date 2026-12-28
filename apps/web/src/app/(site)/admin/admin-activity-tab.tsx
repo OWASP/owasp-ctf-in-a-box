@@ -18,6 +18,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVITY_TYPES } from "@/lib/activity-keys";
+import { isTeamSlug } from "@/lib/adjustment-keys";
 import { adminTime, DEFAULT_EVENT_TIME_ZONE, wallToInstant } from "@/lib/event-time";
 import AdminLiveStamp from "./admin-live-stamp";
 import { MODULE_LABEL } from "./vocabulary";
@@ -115,6 +116,7 @@ export const TYPE_LABELS: Record<string, string> = {
   // row's detail; the label stays true for both.
   "sd-held": "score held",
   "sd-released": "held score released",
+  adjustment: "score adjustment",
 };
 
 /** Compact row timestamp on the event's clock, "08-24 15:03:27 GMT-3" — see
@@ -162,6 +164,16 @@ function parseSearch(text: string): { field: Field; needle: string }[] {
   return terms;
 }
 
+/** The team an adjustment detail names. A normal row is
+ *  `added|removed ±N slug`. Older rows may still carry ` · reason` after
+ *  the slug; `team:` matches the slug only. A removal whose stored row did
+ *  not parse is logged as `removed <id>`, which has no slug. */
+function adjustmentSlug(detail: string | undefined): string | undefined {
+  const match = /^(?:added|removed) [+−]\d+ (\S+)(?: · [\s\S]*)?$/.exec(detail ?? "");
+  const slug = match?.[1];
+  return slug && isTeamSlug(slug) ? slug : undefined;
+}
+
 function matchesTerm(e: ActivityEntry, field: Field, needle: string, zone: string): boolean {
   const has = (value: string | undefined) => !!value && value.toLowerCase().includes(needle);
   const typeText = `${e.type} ${TYPE_LABELS[e.type] ?? ""}`;
@@ -173,6 +185,7 @@ function matchesTerm(e: ActivityEntry, field: Field, needle: string, zone: strin
     case "detail":
       return has(e.detail);
     case "team":
+      if (e.type === "adjustment") return has(adjustmentSlug(e.detail));
       return e.type.startsWith("team-") && has(e.detail);
     default:
       return has(e.name) || has(typeText) || has(e.detail) || has(formatWhen(e.at, zone));
@@ -427,8 +440,8 @@ export default function AdminActivityTab({
 
       {!entries && !error && (
         <p className="text-sm text-muted">
-          Sign-ins, solves, and team changes, newest first. Entries name the challenge or team
-          involved — never a flag or an answer.
+          Sign-ins, solves, team changes, and score adjustments, newest first. Entries name the
+          challenge, question, or team involved — never a flag or an answer.
         </p>
       )}
 

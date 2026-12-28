@@ -83,6 +83,17 @@ export function closesOnDelete<Editor>(editing: Editor | null, id: string): bool
   return "id" in editing && (editing as { id: unknown }).id === id;
 }
 
+/** The open editor, at the position the list has its item in now.
+ *
+ *  An editor records the position its item had when it opened, and the list
+ *  can still be reordered behind it; saving the recorded one would move the
+ *  item back. A new item is in no row yet and keeps its own. */
+function atListedOrder<Row, Editor>(editor: Editor | null, list: readonly Row[], rows: RowAccessors<Row>): Editor | null {
+  if (!editor || typeof editor !== "object" || !("id" in editor) || !("order" in editor)) return editor;
+  const row = list.find((r) => rows.id(r) === editor.id);
+  return row ? { ...editor, order: rows.order(row) } : editor;
+}
+
 type LoadResult<Row> = { ok: true; rows: Row[]; categories: string[] } | { ok: false; message: string };
 
 type PostResult<Row> = { ok: true; row: Row } | { ok: false; message: string };
@@ -185,6 +196,7 @@ export type AdminResource<Row, Item, Editor> = {
   /** The position a brand-new item takes. */
   nextOrder: number;
 
+  /** The open editor. Its `order` follows the list, not the moment it opened. */
   editing: Editor | null;
   /** Records a change to the OPEN editor — what the form calls per keystroke.
    *  To open a different one, use `openEditor`, which guards the draft. */
@@ -201,6 +213,8 @@ export type AdminResource<Row, Item, Editor> = {
   confirmDraftSwitch: () => void;
   /** Keeps the current draft; the parked editor is dropped. */
   cancelDraftSwitch: () => void;
+  /** True while a save OR a reorder is in flight, as is `reorderPending`: both
+   *  post whole rows, so overlapping ones overwrite each other's change. */
   formPending: boolean;
   formError: string | null;
   /** Closes the form unless a save is in flight. */
@@ -255,6 +269,7 @@ export function useAdminResource<Row, Item, Editor, Payload>(
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [reorderPending, setReorderPending] = useState(false);
+  const writePending = formPending || reorderPending;
 
   /** Replaces local state with a fresh read of the store. Shared by the mount
    *  effect and `reload`, so an import's refresh and a Retry click land the
@@ -379,7 +394,7 @@ export function useAdminResource<Row, Item, Editor, Payload>(
 
   async function move(from: number, to: number): Promise<void> {
     const rowPayload = config.rowPayload;
-    if (!rowPayload || from === to || reorderPending) return;
+    if (!rowPayload || from === to || writePending) return;
     const before = rows;
     const after = reorderRows(before, from, to, accessors);
     const changed = changedOrderRows(before, after, accessors);
@@ -415,13 +430,13 @@ export function useAdminResource<Row, Item, Editor, Payload>(
     loaded,
     reload,
     nextOrder: nextOrderOf(rows, accessors),
-    editing,
+    editing: atListedOrder(editing, rows, accessors),
     setEditing,
     openEditor,
     pendingEditor,
     confirmDraftSwitch,
     cancelDraftSwitch,
-    formPending,
+    formPending: writePending,
     formError,
     cancelEditor,
     submitEditor,
@@ -431,7 +446,7 @@ export function useAdminResource<Row, Item, Editor, Payload>(
     requestDelete,
     cancelDelete,
     remove,
-    reorderPending,
+    reorderPending: writePending,
     move,
   };
 }

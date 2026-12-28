@@ -22,7 +22,7 @@ import { launchState, outsideScoringWindow, outsideWindow, serverFloorNow } from
 import { TEAM_MAX_MEMBERS, TEAM_MAX_MEMBERS_MAX } from "@/lib/team-limits";
 import { PROVIDER_LABEL, PROVIDER_SWITCH_FIELD, type SignInProviderId } from "@/lib/sign-in-providers";
 import { DEFAULT_EVENT_IDENTITY, EVENT_IDENTITY_MAX, type EventIdentityKey } from "@/lib/event-identity";
-import { DEFAULT_EVENT_TIME_ZONE, instantToWall, resolveTimeZone, wallToInstant, zoneLabel } from "@/lib/event-time";
+import { DEFAULT_EVENT_TIME_ZONE, instantToWall, readWallInput, resolveTimeZone, zoneLabel } from "@/lib/event-time";
 import AdminEventControls from "@/components/admin-event-controls";
 import AdminNumberField, { FieldStatusLine, type FieldStatus } from "@/components/admin-number-field";
 import AdminSwitch from "@/components/admin-switch";
@@ -92,7 +92,24 @@ export const EVENT_IDENTITY_ROWS: readonly {
 // wall-clock string, read on the EVENT's clock (#547) — not the organizer's
 // laptop — and stored as the absolute ISO instant. Empty clears (null).
 const toZoneInput = (iso: string | null, zone: string): string => instantToWall(iso, zone);
-const fromZoneInput = (s: string, zone: string): string | null => (s ? wallToInstant(s, zone) : null);
+
+/** A schedule field's decision on blur: nothing changed, a date to store (null
+ *  when the field was emptied), or one that can't be read, with the sentence
+ *  the field shows while it goes back to `stored`. Exported for direct
+ *  testing. */
+export function scheduleCommit(
+  input: { value: string; validity: { badInput: boolean } },
+  stored: string,
+  zone: string,
+): { kind: "noop" } | { kind: "post"; iso: string | null } | { kind: "snapback"; message: string } {
+  const read = readWallInput(input, zone);
+  if (read.kind === "incomplete") {
+    const kept = stored ? `kept ${stored.replace("T", " ")}` : "left blank";
+    return { kind: "snapback", message: `Not a complete date and time — ${kept}.` };
+  }
+  if (input.value === stored) return { kind: "noop" };
+  return { kind: "post", iso: read.kind === "instant" ? read.iso : null };
+}
 
 /** The Timezone row's suggestions, filled after mount: the server's and the
  *  browser's Intl zone lists can differ, and a datalist rendered on both
@@ -112,7 +129,8 @@ function TimeZoneOptions({ id }: { id: string }) {
   );
 }
 
-function ScheduleField({
+/** Exported for direct testing. */
+export function ScheduleField({
   label,
   value,
   zone,
@@ -141,16 +159,21 @@ function ScheduleField({
   // also re-syncs when the applied value changes (another field's POST
   // returning fresh settings), which the old one-shot useState never did.
   const [input, setInput] = useState("");
+  const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(() => {
     // Deferred so this reads as subscribing to the applied value rather than
     // a render-time computation — satisfies react-hooks/set-state-in-effect.
-    const timeout = setTimeout(() => setInput(toZoneInput(value, zone)), 0);
+    const timeout = setTimeout(() => {
+      setInput(toZoneInput(value, zone));
+      // The refusal quotes the stored time, which is not the one shown now.
+      setRefusal(null);
+    }, 0);
     return () => clearTimeout(timeout);
   }, [value, zone]);
   const canonical = toZoneInput(value, zone);
-  const rejected = status.state === "rejected";
+  const rejected = refusal !== null || status.state === "rejected";
   const line =
-    status.state === "pending" ? "Saving…" : status.state === "saved" ? "Saved" : status.state === "rejected" ? status.message : null;
+    refusal ?? (status.state === "pending" ? "Saving…" : status.state === "saved" ? "Saved" : status.state === "rejected" ? status.message : null);
   const statusId = `schedule-${label.toLowerCase().replace(/\s+/g, "-")}-status`;
   return (
     <div className="flex flex-col gap-1">
@@ -163,9 +186,18 @@ function ScheduleField({
           aria-invalid={rejected ? true : undefined}
           aria-describedby={line ? statusId : undefined}
           onChange={(e) => setInput(e.target.value)}
-          onBlur={() => {
-            if (input === canonical) return;
-            void onCommit(fromZoneInput(input, zone)).then((ok) => {
+          onBlur={(e) => {
+            const decision = scheduleCommit(e.currentTarget, canonical, zone);
+            setRefusal(decision.kind === "snapback" ? decision.message : null);
+            if (decision.kind === "noop") return;
+            if (decision.kind === "snapback") {
+              // Set on the element too: over a blank stored value React sees
+              // "" before and after, and would leave the partial date there.
+              e.currentTarget.value = canonical;
+              setInput(canonical);
+              return;
+            }
+            void onCommit(decision.iso).then((ok) => {
               if (!ok) setInput(canonical);
             });
           }}

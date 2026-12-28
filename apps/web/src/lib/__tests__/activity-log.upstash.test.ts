@@ -29,6 +29,7 @@ describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis"
 
   let savedSettings: string[] = [];
   let savedLogEntries: string[] = [];
+  let backedUp = false;
 
   beforeAll(async () => {
     vi.resetModules();
@@ -46,6 +47,7 @@ describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis"
     );
     savedSettings = Array.isArray(settingsRes.result) ? (settingsRes.result as string[]) : [];
     savedLogEntries = Array.isArray(logRes.result) ? (logRes.result as string[]) : [];
+    backedUp = true;
 
     assertPipelineOk(
       await pipeline([
@@ -57,25 +59,21 @@ describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis"
   });
 
   afterAll(async () => {
-    if (!pipeline) return;
-    try {
-      const restoreCmds: (string | number)[][] = [
-        ["DEL", ADMIN_SETTINGS_KEY],
-        ["DEL", ACTIVITY_LOG_KEY],
-      ];
-      if (savedSettings.length > 0) {
-        restoreCmds.push(["HSET", ADMIN_SETTINGS_KEY, ...savedSettings]);
-      }
-      if (savedLogEntries.length > 0) {
-        restoreCmds.push(["RPUSH", ACTIVITY_LOG_KEY, ...savedLogEntries]);
-      }
-      assertPipelineOk(
-        await pipeline(restoreCmds),
-        "activity-log live test: restore state",
-      );
-    } catch {
-      // Best-effort cleanup
+    if (!pipeline || !backedUp) return;
+    const restoreCmds: (string | number)[][] = [
+      ["DEL", ADMIN_SETTINGS_KEY],
+      ["DEL", ACTIVITY_LOG_KEY],
+    ];
+    if (savedSettings.length > 0) {
+      restoreCmds.push(["HSET", ADMIN_SETTINGS_KEY, ...savedSettings]);
     }
+    if (savedLogEntries.length > 0) {
+      restoreCmds.push(["RPUSH", ACTIVITY_LOG_KEY, ...savedLogEntries]);
+    }
+    assertPipelineOk(
+      await pipeline(restoreCmds),
+      "activity-log live test: restore state",
+    );
   });
 
   it("keeps web and sync LOG_ACTIVITY_SCRIPT identical", () => {
@@ -139,10 +137,30 @@ describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis"
       "activity-log live test: sync fresh eval",
     );
 
+    const equalResetAt = Date.now();
+    const equalDetail = `vt-${RUN}-equal`;
+    assertPipelineOk(
+      await pipeline([
+        ["HSET", ADMIN_SETTINGS_KEY, "resetAt", String(equalResetAt)],
+        [
+          "EVAL",
+          syncScript,
+          2,
+          ACTIVITY_LOG_KEY,
+          ADMIN_SETTINGS_KEY,
+          JSON.stringify({ at: new Date(equalResetAt).toISOString(), type: "quiz-solve", userId: actor.id, name: actor.name, detail: equalDetail }),
+          String(equalResetAt),
+          ACTIVITY_LOG_MAX - 1,
+        ],
+      ]),
+      "activity-log live test: equal-timestamp eval",
+    );
+
     const { entries } = await listActivity(0, 20);
     const details = entries.map((e) => e.detail);
     expect(details).toContain(freshDetail);
     expect(details).toContain(syncFreshDetail);
+    expect(details).toContain(equalDetail);
     expect(details).not.toContain(staleDetail);
     expect(details).not.toContain(syncStaleDetail);
   });

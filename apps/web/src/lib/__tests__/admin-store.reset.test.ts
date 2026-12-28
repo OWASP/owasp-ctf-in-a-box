@@ -144,6 +144,7 @@ describe("resetEvent", () => {
       classicLastAt: 2,
       classicOpened: 2,
       activity: 2,
+      feed: 2,
       announcements: 2,
       sponsors: 2,
       sponsorsLogo: 2,
@@ -180,6 +181,7 @@ describe("resetEvent", () => {
       "ctf:classic:lastAt",
       "ctf:classic:opened:*",
       "ctf:activity:log",
+      "ctf:feed:*",
       "ctf:announce:*",
       "ctf:sponsors",
       "ctf:sponsors:logo",
@@ -192,7 +194,8 @@ describe("resetEvent", () => {
     expect(script).toContain("'paused', '1'");
     // The release claims, seed marker and next instant go in the same atomic
     // step as the trailing generation bump (#906; the live suite runs it).
-    for (const n of [7, 8, 9]) expect(script).toContain(`if KEYS[${n}] then redis.call('DEL', KEYS[${n}]) end`);
+    for (const n of [7, 8, 9, 11, 12, 13]) expect(script).toContain(`if KEYS[${n}] then redis.call('DEL', KEYS[${n}]) end`);
+    expect(script).toContain("if KEYS[10] then redis.call('INCR', KEYS[10]) end");
     expect(keys).toEqual([
       "ctf:admin:settings",
       "ctf:admin:audit",
@@ -203,6 +206,10 @@ describe("resetEvent", () => {
       "ctf:announce:release",
       "ctf:announce:release-seeded",
       "ctf:announce:release-next",
+      "ctf:admin:feed-generation",
+      "ctf:feed:recent-solves",
+      "ctf:feed:recent-solves:data",
+      "ctf:feed:recent-solves:seen",
     ]);
     expect(args[0]).toBe("alice"); // updatedBy: the actor's name
     const auditLine = JSON.parse(String(args[3]));

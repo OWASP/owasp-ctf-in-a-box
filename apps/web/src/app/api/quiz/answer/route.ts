@@ -6,6 +6,7 @@ import { notifyFirstBlood } from "@/lib/announce/notify";
 import { isModuleLive } from "@/lib/enabled-modules";
 import { launchApiAccess } from "@/lib/launch";
 import { answerQuestion, QUIZ_ID_RE } from "@/lib/quiz-store";
+import { captureRecentSolvesGeneration, recordRecentSolve } from "@/lib/recent-solves";
 import { cooldownResponse } from "@/lib/cooldown-response";
 import { hasTeam } from "@/lib/team-store";
 
@@ -99,6 +100,9 @@ export async function POST(request: Request) {
   // a deleted player's cached session passes getPlayer, and a slow body
   // must not widen the gap between the check and the write.
   if (!(await accountExists(player.id))) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  // Captured before grading: a master reset during grading must reject the
+  // eventual feed write rather than let this pre-reset solve into the new event.
+  const feedGeneration = preview ? null : await captureRecentSolvesGeneration();
   const result = await answerQuestion(playerId, questionId, choices, { dryRun: preview });
   if (result.ok) {
     // An admin preview (#464): graded by the same script, nothing recorded —
@@ -110,11 +114,21 @@ export async function POST(request: Request) {
         : NextResponse.json({ correct: false, dryRun: true });
     }
     if (!result.correct) return NextResponse.json({ correct: false });
-    // Activity log (issue #212): fresh solves only — an idempotent
-    // re-submission banked nothing. The question id, never the choices;
-    // logActivity is fail-open, so it cannot fail an answer that already
-    // landed.
-    if (!result.already) await logActivity("quiz-solve", player, questionId);
+    // Activity log and projector feed: fresh solves only — an idempotent
+    // re-submission banked nothing. The question id, never the choices; both
+    // writers are fail-open, so neither can fail an answer that already landed.
+    if (!result.already) {
+      await Promise.all([
+        logActivity("quiz-solve", player, questionId),
+        recordRecentSolve({
+          module: "quiz",
+          challengeId: questionId,
+          points: result.points,
+          playerId,
+          generation: feedGeneration,
+        }),
+      ]);
+    }
     // First blood (#590): non-blocking, fresh solves only — same contract
     // as classic/submit's hook.
     if (!result.already) {

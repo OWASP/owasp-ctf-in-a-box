@@ -461,72 +461,78 @@ const SECURE_DEV_RETURNS_WARNING =
 async function resetProgressOf(player: string, actor: AuditActor): Promise<ResetScope> {
   // Capture team incarnation and classic/quiz solve ids before wiping them so
   // the projector feed can drop revoked solves (and free their dedup keys)
-  // once the reset lands.
+  // even if a later stage fails after earlier progress is already gone.
   const feedSnapshot = await snapshotPlayerFeedContext(player);
-  const secureDev = await clearSecureDevSolves(player);
+  let secureDevSolves: { target: string; challengeId: string }[] = [];
+  let cleared: ResetScope["cleared"];
+  try {
+    const secureDev = await clearSecureDevSolves(player);
+    secureDevSolves = secureDev.solves;
 
-  // MIND WHAT EACH AGGREGATE IS KEYED BY — they are not alike, and treating
-  // them alike is a silent corruption.
-  //
-  //   ctf:quiz:points      HINCRBY <player>      per PLAYER
-  //   ctf:quiz:answered    HINCRBY <player>      per PLAYER
-  //   ctf:classic:points   HINCRBY <player>      per PLAYER
-  //   ctf:classic:solved   HINCRBY <player>      per PLAYER
-  //   ctf:classic:solvecount HINCRBY <challengeId>  per CHALLENGE  <-- !
-  //
-  // `solvecount` answers "how many people solved challenge X", so there is no
-  // field for this player to delete. HDELing it by player
-  // would remove nothing and leave every challenge still counting a
-  // contestant whose solves are gone — the per-challenge stats would drift
-  // up, permanently, once per reset. It has to be DECREMENTED, once per
-  // challenge this player had solved — and the read of "which challenges" and
-  // every decrement it drives happen inside `RESET_MODULE_SOLVES_SCRIPT`, one
-  // atomic EVAL, so a solve landing between "read" and "decrement"
-  // is impossible: there is no gap for it to land in.
-  const classicReset = await resetModuleSolves(player, {
-    solves: classicSolvesKey(player),
-    attempts: classicAttemptsKey(player),
-    points: CLASSIC_POINTS_KEY,
-    solved: CLASSIC_SOLVED_KEY,
-    solvecount: CLASSIC_SOLVECOUNT_KEY,
-    lastAt: CLASSIC_LAST_AT_KEY,
-  });
+    // MIND WHAT EACH AGGREGATE IS KEYED BY — they are not alike, and treating
+    // them alike is a silent corruption.
+    //
+    //   ctf:quiz:points      HINCRBY <player>      per PLAYER
+    //   ctf:quiz:answered    HINCRBY <player>      per PLAYER
+    //   ctf:classic:points   HINCRBY <player>      per PLAYER
+    //   ctf:classic:solved   HINCRBY <player>      per PLAYER
+    //   ctf:classic:solvecount HINCRBY <challengeId>  per CHALLENGE  <-- !
+    //
+    // `solvecount` answers "how many people solved challenge X", so there is no
+    // field for this player to delete. HDELing it by player
+    // would remove nothing and leave every challenge still counting a
+    // contestant whose solves are gone — the per-challenge stats would drift
+    // up, permanently, once per reset. It has to be DECREMENTED, once per
+    // challenge this player had solved — and the read of "which challenges" and
+    // every decrement it drives happen inside `RESET_MODULE_SOLVES_SCRIPT`, one
+    // atomic EVAL, so a solve landing between "read" and "decrement"
+    // is impossible: there is no gap for it to land in.
+    const classicReset = await resetModuleSolves(player, {
+      solves: classicSolvesKey(player),
+      attempts: classicAttemptsKey(player),
+      points: CLASSIC_POINTS_KEY,
+      solved: CLASSIC_SOLVED_KEY,
+      solvecount: CLASSIC_SOLVECOUNT_KEY,
+      lastAt: CLASSIC_LAST_AT_KEY,
+    });
 
-  // Checked before anything is counted or audited: a failed DEL/HDEL left
-  // that progress in place, so the reset must not report it cleared.
-  const replies = assertPipelineOk(
-    await upstashPipeline([
-      ["DEL", quizAnswersKey(player)],
-      ["DEL", quizAttemptsKey(player)],
-      ["HDEL", QUIZ_POINTS_KEY, player],
-      ["HDEL", QUIZ_ANSWERED_KEY, player],
-      ["DEL", userHintsKey(player)],
-      ["DEL", userHintTimesKey(player)],
-      ["DEL", userHintCostsKey(player)],
-      ["HDEL", HINTS_SPENT_KEY, player],
-      // Last, so the counts below keep their positions.
-      ["HDEL", QUIZ_LAST_AT_KEY, player],
-      // When this player first opened each challenge: it only times
-      // their solves, so it goes with them. After the counted replies.
-      ["DEL", classicOpenedKey(player)],
-    ]),
-    "reset progress",
-  );
-  const n = (i: number) => Number(replies[i]?.result) || 0;
+    // Checked before anything is counted or audited: a failed DEL/HDEL left
+    // that progress in place, so the reset must not report it cleared.
+    const replies = assertPipelineOk(
+      await upstashPipeline([
+        ["DEL", quizAnswersKey(player)],
+        ["DEL", quizAttemptsKey(player)],
+        ["HDEL", QUIZ_POINTS_KEY, player],
+        ["HDEL", QUIZ_ANSWERED_KEY, player],
+        ["DEL", userHintsKey(player)],
+        ["DEL", userHintTimesKey(player)],
+        ["DEL", userHintCostsKey(player)],
+        ["HDEL", HINTS_SPENT_KEY, player],
+        // Last, so the counts below keep their positions.
+        ["HDEL", QUIZ_LAST_AT_KEY, player],
+        // When this player first opened each challenge: it only times
+        // their solves, so it goes with them. After the counted replies.
+        ["DEL", classicOpenedKey(player)],
+      ]),
+      "reset progress",
+    );
+    const n = (i: number) => Number(replies[i]?.result) || 0;
 
-  const cleared = {
-    quizAnswers: n(0),
-    quizAttempts: n(1),
-    quizAggregates: n(2) + n(3),
-    classicSolves: classicReset.solvesRemoved,
-    classicAttempts: classicReset.attemptsRemoved,
-    classicAggregates: classicReset.aggregatesRemoved,
-    classicSolveCountsDecremented: classicReset.solveCountsDecremented,
-    hints: n(4) + n(5) + n(6) + n(7),
-    secureDevSolves: secureDev.removed,
-  };
+    cleared = {
+      quizAnswers: n(0),
+      quizAttempts: n(1),
+      quizAggregates: n(2) + n(3),
+      classicSolves: classicReset.solvesRemoved,
+      classicAttempts: classicReset.attemptsRemoved,
+      classicAggregates: classicReset.aggregatesRemoved,
+      classicSolveCountsDecremented: classicReset.solveCountsDecremented,
+      hints: n(4) + n(5) + n(6) + n(7),
+      secureDevSolves: secureDev.removed,
+    };
+  } finally {
+    await clearPlayerRecentSolves(feedSnapshot, secureDevSolves);
+  }
 
-  await clearPlayerRecentSolves(feedSnapshot, secureDev.solves);
   await audit("ops:user-reset", actor, { player, cleared });
   return { cleared, warnings: [] };
 }

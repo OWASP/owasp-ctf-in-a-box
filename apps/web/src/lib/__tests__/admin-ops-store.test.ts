@@ -44,7 +44,7 @@ vi.mock("@/lib/leaderboard/fold-cache", () => foldCache);
 // #597: the admin add/move reads the team-size cap and writes the activity log.
 const teamDeps = vi.hoisted(() => ({ resolveTeamMaxMembers: vi.fn(async () => 4), logActivity: vi.fn(async () => {}) }));
 const feedDeps = vi.hoisted(() => ({
-  snapshotPlayerFeedContext: vi.fn(async () => null),
+  snapshotPlayerFeedContext: vi.fn<() => Promise<unknown>>(async () => null),
   clearPlayerRecentSolves: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/team-store", () => ({ resolveTeamMaxMembers: teamDeps.resolveTeamMaxMembers }));
@@ -673,6 +673,32 @@ describe("a per-command pipeline error is a failure, not zero", () => {
     ]);
 
     await expect(resetUserProgress(OCTO, ADMIN)).rejects.toThrow(/command failed \(reset progress\)/);
+    expect(allCommands().some((c) => c[0] === "LPUSH" && c[1] === "ctf:admin:audit")).toBe(false);
+  });
+
+  it("resetUserProgress still clears the recent-solves feed when the quiz/hints pipeline fails after the Classic stage", async () => {
+    const snapshot = {
+      teamId: "red-team",
+      teamCreatedAt: "2026-08-22T10:00:00Z",
+      teammates: [],
+      classicIds: ["web-robots-only", "crypto-xor"],
+      quizIds: ["xss-basics"],
+    };
+    feedDeps.snapshotPlayerFeedContext.mockResolvedValueOnce(snapshot);
+    mockSecureDevKeys("ctf:solves:juice-shop", [`${OCTO}:sqli-1`]);
+    mocks.upstashPipeline.mockResolvedValueOnce(replies(1));
+    mockModuleResets([2, 1, 1, 1, 2]);
+    mocks.upstashPipeline.mockResolvedValueOnce([
+      ...replies(1, 1, 1),
+      { error: WRONGTYPE },
+      ...replies(1, 1, 1, 1, 1, 1),
+    ]);
+
+    await expect(resetUserProgress(OCTO, ADMIN)).rejects.toThrow(/command failed \(reset progress\)/);
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledTimes(1);
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledWith(snapshot, [
+      { target: "juice-shop", challengeId: "sqli-1" },
+    ]);
     expect(allCommands().some((c) => c[0] === "LPUSH" && c[1] === "ctf:admin:audit")).toBe(false);
   });
 });

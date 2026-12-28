@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RUN, liveConfigured } from "./live-redis";
+import { destructiveLiveRedisAllowed } from "./live-redis-guard";
 
 vi.mock("server-only", () => ({}));
 
@@ -17,7 +18,7 @@ function loadSyncLogActivityScript(): string {
   return match[1].trim();
 }
 
-describe.skipIf(!liveConfigured)("activity-log resetAt fence against live Redis", () => {
+describe.skipIf(!liveConfigured || !destructiveLiveRedisAllowed())("activity-log resetAt fence against live Redis", () => {
   let logActivity: (typeof import("@/lib/activity-log"))["logActivity"];
   let listActivity: (typeof import("@/lib/activity-log"))["listActivity"];
   let webScript: string;

@@ -44,7 +44,16 @@ private rubric.
   every viewer for **10 seconds**, then recomputed on the next request
   (`apps/web/src/lib/leaderboard/folded.ts`). A quiz answer or a flag
   therefore reaches `/leaderboard` and the landing strip within about
-  10 seconds; the projector board refreshes itself every 30. A Secure
+  10 seconds; the projector board refreshes itself every 30. Its recent-solves
+  feed (`?display=1`) is a separate public route,
+  `/api/board/recent-solves`, polled every 15 s, so app-module solves appear
+  there without waiting for the standings fold; a Secure Development line
+  appears when the scorer banks the solve. The feed covers classic, quiz, and
+  Secure Development, resolves team names at display time so renames appear
+  immediately, and drops any line whose team is gone, module is off, target is
+  disabled, challenge is gone, or classic story step is locked to an anonymous
+  viewer; the response carries no player id, login, challenge id, app id, team
+  slug, or activity-log row. A Secure
   Development score has one more hop: the `sync` poller reads the score
   comment on its next poll (about every 30 seconds), and the app reads the
   scorer uncached, so a score normally shows within about 40 seconds of the
@@ -606,8 +615,9 @@ The panel offers:
   means no bound on that side — **except Scoring opens**: an event with no
   scoring start is **not launched**, and nothing scores (flags, quiz,
   and Secure Development PRs in the scorer and the poller) until one is
-  set. Every event needs that official launch (#464) — until then module
-  pages redirect to `/` (see [Before launch](#before-launch)). They stack **on top of** the manual toggles
+  set. A date with a part missing is not blank: the field goes back to the
+  stored time and nothing is saved. Every event needs that official launch
+  (#464) — until then module pages redirect to `/` (see [Before launch](#before-launch)). They stack **on top of** the manual toggles
   rather than replacing them: scoring is live only when it is not frozen
   *and* inside its window, registration is open only when the switch is open
   *and* inside its window — either condition on its own closes it. Because
@@ -725,7 +735,7 @@ The panel offers:
   redundant buying is the team's own coordination cost.
 
 - **Activity** (its own tab) — the live event log: sign-ins, quiz and classic
-  solves, and team create/join/leave/rename, newest first. Type
+  solves, team create/join/leave/rename, and score adjustments, newest first. Type
   chips (each with its count) and one search box narrow it: every word must
   match somewhere in a row — login, event, detail (challenge, question or
   team id) or the time as shown — and `login:`, `type:`, `detail:` and
@@ -801,6 +811,13 @@ The panel offers:
     how many hints were bought *before* the buyer solved the thing. A hint
     bought afterwards bought nothing, so that split is the difference between
     "hints are used" and "hints help".
+
+  **Download team standings CSV** saves the ranked team results. Each row
+  includes rank, team name, member count, hint penalties, net organizer
+  adjustment and net points. Ranks and totals use the leaderboard's scoring
+  rules, including counting a shared solve once per team. If the required
+  scoring data is unavailable, Insights asks you to retry. Download the CSV
+  before resetting the event if you want to keep the standings.
 
   **What each figure counts.** Several of these mean something narrower than
   their label, and the narrow reading is the one that matters when you quote a
@@ -903,7 +920,9 @@ The panel offers:
     ordered by who earned their last points first;
   - is written to the admin audit log on add and on remove (`adjustment:add`,
     `adjustment:remove`, with who and why), and lives in its own ledger,
-    `ctf:adjustments`;
+    `ctf:adjustments`. The same add and remove each also appear on the
+    Activity tab, under the score-adjustment chip, naming the team, the
+    points and the organizer;
   - is this event's scoring data: the **master reset** clears it, and the
     **event archive does not carry it** (an archive carries content and
     policy, never solves). The score chart stays gross, as it does for hints.
@@ -2038,7 +2057,9 @@ it with Redis's clock, so a submission racing the instant is decided once.
 The time is entered on the event's clock (Event tab → Timezone, the same zone
 the schedule uses) and the form shows the UTC instant it stores. Setting a
 release time switches the challenge off until then; switching it on clears
-the release time; saving a time that has already passed saves it live.
+the release time; saving a time that has already passed saves it live. A
+release time with a part missing holds **Save changes** until it is finished
+or emptied.
 Give the steps of a story the same release time to release the story
 together: release is per challenge. A
 hidden challenge does not exist on the contestant side: it is left out of the

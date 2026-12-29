@@ -18,11 +18,21 @@ import { ADMIN_AUDIT_KEY, AUDIT_CAP } from "@/lib/admin-store";
 import type { AuditActor } from "@/lib/admin-audit-keys";
 import { upstashEval, upstashPipeline } from "@/lib/upstash";
 import { ADJUSTMENT_MAX, ADJUSTMENTS_KEY, isTeamSlug } from "@/lib/adjustment-keys";
+import { logActivity } from "@/lib/activity-log";
 
 export { ADJUSTMENT_MAX, ADJUSTMENTS_KEY };
 export const ADJUSTMENT_REASON_MAX = 200;
 
 export type Adjustment = { id: string; slug: string; points: number; reason: string; by: string; at: string };
+
+/** The activity-log detail for one adjustment change: verb, signed points
+ *  and team slug. The reason stays on the ledger and the audit line;
+ *  `ctf:activity:log` details hold ids, slugs and numbers only. Add and
+ *  remove share the `adjustment` type so one chip shows both. */
+export function adjustmentActivityDetail(verb: "added" | "removed", row: Pick<Adjustment, "slug" | "points">): string {
+  const points = `${row.points > 0 ? "+" : "−"}${Math.abs(row.points)}`;
+  return `${verb} ${points} ${row.slug}`;
+}
 
 export class AdjustmentValidationError extends Error {
   constructor(
@@ -90,6 +100,10 @@ export async function addAdjustment(rawSlug: string, points: number, rawReason: 
   if (verdict === "no-team") throw new AdjustmentValidationError("slug", `No team "${slug}"`);
   if (verdict === "audit-unwritable") throw new Error("the admin audit log is not writable; nothing was changed");
   if (verdict !== "ok") throw new Error(`unexpected verdict from the adjustment script: ${String(verdict)}`);
+  // Outside the script on purpose: the audit line is fail-closed with the
+  // ledger, and this write fails open, so a lost timeline line cannot roll
+  // the adjustment back.
+  await logActivity("adjustment", { id: actor.id, name: actor.name }, adjustmentActivityDetail("added", adj));
   return adj;
 }
 
@@ -103,7 +117,15 @@ export async function removeAdjustment(id: string, actor: AuditActor): Promise<{
   );
   if (removed === "audit-unwritable") throw new Error("the admin audit log is not writable; nothing was changed");
   if (typeof removed !== "string") throw new AdjustmentValidationError("id", `No adjustment "${id}"`);
-  return { id, row: parseRow(removed) };
+  const row = parseRow(removed);
+  // Same split as add: the script already audited the removal. The timeline
+  // line is fail-open and must not be able to undo it.
+  await logActivity(
+    "adjustment",
+    { id: actor.id, name: actor.name },
+    row ? adjustmentActivityDetail("removed", row) : `removed ${id}`,
+  );
+  return { id, row };
 }
 
 function parseRow(raw: unknown): Adjustment | null {
@@ -125,22 +147,27 @@ function parseRow(raw: unknown): Adjustment | null {
 }
 
 /** Every adjustment, newest first. Throws on a failed read so the caller's
- *  fail direction applies; an unparseable row is skipped. */
-export async function listAdjustments(): Promise<Adjustment[]> {
+ *  fail direction applies; only the live view can skip malformed rows. */
+export async function listAdjustments(requireComplete = false): Promise<Adjustment[]> {
   const [res] = await upstashPipeline([["HGETALL", ADJUSTMENTS_KEY]]);
   if (res?.error) throw new Error(`adjustments read failed: ${res.error}`);
+  // An incomplete HGETALL would silently drop organizer corrections from the CSV.
+  if (requireComplete && (!Array.isArray(res?.result) || res.result.length % 2 !== 0)) {
+    throw new Error("Incomplete score adjustments");
+  }
   const flat = Array.isArray(res?.result) ? (res.result as unknown[]) : [];
   const rows: Adjustment[] = [];
   for (let i = 1; i < flat.length; i += 2) {
     const row = parseRow(flat[i]);
+    if (!row && requireComplete) throw new Error("Invalid score adjustment");
     if (row) rows.push(row);
   }
   return rows.sort((a, b) => b.at.localeCompare(a.at));
 }
 
 /** Net adjustment per team slug. */
-export async function teamAdjustments(): Promise<Map<string, number>> {
+export async function teamAdjustments(requireComplete = false): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  for (const a of await listAdjustments()) out.set(a.slug, (out.get(a.slug) ?? 0) + a.points);
+  for (const a of await listAdjustments(requireComplete)) out.set(a.slug, (out.get(a.slug) ?? 0) + a.points);
   return out;
 }

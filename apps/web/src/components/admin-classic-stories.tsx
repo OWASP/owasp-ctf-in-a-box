@@ -20,6 +20,7 @@ import { describeClassicError } from "@/components/admin-classic-model";
 import {
   addStep,
   addStory,
+  dropDeletedSteps,
   freeChallengeIds,
   moveStep,
   pruneSteps,
@@ -44,6 +45,21 @@ export function draftOnLoad(wasLoading: boolean, loading: boolean, stories: read
   return wasLoading && !loading ? [...stories] : null;
 }
 
+/** Takes a deleted challenge's step out of the story list `update` writes, as
+ *  soon as `ids` (the listed challenges) loses the challenge. The panel's list
+ *  and the editor's draft both run it, so they stay comparable. */
+export function useDropDeletedSteps(
+  ids: readonly string[],
+  update: (drop: (stories: readonly Story[]) => Story[]) => void,
+) {
+  const [known, setKnown] = useState(ids);
+  const now = new Set(ids);
+  if (known.length !== ids.length || known.some((id) => !now.has(id))) {
+    setKnown(ids);
+    update((stories) => dropDeletedSteps(stories, known, ids));
+  }
+}
+
 export default function AdminClassicStories({
   challenges,
   stories,
@@ -64,7 +80,8 @@ export default function AdminClassicStories({
   onSaved: (stories: Story[]) => void;
   describeError?: DescribeError;
 }) {
-  const existing = new Set(challenges.map((c) => c.id));
+  const ids = challenges.map((c) => c.id);
+  const existing = new Set(ids);
   const titleOf = new Map(challenges.map((c) => [c.id, c.title]));
   const [draft, setDraft] = useState<Story[]>(() => [...stories]);
   const [newTitle, setNewTitle] = useState("");
@@ -79,12 +96,13 @@ export default function AdminClassicStories({
     const seeded = draftOnLoad(wasLoading, loading, stories);
     if (seeded) setDraft(seeded);
   }
+  useDropDeletedSteps(ids, setDraft);
 
   // Every view and every edit works on the PRUNED list: a challenge deleted
   // while this draft is open has already left its story in the store, so the
   // editor agrees with that and Save never POSTs a ghost step.
   const shown = pruneSteps(draft, existing);
-  const free = freeChallengeIds(shown, challenges.map((c) => c.id));
+  const free = freeChallengeIds(shown, ids);
 
   function edit(next: Story[]) {
     if (next === shown) return;

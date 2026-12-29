@@ -17,11 +17,13 @@ import { errorLabel } from "@/lib/error-label";
 import { compareTeamStanding } from "./rank";
 import type { LeaderboardData } from "./types";
 
-export async function withScoreAdjustments(data: LeaderboardData): Promise<LeaderboardData> {
+export async function withScoreAdjustments(data: LeaderboardData, requireComplete = false): Promise<LeaderboardData> {
   let bySlug: Map<string, number>;
   try {
-    bySlug = await teamAdjustments();
+    bySlug = await teamAdjustments(requireComplete);
   } catch (err) {
+    // Exporting unadjusted scores could reverse the organizer's final ranks.
+    if (requireComplete) throw err;
     console.error("score adjustments unavailable, board served unadjusted:", errorLabel(err));
     return data;
   }

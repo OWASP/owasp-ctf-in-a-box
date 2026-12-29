@@ -48,15 +48,17 @@ import type { LeaderboardData, LeaderboardEntry, TeamStanding } from "./types";
  * place those are added, so skipping it would drop them, not just the
  * app-side rows.
  */
-export async function withTeamStandings(data: LeaderboardData): Promise<LeaderboardData> {
+export async function withTeamStandings(data: LeaderboardData, requireComplete = false): Promise<LeaderboardData> {
   let teams;
   try {
-    teams = await listTeams();
+    teams = await listTeams(requireComplete);
   } catch (err) {
+    // A scorer-only fallback would leave app-only teams out of the CSV.
+    if (requireComplete) throw err;
     console.error("team standings unavailable:", errorLabel(err));
-    return withSourceTeamModules(data);
+    return withSourceTeamModules(data, requireComplete);
   }
-  if (teams.length === 0) return withSourceTeamModules(data);
+  if (teams.length === 0) return withSourceTeamModules(data, requireComplete);
 
   // A source that reports teams of its own (scorer/lambda) does NOT mean the
   // team store has nothing to add. Those are two different records: the source
@@ -117,7 +119,7 @@ export async function withTeamStandings(data: LeaderboardData): Promise<Leaderbo
   // `withModuleContributions` stamps a source team's secure-development chip
   // and nothing else: adding quiz and classic there as well, with this call
   // on top, would count them twice on every scorer team.
-  const standings = await withAppModulePoints([...sourceTeams, ...membershipOnly]);
+  const standings = await withAppModulePoints([...sourceTeams, ...membershipOnly], requireComplete);
 
   const entries = data.entries.map((entry) => {
     const slug = teamByPlayer.get(entry.playerId.toLowerCase());
@@ -168,8 +170,9 @@ export async function withTeamStandings(data: LeaderboardData): Promise<Leaderbo
 /** The two app-side module overlays, applied in sequence (each adds only its
  *  own module and re-ranks on the running total; each no-ops when its module
  *  is off). The one call site for all of them — see the #520 note above. */
-async function withAppModulePoints(teams: TeamStanding[]): Promise<TeamStanding[]> {
-  const standings = await withTeamClassicPoints(await withTeamQuizPoints(teams));
+async function withAppModulePoints(teams: TeamStanding[], requireComplete: boolean): Promise<TeamStanding[]> {
+  const quizStandings = await withTeamQuizPoints(teams, requireComplete);
+  const standings = await withTeamClassicPoints(quizStandings, requireComplete);
   // A skipped overlay returns its input. If both skip, the scorer's order omits the completion tie-break.
   if (standings !== teams) return standings;
   return teams.toSorted(compareTeamStanding).map((team, i) => ({ ...team, rank: i + 1 }));
@@ -177,7 +180,7 @@ async function withAppModulePoints(teams: TeamStanding[]): Promise<TeamStanding[
 
 /** The no-team-store path: the source's own teams, if it has any, still get
  *  their module points; a source with none passes through untouched. */
-async function withSourceTeamModules(data: LeaderboardData): Promise<LeaderboardData> {
+async function withSourceTeamModules(data: LeaderboardData, requireComplete: boolean): Promise<LeaderboardData> {
   if (!data.capabilities.teams || data.teams.length === 0) return data;
-  return { ...data, teams: await withAppModulePoints(data.teams) };
+  return { ...data, teams: await withAppModulePoints(data.teams, requireComplete) };
 }

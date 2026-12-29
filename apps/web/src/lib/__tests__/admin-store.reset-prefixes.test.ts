@@ -24,7 +24,7 @@ describe("RESET_PREFIXES", () => {
     const url = new URL("../../../../../test/fixtures/v1-fingerprints.json", import.meta.url);
     const { patterns } = JSON.parse(await readFile(url, "utf8"));
     expect(patterns).toEqual(
-      RESET_PREFIXES.filter(([label]) => label !== "announcements").map(([, pattern]) => pattern),
+      RESET_PREFIXES.filter(([label]) => label !== "announcements" && label !== "feed").map(([, pattern]) => pattern),
     );
   });
 

@@ -1444,6 +1444,38 @@ describe("getHintPenalties", () => {
     expect(await store.getHintPenalties()).toEqual(new Map([["c", 10]]));
   });
 
+  it.each([
+    ["missing reply", []],
+    ["null result", [{ result: null }]],
+    ["truncated hash", [{ result: ["octocat"] }]],
+  ])("rejects %s when requireComplete is true", async (_what, replies) => {
+    const store = await loadStore();
+    mocks.upstashPipeline.mockResolvedValueOnce(replies);
+    await expect(store.getHintPenalties(true)).rejects.toThrow("Incomplete hint penalties");
+    if (replies.length > 0) {
+      mocks.upstashPipeline.mockResolvedValueOnce(replies);
+      expect(await store.getHintPenalties()).toEqual(new Map());
+    }
+  });
+
+  it.each([
+    ["non-numeric", ["octocat", "oops"]],
+    ["blank", ["octocat", "   "]],
+    ["negative", ["octocat", "-10"]],
+    ["non-string value", ["octocat", 10]],
+    ["non-string field", [42, "10"]],
+  ])("rejects %s entries when requireComplete is true", async (_what, result) => {
+    const store = await loadStore();
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result }]);
+    await expect(store.getHintPenalties(true)).rejects.toThrow("Invalid hint penalty");
+  });
+
+  it("allows explicit zero spend when requireComplete is true", async () => {
+    const store = await loadStore();
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: ["octocat", "0", "dcotelo", "10"] }]);
+    expect(await store.getHintPenalties(true)).toEqual(new Map([["dcotelo", 10]]));
+  });
+
   it("returns an empty map when hints are not enabled", async () => {
     const store = await loadStore(false);
     expect(await store.getHintPenalties()).toEqual(new Map());

@@ -442,6 +442,7 @@ export default function Leaderboard({
               isOpen={expanded === team.slug}
               onToggle={() => dispatch({ type: "toggleRow", key: team.slug })}
               enabledApps={enabledApps}
+              catalog={data.catalog}
             />
           ))}
         </ul>

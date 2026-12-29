@@ -11,6 +11,7 @@ import { rateLimitKeysFor } from "@/lib/rate-limit-store";
 import { beginScoreLowering, endScoreLowering } from "@/lib/leaderboard/fold-cache";
 import { sumAttempts } from "@/lib/attempt-row";
 import { logActivity } from "@/lib/activity-log";
+import { clearPlayerRecentSolves, snapshotPlayerFeedContext } from "@/lib/recent-solves";
 import { errorLabel } from "@/lib/error-label";
 import { OpsValidationError } from "@/lib/ops-errors";
 import { auth } from "@/lib/auth";
@@ -23,7 +24,8 @@ import {
   takeGithubLink,
 } from "@/lib/github-link";
 import { holdScores, releaseScoreHold, restoreAfterFailedDelete } from "@/lib/score-hold";
-import { currentUsername, renameUsername } from "@/lib/username-store";
+import { currentUsername, hasPassword, renameUsername } from "@/lib/username-store";
+import { unlinkGithubBlockReason } from "@/lib/unlink-github";
 import { USERNAME_COPY } from "@/lib/username-rules";
 import { resolveTeamMaxMembers } from "@/lib/team-store";
 import {
@@ -148,7 +150,26 @@ export type UserDetail = {
    *  with nothing yet, worth saying so plainly instead of rendering a page of
    *  zeroes. */
   known: boolean;
+  /** A username and a credential password, so Support can disable Unlink
+   *  GitHub before the confirm dialog. Null when that read failed: the rest
+   *  of the card does not depend on these flags, and unlinkGithub rechecks. */
+  hasUsername: boolean | null;
+  hasPassword: boolean | null;
 };
+
+/** Username and password for the Unlink GitHub disable. A failed read
+ *  returns null flags so lookupUser can still answer the rest of the card. */
+async function unlinkSignIn(player: string): Promise<{ hasUsername: boolean | null; hasPassword: boolean | null }> {
+  try {
+    return {
+      hasUsername: Boolean(await currentUsername(player)),
+      hasPassword: await hasPassword(player),
+    };
+  } catch (err) {
+    console.error("[admin-ops] lookup unlink eligibility failed", errorLabel(err));
+    return { hasUsername: null, hasPassword: null };
+  }
+}
 
 function hashLen(result: unknown): number {
   // Upstash returns a hash as a flat [field, value, field, value, ...] array.
@@ -259,6 +280,7 @@ export async function lookupUser(rawId: unknown): Promise<UserDetail> {
   const hintsBoughtCount = Number(hintsBought.result) || 0;
   const quizAttemptCount = sumAttempts(quizAttempts.result);
   const classicAttemptCount = sumAttempts(classicAttempts.result);
+  const signIn = await unlinkSignIn(player);
 
   return {
     id: player,
@@ -279,6 +301,8 @@ export async function lookupUser(rawId: unknown): Promise<UserDetail> {
     hints: { bought: hintsBoughtCount, spent: Number(hintsSpent.result) || 0 },
     github,
     githubAccount,
+    hasUsername: signIn.hasUsername,
+    hasPassword: signIn.hasPassword,
     // "Known" means the box holds ANY record of this player — attempts
     // included, so a contestant who has tried and never solved is not
     // reported as having no data.
@@ -306,9 +330,12 @@ type ResetScope = {
 /** Deletes every `ctf:solves:<target>` field belonging to `player`, matched
  *  on the exact `"<playerId>:"` field prefix. Returns how
  *  many went. Separate from the pipeline below because it has to SCAN first. */
-async function clearSecureDevSolves(player: string): Promise<number> {
+async function clearSecureDevSolves(
+  player: string,
+): Promise<{ removed: number; solves: { target: string; challengeId: string }[] }> {
   let cursor = "0";
   let removed = 0;
+  const solves: { target: string; challengeId: string }[] = [];
   const prefix = `${player}:`;
   do {
     const [scan] = await upstashPipeline([
@@ -338,11 +365,13 @@ async function clearSecureDevSolves(player: string): Promise<number> {
           await upstashPipeline([["HDEL", key, ...fields]]),
           "clear secure-dev solves",
         );
+        const target = key.slice("ctf:solves:".length);
+        for (const f of fields) solves.push({ target, challengeId: f.slice(prefix.length) });
         removed += fields.length;
       }
     }
   } while (cursor !== "0");
-  return removed;
+  return { removed, solves };
 }
 
 // KEYS: [1]=solves(player) [2]=attempts(player) [3]=points [4]=solved
@@ -453,68 +482,79 @@ const SECURE_DEV_RETURNS_WARNING =
 /** The reset itself, without the score-lowering bracket: `resetUserProgress`
  *  and `deleteUser` each run it inside their own. */
 async function resetProgressOf(player: string, actor: AuditActor): Promise<ResetScope> {
-  const secureDev = await clearSecureDevSolves(player);
+  // Capture team incarnation and classic/quiz solve ids before wiping them so
+  // the projector feed can drop revoked solves (and free their dedup keys)
+  // even if a later stage fails after earlier progress is already gone.
+  const feedSnapshot = await snapshotPlayerFeedContext(player);
+  let secureDevSolves: { target: string; challengeId: string }[] = [];
+  let cleared: ResetScope["cleared"];
+  try {
+    const secureDev = await clearSecureDevSolves(player);
+    secureDevSolves = secureDev.solves;
 
-  // MIND WHAT EACH AGGREGATE IS KEYED BY — they are not alike, and treating
-  // them alike is a silent corruption.
-  //
-  //   ctf:quiz:points      HINCRBY <player>      per PLAYER
-  //   ctf:quiz:answered    HINCRBY <player>      per PLAYER
-  //   ctf:classic:points   HINCRBY <player>      per PLAYER
-  //   ctf:classic:solved   HINCRBY <player>      per PLAYER
-  //   ctf:classic:solvecount HINCRBY <challengeId>  per CHALLENGE  <-- !
-  //
-  // `solvecount` answers "how many people solved challenge X", so there is no
-  // field for this player to delete. HDELing it by player
-  // would remove nothing and leave every challenge still counting a
-  // contestant whose solves are gone — the per-challenge stats would drift
-  // up, permanently, once per reset. It has to be DECREMENTED, once per
-  // challenge this player had solved — and the read of "which challenges" and
-  // every decrement it drives happen inside `RESET_MODULE_SOLVES_SCRIPT`, one
-  // atomic EVAL, so a solve landing between "read" and "decrement"
-  // is impossible: there is no gap for it to land in.
-  const classicReset = await resetModuleSolves(player, {
-    solves: classicSolvesKey(player),
-    attempts: classicAttemptsKey(player),
-    points: CLASSIC_POINTS_KEY,
-    solved: CLASSIC_SOLVED_KEY,
-    solvecount: CLASSIC_SOLVECOUNT_KEY,
-    lastAt: CLASSIC_LAST_AT_KEY,
-  });
+    // MIND WHAT EACH AGGREGATE IS KEYED BY — they are not alike, and treating
+    // them alike is a silent corruption.
+    //
+    //   ctf:quiz:points      HINCRBY <player>      per PLAYER
+    //   ctf:quiz:answered    HINCRBY <player>      per PLAYER
+    //   ctf:classic:points   HINCRBY <player>      per PLAYER
+    //   ctf:classic:solved   HINCRBY <player>      per PLAYER
+    //   ctf:classic:solvecount HINCRBY <challengeId>  per CHALLENGE  <-- !
+    //
+    // `solvecount` answers "how many people solved challenge X", so there is no
+    // field for this player to delete. HDELing it by player
+    // would remove nothing and leave every challenge still counting a
+    // contestant whose solves are gone — the per-challenge stats would drift
+    // up, permanently, once per reset. It has to be DECREMENTED, once per
+    // challenge this player had solved — and the read of "which challenges" and
+    // every decrement it drives happen inside `RESET_MODULE_SOLVES_SCRIPT`, one
+    // atomic EVAL, so a solve landing between "read" and "decrement"
+    // is impossible: there is no gap for it to land in.
+    const classicReset = await resetModuleSolves(player, {
+      solves: classicSolvesKey(player),
+      attempts: classicAttemptsKey(player),
+      points: CLASSIC_POINTS_KEY,
+      solved: CLASSIC_SOLVED_KEY,
+      solvecount: CLASSIC_SOLVECOUNT_KEY,
+      lastAt: CLASSIC_LAST_AT_KEY,
+    });
 
-  // Checked before anything is counted or audited: a failed DEL/HDEL left
-  // that progress in place, so the reset must not report it cleared.
-  const replies = assertPipelineOk(
-    await upstashPipeline([
-      ["DEL", quizAnswersKey(player)],
-      ["DEL", quizAttemptsKey(player)],
-      ["HDEL", QUIZ_POINTS_KEY, player],
-      ["HDEL", QUIZ_ANSWERED_KEY, player],
-      ["DEL", userHintsKey(player)],
-      ["DEL", userHintTimesKey(player)],
-      ["DEL", userHintCostsKey(player)],
-      ["HDEL", HINTS_SPENT_KEY, player],
-      // Last, so the counts below keep their positions.
-      ["HDEL", QUIZ_LAST_AT_KEY, player],
-      // When this player first opened each challenge: it only times
-      // their solves, so it goes with them. After the counted replies.
-      ["DEL", classicOpenedKey(player)],
-    ]),
-    "reset progress",
-  );
-  const n = (i: number) => Number(replies[i]?.result) || 0;
+    // Checked before anything is counted or audited: a failed DEL/HDEL left
+    // that progress in place, so the reset must not report it cleared.
+    const replies = assertPipelineOk(
+      await upstashPipeline([
+        ["DEL", quizAnswersKey(player)],
+        ["DEL", quizAttemptsKey(player)],
+        ["HDEL", QUIZ_POINTS_KEY, player],
+        ["HDEL", QUIZ_ANSWERED_KEY, player],
+        ["DEL", userHintsKey(player)],
+        ["DEL", userHintTimesKey(player)],
+        ["DEL", userHintCostsKey(player)],
+        ["HDEL", HINTS_SPENT_KEY, player],
+        // Last, so the counts below keep their positions.
+        ["HDEL", QUIZ_LAST_AT_KEY, player],
+        // When this player first opened each challenge: it only times
+        // their solves, so it goes with them. After the counted replies.
+        ["DEL", classicOpenedKey(player)],
+      ]),
+      "reset progress",
+    );
+    const n = (i: number) => Number(replies[i]?.result) || 0;
 
-  const cleared = {
-    quizAnswers: n(0),
-    quizAttempts: n(1),
-    quizAggregates: n(2) + n(3),
-    classicSolves: classicReset.solvesRemoved,
-    classicAttempts: classicReset.attemptsRemoved,
-    classicAggregates: classicReset.aggregatesRemoved,
-    classicSolveCountsDecremented: classicReset.solveCountsDecremented,
-    hints: n(4) + n(5) + n(6) + n(7),
-    secureDevSolves: secureDev,
-  };
+    cleared = {
+      quizAnswers: n(0),
+      quizAttempts: n(1),
+      quizAggregates: n(2) + n(3),
+      classicSolves: classicReset.solvesRemoved,
+      classicAttempts: classicReset.attemptsRemoved,
+      classicAggregates: classicReset.aggregatesRemoved,
+      classicSolveCountsDecremented: classicReset.solveCountsDecremented,
+      hints: n(4) + n(5) + n(6) + n(7),
+      secureDevSolves: secureDev.removed,
+    };
+  } finally {
+    await clearPlayerRecentSolves(feedSnapshot, secureDevSolves);
+  }
 
   await audit("ops:user-reset", actor, { player, cleared });
   return { cleared, warnings: [] };
@@ -1074,17 +1114,6 @@ export async function renameUser(
   return { from, to };
 }
 
-/** The unlink refusal when no sign-in method would be left. A credential row
- *  signs in only with a username; an OAuth row only while its provider is
- *  enabled. The steps name what the Support card offers. */
-function noOtherSignIn(hasUsername: boolean, hasPassword: boolean): string {
-  const steps: string[] = [];
-  if (!hasUsername) steps.push("set a username for them (Username, then Save)");
-  if (!hasPassword) steps.push("give them a reset code so they can set a password");
-  const [first, ...rest] = steps;
-  return `This player cannot sign in without GitHub. First ${first}${rest.map((s) => `, then ${s}`).join("")}.`;
-}
-
 /** The refusal `unlinkGithub` returns when the scored link it took cannot be
  *  put back because the login was blocked while it ran. */
 export const BLOCKED_DURING_UNLINK =
@@ -1131,9 +1160,10 @@ export async function unlinkGithub(rawId: unknown, actor: AuditActor): Promise<{
     throw new OpsValidationError("id", "No GitHub account is linked.");
   }
 
-  const hasPassword = accounts.some((a) => a.providerId === "credential");
-  const hasUsername = Boolean(await currentUsername(player));
-  if (!(hasPassword && hasUsername)) throw new OpsValidationError("id", noOtherSignIn(hasUsername, hasPassword));
+  const passwordAccount = accounts.some((a) => a.providerId === "credential");
+  const usernameSet = Boolean(await currentUsername(player));
+  const blocked = unlinkGithubBlockReason(usernameSet, passwordAccount);
+  if (blocked) throw new OpsValidationError("id", blocked);
 
   // The token exists before the hold so a hold of unknown outcome (a
   // timeout) is still lifted below; SREM of a non-member is harmless.

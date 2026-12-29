@@ -22,6 +22,7 @@ import {
   CategorySelect,
   DescriptionField,
   FlagField,
+  INCOMPLETE_TIME,
   INPUT_CLASS,
   NumberField,
   PositionReadout,
@@ -41,8 +42,9 @@ import {
 
 /** The ordered ladder editor. One row per rung, in purchase order;
  *  blank price means the event-wide hintCost. Reordering is explicit
- *  up/down buttons rather than drag so keyboard users get the same control. */
-function HintLadderField({
+ *  up/down buttons rather than drag so keyboard users get the same control.
+ *  Exported for direct testing. */
+export function HintLadderField({
   hints,
   disabled,
   warning,
@@ -62,6 +64,8 @@ function HintLadderField({
     [next[index], next[to]] = [next[to], next[index]];
     onChange(next);
   };
+  const setCost = (index: number, input: HTMLInputElement) =>
+    replace(index, { cost: input.value, costUnreadable: input.validity.badInput || undefined });
   return (
     <div className="flex flex-col gap-2">
       <span className="text-sm text-muted">
@@ -124,7 +128,10 @@ function HintLadderField({
               disabled={disabled}
               placeholder="Event default"
               aria-label={`Hint ${i + 1} price (blank uses the event default)`}
-              onChange={(e) => replace(i, { cost: e.target.value })}
+              onChange={(e) => setCost(i, e.currentTarget)}
+              // React skips onChange while `value` stays "", which is what
+              // typing "-" into a blank price does.
+              onInput={(e) => setCost(i, e.currentTarget)}
               className={`${INPUT_CLASS} w-32`}
             />
             <span>blank = event default</span>
@@ -261,7 +268,8 @@ export function ChallengeForm({
       />
 
       {/* Switching it on clears a release time (it is live now); setting a
-          release time switches it off until then. */}
+          release time switches it off until then. A half-typed one decides
+          nothing: emptying it again must leave the switch as it was. */}
       <VisibleField
         checked={draft.enabled}
         disabled={pending}
@@ -271,7 +279,7 @@ export function ChallengeForm({
         value={draft.releaseAt}
         zone={zone}
         disabled={pending}
-        onChange={(releaseAt) => set(releaseAt ? { releaseAt, enabled: false } : { releaseAt })}
+        onChange={(releaseAt) => set(releaseAt && releaseAt !== INCOMPLETE_TIME ? { releaseAt, enabled: false } : { releaseAt })}
       />
 
       <HintLadderField

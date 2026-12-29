@@ -43,8 +43,13 @@ const foldCache = vi.hoisted(() => ({ beginScoreLowering: vi.fn(), endScoreLower
 vi.mock("@/lib/leaderboard/fold-cache", () => foldCache);
 // #597: the admin add/move reads the team-size cap and writes the activity log.
 const teamDeps = vi.hoisted(() => ({ resolveTeamMaxMembers: vi.fn(async () => 4), logActivity: vi.fn(async () => {}) }));
+const feedDeps = vi.hoisted(() => ({
+  snapshotPlayerFeedContext: vi.fn<() => Promise<unknown>>(async () => null),
+  clearPlayerRecentSolves: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/team-store", () => ({ resolveTeamMaxMembers: teamDeps.resolveTeamMaxMembers }));
 vi.mock("@/lib/activity-log", () => ({ logActivity: teamDeps.logActivity }));
+vi.mock("@/lib/recent-solves", () => feedDeps);
 // Profiles name the subject on the card and prove an add targets a real
 // account. The id regex is the real one.
 const playerDeps = vi.hoisted(() => ({ getPlayerProfiles: vi.fn() }));
@@ -92,7 +97,7 @@ vi.mock("@/lib/auth", () => ({ auth: { $context: Promise.resolve({ internalAdapt
 
 // renameUser reads the old username and writes the new one through the
 // username store (the auth adapter), which these suites do not stand up.
-const nameDeps = vi.hoisted(() => ({ renameUsername: vi.fn(), currentUsername: vi.fn() }));
+const nameDeps = vi.hoisted(() => ({ renameUsername: vi.fn(), currentUsername: vi.fn(), hasPassword: vi.fn() }));
 vi.mock("@/lib/username-store", () => nameDeps);
 
 import {
@@ -234,6 +239,8 @@ beforeEach(() => {
     authRow = false;
   });
   playerDeps.getPlayerProfiles.mockImplementation(async (ids: string[]) => new Map(ids.map((id) => [id, profile(id, "octocat")])));
+  nameDeps.currentUsername.mockResolvedValue(null);
+  nameDeps.hasPassword.mockResolvedValue(false);
 });
 
 describe("resetUserProgress brackets its writes as score-lowering (#553)", () => {
@@ -668,6 +675,32 @@ describe("a per-command pipeline error is a failure, not zero", () => {
     ]);
 
     await expect(resetUserProgress(OCTO, ADMIN)).rejects.toThrow(/command failed \(reset progress\)/);
+    expect(allCommands().some((c) => c[0] === "LPUSH" && c[1] === "ctf:admin:audit")).toBe(false);
+  });
+
+  it("resetUserProgress still clears the recent-solves feed when the quiz/hints pipeline fails after the Classic stage", async () => {
+    const snapshot = {
+      teamId: "red-team",
+      teamCreatedAt: "2026-08-22T10:00:00Z",
+      teammates: [],
+      classicIds: ["web-robots-only", "crypto-xor"],
+      quizIds: ["xss-basics"],
+    };
+    feedDeps.snapshotPlayerFeedContext.mockResolvedValueOnce(snapshot);
+    mockSecureDevKeys("ctf:solves:juice-shop", [`${OCTO}:sqli-1`]);
+    mocks.upstashPipeline.mockResolvedValueOnce(replies(1));
+    mockModuleResets([2, 1, 1, 1, 2]);
+    mocks.upstashPipeline.mockResolvedValueOnce([
+      ...replies(1, 1, 1),
+      { error: WRONGTYPE },
+      ...replies(1, 1, 1, 1, 1, 1),
+    ]);
+
+    await expect(resetUserProgress(OCTO, ADMIN)).rejects.toThrow(/command failed \(reset progress\)/);
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledTimes(1);
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledWith(snapshot, [
+      { target: "juice-shop", challengeId: "sqli-1" },
+    ]);
     expect(allCommands().some((c) => c[0] === "LPUSH" && c[1] === "ctf:admin:audit")).toBe(false);
   });
 });
@@ -1424,6 +1457,28 @@ describe("lookupUser — github", () => {
     mocks.upstashPipeline.mockResolvedValueOnce(replies(userHmget(null), [], [], null, null, [], [], null, null, 0, null));
     mockNoSecureDevKeys();
     expect((await lookupUser(id)).github).toBeNull();
+  });
+
+  it("still answers the card when the unlink sign-in reads fail", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce(
+      replies(userHmget(null), [], [], null, null, [], [], null, null, 0, null),
+    );
+    mockNoSecureDevKeys();
+    nameDeps.currentUsername.mockRejectedValueOnce(new Error("auth down"));
+    const detail = await lookupUser(OCTO);
+    expect(detail.name).toBe("octocat");
+    expect(detail.hasUsername).toBeNull();
+    expect(detail.hasPassword).toBeNull();
+
+    mocks.upstashPipeline.mockResolvedValueOnce(
+      replies(userHmget(null), [], [], null, null, [], [], null, null, 0, null),
+    );
+    mockNoSecureDevKeys();
+    nameDeps.hasPassword.mockRejectedValueOnce(new Error("auth down"));
+    const again = await lookupUser(OCTO);
+    expect(again.name).toBe("octocat");
+    expect(again.hasUsername).toBeNull();
+    expect(again.hasPassword).toBeNull();
   });
 });
 

@@ -28,6 +28,31 @@ function memberSummary(entry: LeaderboardEntry | null): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
+/** Gross points before row-level hint penalties and team-only adjustments, or
+ *  null when a 0 floor hides how much was actually earned. */
+function grossPoints(row: {
+  points: number;
+  patched?: number;
+  hintPenalty?: number;
+  adjustment?: number;
+  modules?: LeaderboardEntry["modules"];
+}): number | null {
+  const penalty = row.hintPenalty ?? 0;
+  const adjustment = row.adjustment ?? 0;
+  const preAdjust = row.points - adjustment;
+  // When neither floor clamped, reversing penalty/adjustment is exact on every
+  // board shape (including partial modules on upstash).
+  if (row.points > 0 && preAdjust > 0) return preAdjust + penalty;
+  if (row.points === 0 && penalty === 0 && adjustment === 0) return 0;
+  // Otherwise a Math.max(0, ...) floor may have clamped; fall back to gross
+  // module blocks only when they cover every completed source.
+  const mods = Object.values(row.modules ?? {});
+  const hasCompleteModules =
+    mods.length > 0 && (Boolean(row.modules?.["secure-development"]) || !row.patched);
+  if (hasCompleteModules) return mods.reduce((n, m) => n + (m?.points ?? 0), 0);
+  return null;
+}
+
 export default function TeamProgress({
   standing,
   memberEntries,
@@ -42,7 +67,16 @@ export default function TeamProgress({
 }) {
   const rows = [...memberEntries].sort((a, b) => (b.entry?.points ?? 0) - (a.entry?.points ?? 0));
   const memberSum = rows.reduce((n, r) => n + (r.entry?.points ?? 0), 0);
-  const showDedupeNote = rows.length > 1 && memberSum > standing.points;
+  // Compare gross solve points rather than net totals so team-only adjustments
+  // and floored member hint penalties never fabricate or hide shared-solve dedupe.
+  const memberGrosses = rows.map((r) => (r.entry ? grossPoints(r.entry) : 0));
+  const teamGross = grossPoints(standing);
+  const memberGrossSum = memberGrosses.every((g): g is number => g !== null)
+    ? memberGrosses.reduce((n, g) => n + g, 0)
+    : null;
+  const showDedupeNote =
+    rows.length > 1 && teamGross !== null && memberGrossSum !== null && memberGrossSum > teamGross;
+  const hasTeamAdjustment = typeof standing.adjustment === "number" && standing.adjustment !== 0;
 
   return (
     <section
@@ -99,10 +133,20 @@ export default function TeamProgress({
       {/* Team totals fold the UNION of members' solves — a flag two members
           both solve banks once. Said out loud, because the alternative is a
           captain adding up the member column and reporting a scoring bug. */}
-      {showDedupeNote && (
+      {showDedupeNote && memberGrossSum !== null && teamGross !== null && (
         <p className="mt-3 text-xs leading-relaxed text-muted">
-          Members&rsquo; points add up to {memberSum.toLocaleString("en-US")} — the team banks each
-          solve once, so shared solves don&rsquo;t double-count.
+          {memberGrossSum !== memberSum || hasTeamAdjustment ? (
+            <>
+              Members&rsquo; solve points add up to {memberGrossSum.toLocaleString("en-US")} (vs.{" "}
+              {teamGross.toLocaleString("en-US")} for the team before hints/adjustments) — the team
+              banks each solve once, so shared solves don&rsquo;t double-count.
+            </>
+          ) : (
+            <>
+              Members&rsquo; points add up to {memberSum.toLocaleString("en-US")} — the team banks
+              each solve once, so shared solves don&rsquo;t double-count.
+            </>
+          )}
         </p>
       )}
     </section>

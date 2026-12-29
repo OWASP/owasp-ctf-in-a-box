@@ -212,6 +212,7 @@ describe("lambdaSource.getLeaderboard teams", () => {
   it("tolerates a scorer with no teams field at all", async () => {
     vi.stubEnv("LEADERBOARD_API_URL", "https://scorer.example");
     stubFetch(RESPONSE); // no `teams`/`teamSeries` keys
+    await expect(lambdaSource.getLeaderboard(true)).rejects.toThrow("Incomplete scorer team standings");
     const data = await lambdaSource.getLeaderboard();
     expect(data.teams).toEqual([]);
     expect(data.teamSeries).toBeUndefined();
@@ -221,6 +222,7 @@ describe("lambdaSource.getLeaderboard teams", () => {
   it("tolerates an empty teams array", async () => {
     vi.stubEnv("LEADERBOARD_API_URL", "https://scorer.example");
     stubFetch({ ...RESPONSE, teams: [] });
+    await expect(lambdaSource.getLeaderboard(true)).resolves.toMatchObject({ teams: [] });
     const data = await lambdaSource.getLeaderboard();
     expect(data.teams).toEqual([]);
     expect(data.capabilities.teams).toBe(false);
@@ -240,6 +242,7 @@ describe("lambdaSource.getLeaderboard teams", () => {
       ],
     });
     const data = await lambdaSource.getLeaderboard();
+    await expect(lambdaSource.getLeaderboard(true)).rejects.toThrow("Incomplete scorer team standings");
     // Malformed entries dropped; the string member "42" is filtered out but
     // the valid entry still gets in with a non-empty members array.
     expect(data.teams).toEqual([

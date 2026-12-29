@@ -313,6 +313,59 @@ describe.skipIf(!liveConfigured)("admin-store against a live SRH proxy", () => {
     await ok([["DEL", settingsKey, auditKey, generationKey]]);
   });
 
+  it("RESET_SCRIPT advances the feed generation and wipes both feed keys atomically", async () => {
+    const { RESET_SCRIPT } = await import("@/lib/admin-store");
+    const { assertPipelineOk, upstashEval } = await import("@/lib/upstash");
+    const ok = async (commands: (string | number)[][]) => assertPipelineOk(await upstashPipeline(commands), "fixture");
+    const settingsKey = liveKey("admin", freshId("settings"));
+    const auditKey = liveKey("admin", freshId("audit"));
+    const pausesKey = liveKey("admin", freshId("pauses"));
+    const announceGenKey = liveKey("announce", freshId("generation"));
+    const milestoneKey = liveKey("announce", freshId("milestone"));
+    const firstKey = liveKey("announce", freshId("first-announced"));
+    const releaseKey = liveKey("announce", freshId("release"));
+    const seededKey = liveKey("announce", freshId("release-seeded"));
+    const nextKey = liveKey("announce", freshId("release-next"));
+    const feedGenKey = liveKey("admin", freshId("feed-gen"));
+    const feedZsetKey = liveKey("feed", freshId("recent-solves"));
+    const feedDataKey = liveKey("feed", freshId("recent-solves-data"));
+    const feedSeenKey = liveKey("feed", freshId("recent-solves-seen"));
+    await ok([
+      ["SET", feedGenKey, "2"],
+      ["ZADD", feedZsetKey, "1000", "classic:-:c1:red:t0"],
+      ["HSET", feedDataKey, "classic:-:c1:red:t0", '{"teamId":"red"}'],
+      ["SADD", feedSeenKey, "classic:-:c1:red:t0"],
+    ]);
+    await upstashEval(
+      RESET_SCRIPT,
+      [
+        settingsKey,
+        auditKey,
+        pausesKey,
+        announceGenKey,
+        milestoneKey,
+        firstKey,
+        releaseKey,
+        seededKey,
+        nextKey,
+        feedGenKey,
+        feedZsetKey,
+        feedDataKey,
+        feedSeenKey,
+      ],
+      ["alice", "2026-10-01T00:00:00.000Z", "e1", "{}", 9],
+    );
+    const [feedGen, zsetExists, dataExists, seenExists] = await ok([
+      ["GET", feedGenKey],
+      ["EXISTS", feedZsetKey],
+      ["EXISTS", feedDataKey],
+      ["EXISTS", feedSeenKey],
+    ]);
+    expect(feedGen.result).toBe("3");
+    expect([zsetExists.result, dataExists.result, seenExists.result].map(Number)).toEqual([0, 0, 0]);
+    await ok([["DEL", settingsKey, auditKey, announceGenKey, feedGenKey]]);
+  });
+
   it("resetEvent wipes held SD scores and keeps the GitHub link records", async () => {
     const { resetEvent } = await import("@/lib/admin-store");
     const login = `held${crypto.randomUUID().replace(/-/g, "")}`.slice(0, 30);

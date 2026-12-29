@@ -17,10 +17,11 @@
 // own endpoints with their own shapes, and folding it into the shell's shared
 // settings `apply` would make that helper mean two different things.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConfirmState } from "./types";
-import AdminAdjustments from "./admin-adjustments";
+import AdminAdjustments, { SupportResultLine, type SupportResult } from "./admin-adjustments";
 import AdminHeldScores from "./admin-held-scores";
+import { unlinkGithubBlockReason } from "@/lib/unlink-github";
 import { USERNAME_MAX } from "@/lib/username-rules";
 import { adminTime } from "@/lib/event-time";
 
@@ -43,6 +44,10 @@ export type UserDetail = {
    *  Development is off. */
   githubAccount: boolean;
   known: boolean;
+  /** Mirrors the store's flags so Unlink GitHub can be disabled before confirm.
+   *  Null when the lookup could not read them. */
+  hasUsername: boolean | null;
+  hasPassword: boolean | null;
 };
 
 /** One search result: what `GET /api/admin/players` answers per player. */
@@ -369,9 +374,23 @@ export default function AdminSupportTab({
    *  held scores (after a failed read, say) instead of keeping the old view. */
   const [searchGen, setSearchGen] = useState(0);
   const [detail, setDetail] = useState<UserDetail | null>(null);
+  /** Set when a reload of the player on the card fails. The card and its
+   *  notice stay; this is the only sign the figures were not re-read. */
+  const [cardStale, setCardStale] = useState(false);
+  /** The id on the card right now. An action closes over the player it
+   *  changed; this is how that callback tells they are still the one shown. */
+  const shownId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    shownId.current = detail?.id;
+  }, [detail?.id]);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** The latest action's outcome. Starting another action, or picking a
+   *  different player, replaces it. A refresh of the same player does not. */
+  const [result, setResult] = useState<SupportResult | null>(null);
+  /** Bumped when an action starts or another player is picked. A request
+   *  reports only while this is still the value it started with, so a slow
+   *  answer cannot replace the outcome of whatever the organizer did next. */
+  const actionGen = useRef(0);
   const [lookupSeq] = useState(requestSequence);
 
   const [teamSlug, setTeamSlug] = useState("");
@@ -381,31 +400,48 @@ export default function AdminSupportTab({
   const [addSlug, setAddSlug] = useState("");
   const [addOverride, setAddOverride] = useState(false);
   const [renameTo, setRenameTo] = useState("");
-  const [renameStatus, setRenameStatus] = useState<string | null>(null);
   const [resetCode, setResetCode] = useState<{ code: string; expiresAt: string } | null>(null);
 
-  /** Runs a request and folds the outcome into the shared notice/error state.
+  function beginAction(): number {
+    actionGen.current += 1;
+    return actionGen.current;
+  }
+
+  function reportCurrent(gen: number, next: SupportResult) {
+    if (actionGen.current === gen) setResult(next);
+  }
+
+  /** Runs a request and records the outcome against `id`, beside that control.
    *  `after` re-reads the contestant when one is on screen, so the panel never
    *  shows a score that an action on this very tab just deleted. */
   async function run(
+    id: string,
     fn: () => Promise<Response>,
     describe: (data: Record<string, unknown>) => string,
     after?: () => Promise<void>,
   ) {
+    const gen = beginAction();
     setPending(true);
-    setError(null);
-    setNotice(null);
+    setResult(null);
     try {
       const res = await fn();
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok) {
-        setError(typeof data.error === "string" ? data.error : "Request failed");
+        reportCurrent(gen, { id, tone: "err", text: typeof data.error === "string" ? data.error : "Request failed" });
         return;
       }
-      setNotice(describe(data));
+      // describe stores the reset code. A newer action owns the notice, so a
+      // stale answer must not store that code or report. The mutation has
+      // already landed, so after still reconciles, and each callback leaves
+      // a player who has since been replaced on screen.
+      if (actionGen.current !== gen) {
+        if (after) await after();
+        return;
+      }
+      reportCurrent(gen, { id, tone: "ok", text: describe(data) });
       if (after) await after();
     } catch {
-      setError("Request failed");
+      reportCurrent(gen, { id, tone: "err", text: "Request failed" });
     } finally {
       setPending(false);
     }
@@ -413,9 +449,9 @@ export default function AdminSupportTab({
 
   async function search() {
     if (!canSearch(query, pending)) return;
+    const gen = beginAction();
     setPending(true);
-    setError(null);
-    setNotice(null);
+    setResult(null);
     // The previous answer goes with the previous query: a stale empty result
     // would otherwise say the new login matches no account before it is read.
     setResults(null);
@@ -425,13 +461,13 @@ export default function AdminSupportTab({
       const res = await fetch(playerSearchUrl(query));
       const data = (await res.json().catch(() => ({}))) as { players?: PlayerRow[]; error?: string };
       if (!res.ok || !Array.isArray(data.players)) {
-        setError(data.error ?? "Search failed");
+        reportCurrent(gen, { id: "search", tone: "err", text: data.error ?? "Search failed" });
         setResults(null);
         return;
       }
       setResults(data.players);
     } catch {
-      setError("Search failed");
+      reportCurrent(gen, { id: "search", tone: "err", text: "Search failed" });
       setResults(null);
     } finally {
       setPending(false);
@@ -439,11 +475,13 @@ export default function AdminSupportTab({
   }
 
   async function lookup(id: string) {
-    setResetCode(null);
-    setRenameStatus(null);
+    if (id !== detail?.id) {
+      actionGen.current += 1;
+      setResetCode(null);
+      setResult(null);
+    }
+    const gen = actionGen.current;
     setPending(true);
-    setError(null);
-    setNotice(null);
     const out = await latestOnly(lookupSeq, async () => {
       const res = await fetch(lookupUrl(id));
       const data = (await res.json().catch(() => ({}))) as UserDetail & { error?: string };
@@ -452,17 +490,33 @@ export default function AdminSupportTab({
     // A newer lookup owns the card, the error line and the pending flag.
     if (!out.current) return;
     if (!out.ok || !out.value.ok) {
-      setError((out.ok && out.value.data.error) || "Lookup failed");
+      reportCurrent(gen, { id: "lookup", tone: "err", text: (out.ok && out.value.data.error) || "Lookup failed" });
       setDetail(null);
     } else {
       setDetail(out.value.data);
       setRenameTo(out.value.data.name);
+      setCardStale(false);
     }
     setPending(false);
   }
 
   const refresh = async () => {
-    if (detail) await lookup(detail.id);
+    const id = detail?.id;
+    if (!id || shownId.current !== id) return;
+    const out = await latestOnly(lookupSeq, async () => {
+      const res = await fetch(lookupUrl(id));
+      const data = (await res.json()) as UserDetail & { error?: string };
+      return { ok: res.ok, data };
+    });
+    // A newer lookup, or a different player now on the card, owns the screen.
+    if (!out.current || shownId.current !== id) return;
+    if (!out.ok || !out.value.ok) {
+      setCardStale(true);
+      return;
+    }
+    setDetail(out.value.data);
+    setRenameTo(out.value.data.name);
+    setCardStale(false);
   };
 
   /** Warnings the server returns (the Secure Development re-ingest caveat)
@@ -472,6 +526,9 @@ export default function AdminSupportTab({
     const warnings = Array.isArray(data.warnings) ? (data.warnings as string[]) : [];
     return warnings.length ? `${base} — ${warnings.join(" ")}` : base;
   };
+
+  const unlinkBlock =
+    detail && canUnlinkGithub(detail) ? unlinkGithubBlockReason(detail.hasUsername, detail.hasPassword) : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -497,6 +554,9 @@ export default function AdminSupportTab({
           <button type="button" disabled={!canSearch(query, pending)} onClick={() => void search()} className={BTN}>
             Search
           </button>
+          <SupportResultLine result={result} id="search" />
+          <SupportResultLine result={result} id="lookup" />
+          {result?.id === "delete" && result.tone === "ok" && <SupportResultLine result={result} id="delete" />}
         </div>
         {results && results.length === 0 && <p className="text-sm text-muted">{noMatchText(heldLogin)}</p>}
         {results && results.length > 0 && (
@@ -529,6 +589,11 @@ export default function AdminSupportTab({
               </span>
             )}
           </div>
+          {cardStale && (
+            <p className="text-sm text-muted" role="status">
+              Couldn&apos;t reload this player, so these values may be out of date. Pick the player again to refresh.
+            </p>
+          )}
 
           <p className="text-sm text-zinc-400">
             {detail.team ? (
@@ -606,8 +671,9 @@ export default function AdminSupportTab({
               className={BTN}
               onClick={() => {
                 void (async () => {
+                  const gen = beginAction();
                   setPending(true);
-                  setRenameStatus(null);
+                  setResult(null);
                   try {
                     const res = await fetch("/api/admin/ops/user", {
                       method: "POST",
@@ -616,13 +682,13 @@ export default function AdminSupportTab({
                     });
                     const data = (await res.json().catch(() => ({}))) as { error?: string; to?: string };
                     if (!res.ok) {
-                      setRenameStatus(data.error ?? "Rename failed");
+                      reportCurrent(gen, { id: "rename", tone: "err", text: data.error ?? "Rename failed" });
                       return;
                     }
-                    setRenameStatus(`Renamed to ${data.to ?? renameTo.trim()}.`);
+                    reportCurrent(gen, { id: "rename", tone: "ok", text: `Renamed to ${data.to ?? renameTo.trim()}.` });
                     await refresh();
                   } catch {
-                    setRenameStatus("Rename failed");
+                    reportCurrent(gen, { id: "rename", tone: "err", text: "Rename failed" });
                   } finally {
                     setPending(false);
                   }
@@ -631,11 +697,7 @@ export default function AdminSupportTab({
             >
               Save
             </button>
-            {renameStatus && (
-              <span role="status" className="text-sm text-zinc-300">
-                {renameStatus}
-              </span>
-            )}
+            <SupportResultLine result={result} id="rename" />
           </div>
 
           {resetCode && (
@@ -659,6 +721,7 @@ export default function AdminSupportTab({
                     // answer arrives, so the old one is never left to hand over.
                     setResetCode(null);
                     return run(
+                      "reset-code",
                       () =>
                         fetch("/api/admin/ops/user", {
                           method: "POST",
@@ -678,35 +741,46 @@ export default function AdminSupportTab({
             >
               Reset password
             </button>
+            <SupportResultLine result={result} id="reset-code" />
 
-            {canUnlinkGithub(detail) && (
-              <button
-                type="button"
-                disabled={pending}
-                className={DANGER}
-                onClick={() => {
-                  const c = unlinkGithubConfirm(detail);
-                  setConfirm({
-                    title: c.title,
-                    danger: true,
-                    confirmLabel: c.confirmLabel,
-                    body: c.body,
-                    onConfirm: () =>
-                      run(
-                        () =>
-                          fetch("/api/admin/ops/user", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: playerActionBody(detail, { action: "unlink-github" }),
-                          }),
-                        () => `Unlinked GitHub from ${detail.name}.`,
-                        refresh,
-                      ),
-                  });
-                }}
-              >
-                Unlink GitHub
-              </button>
+            {/* Own row, like Remove from team: the reload can drop the button,
+                and the result has to stay with it rather than beside Reset password. */}
+            {(canUnlinkGithub(detail) || result?.id === "unlink") && (
+              <div className="flex w-full flex-wrap items-center gap-2">
+                {canUnlinkGithub(detail) && (
+                  <button
+                    type="button"
+                    disabled={pending || unlinkBlock !== null}
+                    className={DANGER}
+                    onClick={() => {
+                      if (unlinkBlock) return;
+                      const c = unlinkGithubConfirm(detail);
+                      setConfirm({
+                        title: c.title,
+                        danger: true,
+                        confirmLabel: c.confirmLabel,
+                        body: c.body,
+                        onConfirm: () =>
+                          run(
+                            "unlink",
+                            () =>
+                              fetch("/api/admin/ops/user", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: playerActionBody(detail, { action: "unlink-github" }),
+                              }),
+                            () => `Unlinked GitHub from ${detail.name}.`,
+                            refresh,
+                          ),
+                      });
+                    }}
+                  >
+                    Unlink GitHub
+                  </button>
+                )}
+                {unlinkBlock && <p className="text-sm text-muted">{unlinkBlock}</p>}
+                <SupportResultLine result={result} id="unlink" />
+              </div>
             )}
           </div>
 
@@ -735,6 +809,7 @@ export default function AdminSupportTab({
                   ),
                   onConfirm: () =>
                     run(
+                      "reset",
                       () =>
                         fetch("/api/admin/ops/user", {
                           method: "POST",
@@ -749,6 +824,7 @@ export default function AdminSupportTab({
             >
               Reset progress
             </button>
+            <SupportResultLine result={result} id="reset" />
 
             <button
               type="button"
@@ -774,8 +850,10 @@ export default function AdminSupportTab({
                       )}
                     </>
                   ),
-                  onConfirm: () =>
-                    run(
+                  onConfirm: () => {
+                    const deletedId = detail.id;
+                    return run(
+                      "delete",
                       () =>
                         fetch("/api/admin/ops/user", {
                           method: "DELETE",
@@ -784,44 +862,54 @@ export default function AdminSupportTab({
                         }),
                       (data) => withWarnings(`Deleted ${detail.name}.`, data),
                       async () => {
-                        setDetail(null);
-                        setResults(null);
+                        setDetail((current) => (current?.id === deletedId ? null : current));
+                        setResults((rows) => rows?.filter((player) => player.id !== deletedId) ?? null);
                       },
-                    ),
+                    );
+                  },
                 });
               }}
             >
               Delete contestant
             </button>
+            {result?.id === "delete" && result.tone === "err" && <SupportResultLine result={result} id="delete" />}
 
-            {detail.team && !detail.team.isCaptain && (
-              <button
-                type="button"
-                disabled={pending}
-                className={DANGER}
-                onClick={() => {
-                  const c = removeFromTeamConfirm(detail);
-                  setConfirm({
-                    title: c.title,
-                    danger: true,
-                    confirmLabel: "Remove from team",
-                    body: <>{c.idLine} Their progress is kept — only the membership goes.</>,
-                    onConfirm: () =>
-                      run(
-                        () =>
-                          fetch("/api/admin/ops/team", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: playerActionBody(detail, { slug: detail.team?.slug, action: "remove-member" }),
-                          }),
-                        () => `Removed ${detail.name} from ${detail.team?.slug}.`,
-                        refresh,
-                      ),
-                  });
-                }}
-              >
-                Remove from team
-              </button>
+            {/* Own row: refresh drops the button once the player has no team,
+                and the result has to stay without sliding next to Delete. */}
+            {((detail.team && !detail.team.isCaptain) || result?.id === "remove-member") && (
+              <div className="flex w-full flex-wrap items-center gap-2">
+                {detail.team && !detail.team.isCaptain && (
+                  <button
+                    type="button"
+                    disabled={pending}
+                    className={DANGER}
+                    onClick={() => {
+                      const c = removeFromTeamConfirm(detail);
+                      setConfirm({
+                        title: c.title,
+                        danger: true,
+                        confirmLabel: "Remove from team",
+                        body: <>{c.idLine} Their progress is kept — only the membership goes.</>,
+                        onConfirm: () =>
+                          run(
+                            "remove-member",
+                            () =>
+                              fetch("/api/admin/ops/team", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: playerActionBody(detail, { slug: detail.team?.slug, action: "remove-member" }),
+                              }),
+                            () => `Removed ${detail.name} from ${detail.team?.slug}.`,
+                            refresh,
+                          ),
+                      });
+                    }}
+                  >
+                    Remove from team
+                  </button>
+                )}
+                <SupportResultLine result={result} id="remove-member" />
+              </div>
             )}
           </div>
 
@@ -851,6 +939,7 @@ export default function AdminSupportTab({
               onClick={() => {
                 const slug = addSlug.trim();
                 void run(
+                  "add-member",
                   () =>
                     fetch("/api/admin/ops/team", {
                       method: "POST",
@@ -863,6 +952,7 @@ export default function AdminSupportTab({
                       slug,
                     ),
                   async () => {
+                    if (shownId.current !== detail.id) return;
                     setAddSlug("");
                     setAddOverride(false);
                     await refresh();
@@ -872,6 +962,7 @@ export default function AdminSupportTab({
             >
               {addToTeamLabel(detail.team)}
             </button>
+            <SupportResultLine result={result} id="add-member" />
           </div>
         </section>
       )}
@@ -911,6 +1002,7 @@ export default function AdminSupportTab({
                 body: <>{playerIdLine(detail.id)} They must already be a member of that team.</>,
                 onConfirm: () =>
                   run(
+                    "transfer",
                     () =>
                       fetch("/api/admin/ops/team", {
                         method: "POST",
@@ -925,6 +1017,7 @@ export default function AdminSupportTab({
           >
             {detail ? `Make ${detail.name} captain` : "Transfer captaincy"}
           </button>
+          <SupportResultLine result={result} id="transfer" />
 
           <button
             type="button"
@@ -945,6 +1038,7 @@ export default function AdminSupportTab({
                 ),
                 onConfirm: () =>
                   run(
+                    "disband",
                     () =>
                       fetch("/api/admin/ops/team", {
                         method: "DELETE",
@@ -959,13 +1053,11 @@ export default function AdminSupportTab({
           >
             Disband team
           </button>
+          <SupportResultLine result={result} id="disband" />
         </div>
       </section>
 
-      <AdminAdjustments />
-
-      {error && <p className="text-sm text-[#e53e3e]">{error}</p>}
-      {notice && <p className="text-sm text-[#22c55e]">{notice}</p>}
+      <AdminAdjustments result={result} report={setResult} actionGenRef={actionGen} />
     </div>
   );
 }

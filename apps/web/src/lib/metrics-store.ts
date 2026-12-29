@@ -7,6 +7,7 @@ import { listTeams } from "@/lib/team-store";
 import { parseAttemptRow } from "@/lib/attempt-row";
 import { getLeaderboardSource, getLeaderboardSourceMode } from "@/lib/leaderboard/source";
 import { getFoldedLeaderboard } from "@/lib/leaderboard/folded";
+import type { TeamStanding } from "@/lib/leaderboard/types";
 import { errorLabel } from "@/lib/error-label";
 import { parseHintPurchaseKey } from "@/lib/hint-ladder";
 
@@ -830,18 +831,23 @@ export async function computeEventMetrics(): Promise<EventMetrics> {
   };
 }
 
-/** CSV of the per-challenge table — the sheet an organizer actually wants
- *  after an event. Deliberately the challenge table and not the whole payload:
- *  the funnel is five numbers that belong on screen, and a CSV of nested
- *  objects is a CSV nobody opens twice. */
-export function challengesToCsv(metrics: EventMetrics): string {
+function rowsToCsv(rows: readonly (readonly (string | number | null)[])[]): string {
   const esc = (v: string | number | null) => {
     if (v === null) return "";
     // A text cell a spreadsheet would run as a formula is written as text.
     const s = typeof v === "string" && /^[=+\-@\t\r]/.test(v) ? `'${v}` : String(v);
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const rows = [
+  // Excel uses the byte-order mark to detect UTF-8 in the saved file.
+  return "\uFEFF" + rows.map((row) => row.map(esc).join(",")).join("\n") + "\n";
+}
+
+/** CSV of the per-challenge table — the sheet an organizer actually wants
+ *  after an event. Deliberately the challenge table and not the whole payload:
+ *  the funnel is five numbers that belong on screen, and a CSV of nested
+ *  objects is a CSV nobody opens twice. */
+export function challengesToCsv(metrics: EventMetrics): string {
+  return rowsToCsv([
     // `title` sits beside `id`, never instead of it: the id is what a support
     // question or a store key names, and a title can be blank for a challenge
     // deleted since it was solved (audit F7).
@@ -857,9 +863,12 @@ export function challengesToCsv(metrics: EventMetrics): string {
       c.medianSecondsToSolve,
       c.timeMeasure,
     ]),
-  ];
-  // The byte-order mark is what makes Excel read the file as UTF-8: without
-  // it, it falls back to the system code page and every non-ASCII title is
-  // garbled. The response's charset does not survive the browser saving it.
-  return "\uFEFF" + rows.map((r) => r.map(esc).join(",")).join("\n") + "\n";
+  ]);
+}
+
+export function teamStandingsToCsv(teams: readonly TeamStanding[]): string {
+  return rowsToCsv([
+    ["rank", "team", "members", "hint_penalty", "adjustment", "net_points"],
+    ...teams.map((team) => [team.rank, team.name, team.members.length, team.hintPenalty ?? 0, team.adjustment ?? 0, team.points]),
+  ]);
 }

@@ -10,9 +10,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 // The activity log, so the dry-run test below can see that nothing was logged.
 const activityLog = vi.hoisted(() => ({ logActivity: vi.fn(async () => {}) }));
+const recentSolves = vi.hoisted(() => ({
+  captureRecentSolvesGeneration: vi.fn(async () => "0"),
+  recordRecentSolve: vi.fn(async () => {}),
+}));
 const accountExists = vi.hoisted(() => vi.fn<(id: string) => Promise<boolean>>(async () => true));
 vi.mock("@/lib/account-exists", () => ({ accountExists }));
 vi.mock("@/lib/activity-log", () => activityLog);
+vi.mock("@/lib/recent-solves", () => recentSolves);
 import { vi } from "vitest";
 
 const { getSession, submitFlag, requireLaunchedApi, launchApiAccess, hasTeam, isModuleLive, CLASSIC_ID_RE } = vi.hoisted(() => ({
@@ -80,6 +85,9 @@ beforeEach(() => {
   adminAuth.isAdminPlayer.mockResolvedValue(false);
   adminView.adminSeesHidden.mockClear();
   activityLog.logActivity.mockClear();
+  recentSolves.captureRecentSolvesGeneration.mockReset();
+  recentSolves.captureRecentSolvesGeneration.mockResolvedValue("0");
+  recentSolves.recordRecentSolve.mockClear();
   announceNotify.notifyFirstBlood.mockReset();
   announceNotify.notifyFirstBlood.mockResolvedValue(undefined);
 });
@@ -436,5 +444,38 @@ describe("the first-blood hook (#590)", () => {
     const res = await POST(req({ challengeId: "c-1", flag: "CTF{x}" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ correct: true, points: 50 });
+  });
+});
+
+describe("the recent-solves feed hook", () => {
+  it("records a fresh solve with playerId and the pre-grading generation", async () => {
+    session("alice");
+    recentSolves.captureRecentSolvesGeneration.mockResolvedValueOnce("4");
+    storeReturns({ ok: true, correct: true, points: 50 });
+    await POST(req({ challengeId: "c-1", flag: "CTF{x}" }));
+    expect(recentSolves.captureRecentSolvesGeneration.mock.invocationCallOrder[0]).toBeLessThan(
+      submitFlag.mock.invocationCallOrder[0],
+    );
+    expect(recentSolves.recordRecentSolve).toHaveBeenCalledWith({
+      module: "classic",
+      challengeId: "c-1",
+      points: 50,
+      playerId: ALICE_ID,
+      generation: "4",
+    });
+  });
+
+  it("does not record an idempotent re-submission or a dry run", async () => {
+    session("alice");
+    storeReturns({ ok: true, correct: true, points: 0, already: true });
+    await POST(req({ challengeId: "c-1", flag: "CTF{x}" }));
+    expect(recentSolves.recordRecentSolve).not.toHaveBeenCalled();
+
+    session("boss");
+    adminAuth.isAdminPlayer.mockResolvedValue(true);
+    adminView.adminSeesHidden.mockResolvedValueOnce(true);
+    storeReturns({ ok: true, correct: true, points: 50, dryRun: true });
+    await POST(req({ challengeId: "c-1", flag: "CTF{x}" }));
+    expect(recentSolves.recordRecentSolve).not.toHaveBeenCalled();
   });
 });

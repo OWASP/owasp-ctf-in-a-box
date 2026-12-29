@@ -31,6 +31,7 @@ describe("AdminActivityTab initial view", () => {
     const html = renderToStaticMarkup(<AdminActivityTab />);
     expect(html).toContain("Load activity");
     expect(html).toMatch(/never a flag or an answer/i);
+    expect(html).not.toContain("organizer");
     expect(html).not.toContain("<table");
   });
 
@@ -177,6 +178,48 @@ describe("filterEntries", () => {
   it("matches team: on team events only", () => {
     expect(q("team:octo")).toEqual([entries[3]]);
     expect(q("team:crypto")).toEqual([]);
+  });
+
+  it("shows an added and a removed adjustment under the one chip, and team: finds the slug", () => {
+    const adjustments: ActivityEntry[] = [
+      { at: "2026-08-24T19:00:00.000Z", type: "adjustment", userId: "admin", name: "admin", detail: "added −10 red-team" },
+      { at: "2026-08-24T19:01:00.000Z", type: "adjustment", userId: "admin", name: "admin", detail: "removed −10 red-team" },
+      { at: "2026-08-24T19:02:00.000Z", type: "login", userId: "octocat", name: "octocat" },
+    ];
+    const shown = filterEntries(adjustments, { type: "adjustment", text: "", zone: "UTC" });
+    expect(shown.map((e) => e.detail)).toEqual([
+      "added −10 red-team",
+      "removed −10 red-team",
+    ]);
+    expect(filterEntries(adjustments, { type: null, text: "team:red-team", zone: "UTC" })).toEqual(adjustments.slice(0, 2));
+  });
+
+  it("does not match team: against an older adjustment reason that names another team", () => {
+    const row: ActivityEntry = {
+      at: "2026-08-24T19:00:00.000Z",
+      type: "adjustment",
+      userId: "admin",
+      name: "admin",
+      detail: "added −10 red-team · penalty for blue-team",
+    };
+    expect(filterEntries([row], { type: null, text: "team:blue-team", zone: "UTC" })).toEqual([]);
+    expect(filterEntries([row], { type: null, text: "team:red-team", zone: "UTC" })).toEqual([row]);
+    const wrapped: ActivityEntry = { ...row, detail: "added −10 red-team · penalty for\nblue-team" };
+    expect(filterEntries([wrapped], { type: null, text: "team:red-team", zone: "UTC" })).toEqual([wrapped]);
+    expect(filterEntries([wrapped], { type: null, text: "team:blue-team", zone: "UTC" })).toEqual([]);
+  });
+
+  it("does not treat a removal that names only the row id as a team slug", () => {
+    const row: ActivityEntry = {
+      at: "2026-08-24T19:00:00.000Z",
+      type: "adjustment",
+      userId: "admin",
+      name: "admin",
+      detail: "removed a1",
+    };
+    expect(filterEntries([row], { type: null, text: "team:a1", zone: "UTC" })).toEqual([]);
+    const named: ActivityEntry = { ...row, detail: "removed −10 a1" };
+    expect(filterEntries([named], { type: null, text: "team:a1", zone: "UTC" })).toEqual([named]);
   });
 
   it("ignores a prefix with nothing after it", () => {

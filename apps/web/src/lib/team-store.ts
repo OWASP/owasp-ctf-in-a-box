@@ -780,7 +780,7 @@ export async function regenerateCode(captainId: string, slug: string): Promise<J
 /** Every team with its members, for the public standings. Live mode only —
  *  the cookie mock is per-browser and has no cross-player view, so this
  *  returns [] when writes are disabled. */
-export async function listTeams(): Promise<TeamInfo[]> {
+export async function listTeams(requireComplete = false): Promise<TeamInfo[]> {
   if (!TEAM_WRITES_ENABLED) return [];
 
   const prefix = "ctf:team:";
@@ -809,10 +809,13 @@ export async function listTeams(): Promise<TeamInfo[]> {
     ]),
   );
   return slugs.map((slug, i) => {
-    const nameRes = results[i * 2]?.result;
-    // An empty roster is the same short list the SCAN check refuses: a
-    // competing team on the board with nobody on it. A failed name read only
-    // costs the display name, which falls back to the slug.
+    const nameReply = results[i * 2];
+    const nameRes = nameReply?.result;
+    // A null HGET means the slug is the display name. Only the live board
+    // can use that fallback when the name read itself failed.
+    if (requireComplete && (nameReply?.error || (nameRes !== null && typeof nameRes !== "string"))) {
+      throw new Error("Team name unavailable");
+    }
     // A missing reply or a non-list is a read that did not happen either:
     // SMEMBERS of a key SCAN just listed is a list, even an empty one.
     const membersReply = results[i * 2 + 1];

@@ -40,7 +40,7 @@ import type { LeaderboardData } from "./types";
  * Upstash trouble degrades to the penalty-free view rather than failing the
  * whole leaderboard.
  */
-export async function withHintPenalties(data: LeaderboardData): Promise<LeaderboardData> {
+export async function withHintPenalties(data: LeaderboardData, requireComplete = false): Promise<LeaderboardData> {
   // Capability only — a deployment with no Upstash credentials skips the call
   // entirely. Whether the organizer has hints ON is decided inside
   // getHintPenalties (via resolveHintConfig), so this cannot disagree with the
@@ -49,8 +49,10 @@ export async function withHintPenalties(data: LeaderboardData): Promise<Leaderbo
 
   let penalties: Map<string, number>;
   try {
-    penalties = await getHintPenalties();
+    penalties = await (requireComplete ? getHintPenalties(true) : getHintPenalties());
   } catch (err) {
+    // Missing hint spend would inflate exported points.
+    if (requireComplete) throw err;
     console.error("hint penalties unavailable:", errorLabel(err));
     return data;
   }

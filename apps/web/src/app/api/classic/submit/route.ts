@@ -7,6 +7,7 @@ import { logActivity } from "@/lib/activity-log";
 import { isModuleLive } from "@/lib/enabled-modules";
 import { launchApiAccess } from "@/lib/launch";
 import { CLASSIC_ID_RE, submitFlag } from "@/lib/classic-store";
+import { captureRecentSolvesGeneration, recordRecentSolve } from "@/lib/recent-solves";
 import { cooldownResponse } from "@/lib/cooldown-response";
 import { notifyFirstBlood } from "@/lib/announce/notify";
 import { hasTeam } from "@/lib/team-store";
@@ -114,6 +115,9 @@ export async function POST(request: Request) {
   // a deleted player's cached session passes getPlayer, and a slow body
   // must not widen the gap between the check and the write.
   if (!(await accountExists(player.id))) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  // Captured before grading: a master reset during grading must reject the
+  // eventual feed write rather than let this pre-reset solve into the new event.
+  const feedGeneration = dryRun ? null : await captureRecentSolvesGeneration();
   const result = await submitFlag(playerId, challengeId, flag, { dryRun });
   if (result.ok) {
     // An admin preview (#464): graded by the same script, nothing recorded —
@@ -125,11 +129,22 @@ export async function POST(request: Request) {
         : NextResponse.json({ correct: false, dryRun: true });
     }
     if (!result.correct) return NextResponse.json({ correct: false });
-    // Activity log (issue #212): fresh solves only — an idempotent
+    // Activity log and projector feed: fresh solves only — an idempotent
     // re-submission banked nothing and would double-count the event. The id,
-    // never the flag; logActivity is fail-open, so it cannot fail a solve
+    // never the flag; both writers are fail-open, so neither can fail a solve
     // that already landed.
-    if (!result.already) await logActivity("classic-solve", player, challengeId);
+    if (!result.already) {
+      await Promise.all([
+        logActivity("classic-solve", player, challengeId),
+        recordRecentSolve({
+          module: "classic",
+          challengeId,
+          points: result.points,
+          playerId,
+          generation: feedGeneration,
+        }),
+      ]);
+    }
     // First blood (#590): non-blocking by contract — notifyFirstBlood never
     // throws, and this solve has already banked, so a Discord hiccup can
     // never surface here. Fresh solves only, same guard as logActivity.

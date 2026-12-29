@@ -5,6 +5,24 @@
 // logic over Upstash pipeline replies, so both stores (`quiz-store.ts`,
 // `classic-store.ts`) can delegate to it and its tests can import it directly.
 
+// A missing or truncated HGETALL would count a member's earned points as zero
+// in the export, and the fold skips a record it cannot read. An empty hash is a
+// complete reply.
+export function hasCompleteTeamScores(
+  replies: readonly { result?: unknown; error?: string }[],
+  memberCount: number,
+): boolean {
+  return replies.length === memberCount && replies.every(
+    (reply) => !reply?.error && Array.isArray(reply?.result) && reply.result.length % 2 === 0 &&
+      reply.result.every((value, i) => i % 2 === 0 || isReadableRecord(value)),
+  );
+}
+
+function isReadableRecord(value: unknown): boolean {
+  const earned = parseEarned(value);
+  return earned !== null && Number.isFinite(Date.parse(earned.at));
+}
+
 /** One team's folded total. Callers rename `completed` to their own module's
  *  noun (`answered` for quiz, `solved` for classic) — the SHAPE is shared, the
  *  vocabulary is not. */

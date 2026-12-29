@@ -7,7 +7,7 @@ import type { LeaderboardData, LeaderboardEntry, TeamStanding } from "../types";
 import { decoratedError, expectLabelOnly } from "@/lib/__tests__/log-redaction";
 
 const mocks = vi.hoisted(() => ({
-  getHintPenalties: vi.fn<() => Promise<Map<string, number>>>(),
+  getHintPenalties: vi.fn<(requireComplete?: boolean) => Promise<Map<string, number>>>(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -121,6 +121,13 @@ describe("withHintPenalties", () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  it("requests complete hint penalties and rethrows when requireComplete is true", async () => {
+    mocks.getHintPenalties.mockRejectedValueOnce(new Error("Incomplete hint penalties"));
+    const base = data([entry("ada", 100)]);
+    await expect(withHintPenalties(base, true)).rejects.toThrow("Incomplete hint penalties");
+    expect(mocks.getHintPenalties).toHaveBeenCalledWith(true);
   });
 });
 

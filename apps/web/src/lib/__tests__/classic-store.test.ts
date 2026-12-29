@@ -100,28 +100,10 @@ const challenge = (over: Partial<Challenge> = {}): Challenge => ({
 
 const row = (c: Challenge) => [c.id, JSON.stringify(c)];
 
-/** Every command (across every pipeline call so far) targeting `key`. */
-const commandsFor = (key: string) => pipelineCalls().flat().filter((c) => c[1] === key);
-
-/** Every argument (from index 2 on) of commands targeting `key`, across
- *  every pipeline call made so far — used to assert a value was written
- *  SOMEWHERE without caring which row carried it. */
-const flatArgsFor = (key: string): (string | number)[] => commandsFor(key).flatMap((c) => c.slice(2));
-
-/** The stored value for `key` — for a hash write (`HSET key id value`) pass
- *  `id` to pick that row's value; for a plain key write (`SET key value`)
- *  omit it. Reads back out of whichever pipeline call actually wrote it. */
-function valueFor(key: string, id?: string): string {
-  const commands = commandsFor(key);
-  const match = id === undefined ? commands[commands.length - 1] : commands.find((c) => c[2] === id);
-  if (!match) throw new Error(`no command found for ${key}${id ? `/${id}` : ""}`);
-  return String(id === undefined ? match[2] : match[3]);
-}
-
 /** Queues the reply for `importBundle`'s leading membership read (HKEYS
  *  challenges, GET categories): the board already has these challenge ids,
  *  and no categories yet. */
-function seedChallenges(_ids: string[]) {
+function seedChallenges() {
   mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }]);
 }
 
@@ -155,7 +137,7 @@ function seedFullBoard() {
  *  property a round-trip test depends on. */
 function resetPipelineCalls() {
   mocks.upstashPipeline.mockClear();
-  seedChallenges([FULL_BOARD_ID]);
+  seedChallenges();
 }
 
 const twoRowBundle: ClassicBundle = {
@@ -954,7 +936,7 @@ describe("importBundle", () => {
   });
 
   it("reports created vs updated against what already exists", async () => {
-    seedChallenges(["web-one-ab12cd"]);
+    seedChallenges();
     mocks.upstashEval.mockResolvedValueOnce(["ok", "1", "1"]);
     const summary = await importBundle(twoRowBundle);
     expect(summary).toEqual({ created: 1, updated: 1, categories: 2 });
@@ -963,7 +945,7 @@ describe("importBundle", () => {
   // The whole reason import is upsert: an organizer must never lose authored
   // work by importing a partial file.
   it("leaves an existing challenge that the bundle does not mention untouched", async () => {
-    seedChallenges(["legacy-zz99zz"]);
+    seedChallenges();
     await importBundle(twoRowBundle);
     const importedIds = importedPayload().challenges.map((c: { id: string }) => c.id);
     expect(importedIds).not.toContain("legacy-zz99zz");
@@ -1121,7 +1103,6 @@ describe("exportBundle", () => {
 describe("stories in the bundle (#463)", () => {
   const story = (id: string, steps: string[], title = id) => ({ id, title, intro: "", steps });
   const withStories = (stories: ReturnType<typeof story>[]): ClassicBundle => ({ ...twoRowBundle, version: 2, stories });
-  const storedStories = () => JSON.parse(valueFor("ctf:classic:stories")) as ReturnType<typeof story>[];
 
   it("exports the stored stories", async () => {
     seedFullBoard();
@@ -1154,7 +1135,7 @@ describe("stories in the bundle (#463)", () => {
   });
 
   it("a v1 bundle reads and writes no stories at all", async () => {
-    seedChallenges([]);
+    seedChallenges();
     const summary = await importBundle(twoRowBundle);
     const keys = pipelineCalls().flat().map((c) => c[1]);
     expect(keys).not.toContain("ctf:classic:stories");

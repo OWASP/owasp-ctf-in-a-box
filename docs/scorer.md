@@ -571,8 +571,10 @@ patch, so it only fits challenges scored against a shared instance).
   group (one run per PR, superseded runs cancelled) plus a cooldown gate
   that skips scoring while the previous result comment is younger than
   the cooldown, and annotates the comment with when the next push will be
-  scored. A run that was cancelled or failed gave no verdict, so it starts
-  no cooldown and the next push is scored.
+  scored. Only a verdict posted to the PR starts the cooldown. A run that
+  posts none, because it failed or was cancelled before the judge finished,
+  leaves the next push free to be scored; whatever made it fail still has
+  to be fixed.
 
   The cooldown is an **organizer setting**, changeable mid-event from
   `/admin` (Secure Development tab, "Re-run cooldown"). The Action runs

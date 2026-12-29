@@ -15,6 +15,14 @@ const h = vi.hoisted(() => {
       super(message);
     }
   }
+
+  class ClassicImportConflictError extends Error {
+    constructor(message = "the board changed while importing, try again") {
+      super(message);
+      this.name = "ClassicImportConflictError";
+    }
+  }
+
   class AttachmentFilesError extends Error {
     constructor(
       public where: string,
@@ -29,6 +37,7 @@ const h = vi.hoisted(() => {
     importClassicBundle: vi.fn(),
     exportAttachmentFiles: vi.fn(),
     ClassicValidationError,
+    ClassicImportConflictError,
     AttachmentFilesError,
   };
 });
@@ -38,7 +47,10 @@ vi.mock("@/lib/admin-store", () => ({
   writeAdminAudit: h.writeAdminAudit,
   adminErrorLabel: (err: unknown) => (err instanceof Error ? err.name : "non-Error throw"),
 }));
-vi.mock("@/lib/classic-store", () => ({ ClassicValidationError: h.ClassicValidationError }));
+vi.mock("@/lib/classic-store", () => ({
+  ClassicValidationError: h.ClassicValidationError,
+  ClassicImportConflictError: h.ClassicImportConflictError,
+}));
 vi.mock("@/lib/attachments-store", () => ({ AttachmentError: class AttachmentError extends Error {} }));
 vi.mock("@/lib/attachment-files-store", () => ({
   importClassicBundle: h.importClassicBundle,

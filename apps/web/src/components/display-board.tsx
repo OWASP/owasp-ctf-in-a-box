@@ -147,6 +147,10 @@ export default function DisplayBoard({
   const rankColor = (rank: number) =>
     light ? (LIGHT_DISPLAY.podium[rank] ?? LIGHT_DISPLAY.rankDefault) : (PODIUM[rank] ?? "#8f8f9b");
   const logoFilter = light ? LIGHT_DISPLAY.logoFilter : "brightness-0 invert";
+  // The recent-solves feed has two dark-board greys of its own.
+  const feedHeadingClass = light ? LIGHT_DISPLAY.quiet : "text-[#a1a1aa]";
+  const feedTitleClass = light ? LIGHT_DISPLAY.text : "text-[#d4d4d8]";
+  const feedRuleClass = light ? LIGHT_DISPLAY.rule : "border-white/[0.06]";
   const logoClasses = LOGO_SIZE_CLASSES[logoSize ?? "md"];
   const fallbackTextClasses = LOGO_FALLBACK_TEXT_CLASSES[logoSize ?? "md"];
   // `null` until the first successful poll, so the server-seeded feed renders
@@ -250,10 +254,10 @@ export default function DisplayBoard({
       {recent.length > 0 && (
         <section className="mt-[2vh] flex-none" aria-label="Recent solves">
           <div className="flex items-baseline justify-between gap-[2vw]">
-            <h2 className="font-mono text-[1.5vh] uppercase tracking-widest text-[#a1a1aa]">
+            <h2 className={`font-mono text-[1.5vh] uppercase tracking-widest ${feedHeadingClass}`}>
               Recent solves
             </h2>
-            <span className="font-mono text-[1.3vh] uppercase tracking-widest text-[#8f8f9b]">
+            <span className={`font-mono text-[1.3vh] uppercase tracking-widest ${quietClass}`}>
               live
             </span>
           </div>
@@ -261,20 +265,20 @@ export default function DisplayBoard({
             {recent.map((solve, i) => (
               <li
                 key={`${solve.at}:${solve.team}:${solve.title}:${i}`}
-                className="flex items-baseline gap-[1.2vw] border-t border-white/[0.06] pt-[0.65vh] font-mono text-[1.7vh]"
+                className={`flex items-baseline gap-[1.2vw] border-t ${feedRuleClass} pt-[0.65vh] font-mono text-[1.7vh]`}
               >
-                <time dateTime={solve.at} className="w-[5vw] flex-none text-right tabular-nums text-[#8f8f9b]">
+                <time dateTime={solve.at} className={`w-[5vw] flex-none text-right tabular-nums ${quietClass}`}>
                   {formatSolveTime(solve.at)}
                 </time>
-                <span className="w-[17vw] flex-none truncate font-bold text-white">
+                <span className={`w-[17vw] flex-none truncate font-bold ${textClass}`}>
                   {solve.team}
                 </span>
-                <span className="flex-none text-[#8f8f9b]">solved</span>
-                <span className="min-w-0 flex-1 truncate text-[#d4d4d8]">{solve.title}</span>
-                <span className="w-[6vw] flex-none text-right tabular-nums text-[#22c55e]">
+                <span className={`flex-none ${quietClass}`}>solved</span>
+                <span className={`min-w-0 flex-1 truncate ${feedTitleClass}`}>{solve.title}</span>
+                <span className={`w-[6vw] flex-none text-right tabular-nums ${solvedClass}`}>
                   +{solve.points.toLocaleString("en-US")}
                 </span>
-                <span className="w-[8vw] flex-none text-right uppercase tracking-widest text-[#8f8f9b]">
+                <span className={`w-[8vw] flex-none text-right uppercase tracking-widest ${quietClass}`}>
                   {RECENT_SOLVE_MODULE_LABELS[solve.module]}
                 </span>
               </li>

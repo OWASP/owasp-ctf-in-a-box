@@ -63,9 +63,11 @@ The palette lives in one file, `src/lib/display-theme.ts` (`LIGHT_DISPLAY`), as 
 | Role | Dark | Light | Light on white |
 |------|------|-------|----------------|
 | Canvas | `#1a1a2e` | `#ffffff` | n/a |
-| Title, names, points, clock | `#ffffff` | `#18181b` | 17.7:1 |
-| Phase label, footer, sponsor-name fallback | `#8f8f9b` | `#52525b` | 7.7:1 |
-| Solved count | `#22c55e` | `#15803d` | 5.0:1 |
+| Title, names, points, clock, recent-solve team | `#ffffff` | `#18181b` | 17.7:1 |
+| Recent-solve challenge title | `#d4d4d8` | `#18181b` | 17.7:1 |
+| Phase label, footer, sponsor-name fallback, recent-solve labels and time | `#8f8f9b` | `#52525b` | 7.7:1 |
+| Recent-solves heading | `#a1a1aa` | `#52525b` | 7.7:1 |
+| Solved count, recent-solve points | `#22c55e` | `#15803d` | 5.0:1 |
 | Exit link | `--accent-blue-link` | `#1d4ed8` | 6.7:1 |
 | Rank 1 / 2 / 3 | `#d4a017` / `#a1a1aa` / `#14b8a6` | `#a16207` / `#71717a` / `#0f766e` | 4.9 / 4.8 / 5.5:1 |
 | Rank 4 and below | `#8f8f9b` | `#52525b` | 7.7:1 |

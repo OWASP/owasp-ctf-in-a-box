@@ -30,6 +30,9 @@ export const LIGHT_DISPLAY = {
   quiet: "text-[#52525b]",
   solved: "text-[#15803d]",
   link: "text-[#1d4ed8]",
+  /** The hairline between recent-solve rows. Decorative, so not held to a
+   *  text ratio. */
+  rule: "border-black/10",
   podium: { 1: "#a16207", 2: "#71717a", 3: "#0f766e" } as Record<number, string>,
   rankDefault: "#52525b",
   /** Sponsor logos are black silhouettes on the white canvas: the dark

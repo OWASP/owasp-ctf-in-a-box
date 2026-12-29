@@ -24,7 +24,11 @@ const sponsors = [
   { key: "txt", name: "Textco", logoSrc: null },
 ];
 
-function render(displayTheme?: "dark" | "light") {
+const recentSolves = [
+  { team: "Red Team", title: "Robots Only", module: "classic" as const, points: 50, at: "2026-08-24T10:00:00.000Z" },
+];
+
+function render(displayTheme?: "dark" | "light", solves: typeof recentSolves = []) {
   return renderToStaticMarkup(
     <DisplayBoard
       rows={rows}
@@ -34,6 +38,7 @@ function render(displayTheme?: "dark" | "light") {
       sponsors={sponsors}
       qr={{ size: 21, path: "M0 0h1v1H0z", url: "https://ctf.example.org" }}
       displayTheme={displayTheme}
+      recentSolves={solves}
     />,
   );
 }
@@ -105,6 +110,30 @@ describe("DisplayBoard — light theme", () => {
   it("keeps the QR card as it was (dark modules on white)", () => {
     expect(html).toContain('fill="#1a1a2e"');
     expect(html).toContain("bg-white");
+  });
+});
+
+/** The recent-solves feed's markup. */
+const feed = (html: string) => html.match(/<section[^>]*aria-label="Recent solves"[\s\S]*?<\/section>/)?.[0] ?? "";
+
+describe("DisplayBoard — recent-solves feed", () => {
+  it("draws every part of the feed in the light palette", () => {
+    const section = feed(render("light", recentSolves));
+    expect(section).toContain("Robots Only");
+    // No dark-board colour survives: white team names would be invisible.
+    expect(section).not.toMatch(/text-white|text-\[#(8f8f9b|a1a1aa|d4d4d8|22c55e)\]|border-white/);
+    // Team and title; heading, "live", time, "solved" and module; points; row rule.
+    expect(section.split(LIGHT_DISPLAY.text).length - 1).toBe(2);
+    expect(section.split(LIGHT_DISPLAY.quiet).length - 1).toBe(5);
+    expect(section.split(LIGHT_DISPLAY.solved).length - 1).toBe(1);
+    expect(section).toContain(LIGHT_DISPLAY.rule);
+  });
+
+  it("keeps the dark feed's own colours", () => {
+    const section = feed(render("dark", recentSolves));
+    for (const cls of ["text-[#a1a1aa]", "text-[#8f8f9b]", "text-[#d4d4d8]", "text-[#22c55e]", "text-white", "border-white/[0.06]"]) {
+      expect(section).toContain(cls);
+    }
   });
 });
 

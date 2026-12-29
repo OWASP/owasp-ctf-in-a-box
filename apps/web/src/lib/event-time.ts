@@ -125,8 +125,28 @@ const DAY_MS = 86_400_000;
 export function wallToInstant(wall: string, zone: string): string | null {
   const m = WALL_RE.exec(wall);
   if (!m) return null;
-  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], m[6] ? +m[6] : 0);
+  const y = +m[1];
+  const mo = +m[2];
+  const d = +m[3];
+  const h = +m[4];
+  const mi = +m[5];
+  const s = m[6] ? +m[6] : 0;
+  const guess = Date.UTC(y, mo - 1, d, h, mi, s);
   if (!Number.isFinite(guess)) return null;
+  // Date.UTC silently rolls over impossible dates/times (e.g. 2026-02-30 ->
+  // 2026-03-02, 25:00 -> next day 01:00). Verify the raw components match;
+  // real spring-forward gaps still represent valid calendar times and pass.
+  const check = new Date(guess);
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== mo - 1 ||
+    check.getUTCDate() !== d ||
+    check.getUTCHours() !== h ||
+    check.getUTCMinutes() !== mi ||
+    check.getUTCSeconds() !== s
+  ) {
+    return null;
+  }
   // One candidate per offset in force around the typed time: a day either
   // side reaches both sides of a transition in every zone, whichever side of
   // UTC it sits. Taking the offset at `guess` alone finds only one of a

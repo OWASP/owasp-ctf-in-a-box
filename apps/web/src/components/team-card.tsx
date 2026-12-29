@@ -6,7 +6,7 @@
 // is display + dispatch only.
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { displayNameOf } from "@/lib/display-name";
 import type { TeamInfo } from "@/lib/team-store";
 
@@ -149,7 +149,13 @@ export function rosterLabels(members: readonly string[], memberNames: Readonly<R
   return new Map(members.map((m) => [m, labelOf(m)]));
 }
 
-export default function TeamCard({
+/** Keyed by team, so a card never carries one team's code, inputs or open
+ *  confirmation to the next: the profile page keeps it mounted throughout. */
+export default function TeamCard(props: ComponentProps<typeof TeamCardBody>) {
+  return <TeamCardBody key={props.team?.slug ?? ""} {...props} />;
+}
+
+function TeamCardBody({
   team,
   writesEnabled,
   maxMembers,
@@ -193,7 +199,8 @@ export default function TeamCard({
   const [renameValue, setRenameValue] = useState("");
   const [transferTarget, setTransferTarget] = useState("");
   const [confirmingDisband, setConfirmingDisband] = useState(false);
-  const [latestCode, setLatestCode] = useState<string | null>(null);
+  // A code just regenerated here, shown until the refresh replaces the prop.
+  const [latestCode, setLatestCode] = useState<{ code: string; replaces: string | null } | null>(null);
   // An exit the server wants confirmed (registration closed): the warning,
   // and the request to resend with `confirm: true`.
   const [exitConfirm, setExitConfirm] = useState<PendingExit | null>(null);
@@ -204,7 +211,7 @@ export default function TeamCard({
     setExitConfirm(null);
     try {
       const result = await fn();
-      if (result.code) setLatestCode(result.code);
+      if (result.code) setLatestCode({ code: result.code, replaces: joinCode });
       setJoinValue("");
       setCreateValue("");
       router.refresh();
@@ -226,8 +233,8 @@ export default function TeamCard({
       throw new NeedsConfirmError(outcome.confirm.message);
     });
 
-  const displayCode = latestCode ?? joinCode;
-  const [copied, setCopied] = useState(false);
+  const displayCode = latestCode?.replaces === joinCode ? latestCode.code : joinCode;
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const otherMembers = (team?.members ?? []).filter((member) => member !== captain);
   const labels = rosterLabels(team?.members ?? [], memberNames);
   const nameOf = (member: string) => labels.get(member) ?? memberNames[member] ?? displayNameOf({ id: member });
@@ -278,13 +285,13 @@ export default function TeamCard({
                 onClick={() => {
                   const url = `${window.location.origin}/join/${encodeURIComponent(displayCode)}`;
                   void navigator.clipboard?.writeText(url).then(
-                    () => setCopied(true),
-                    () => setCopied(false),
+                    () => setCopiedCode(displayCode),
+                    () => setCopiedCode(null),
                   );
                 }}
                 className="self-start rounded border border-white/10 px-2 py-1 font-mono text-[11px] text-zinc-300 transition-colors hover:border-[#2563eb]/60 hover:text-white"
               >
-                {copied ? "Link copied" : "Copy invite link"}
+                {copiedCode === displayCode ? "Link copied" : "Copy invite link"}
               </button>
             </div>
           )}

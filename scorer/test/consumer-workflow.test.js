@@ -90,12 +90,13 @@ function pullRequest(t) {
     body: () => comments[0]?.body,
     comment: (body) => comments.push({ id: comments.length + 1, body, updated_at: now() }),
     /** A push: true when the gate lets it be scored, which posts the pending comment. */
-    async push() {
-      const gate = await step("Re-run cooldown gate");
+    async push(env) {
+      const gate = await step("Re-run cooldown gate", env);
       assert.ifError(gate.error);
       skip = gate.outputs.skip;
       if (skip === "true") return false;
-      await step("Post pending comment");
+      const pending = await step("Post pending comment");
+      assert.ifError(pending.error);
       return true;
     },
     /** A push whose gate stops before it decides. */
@@ -159,6 +160,15 @@ test("a result starts the cooldown, and pushing again does not extend it", async
   assert.equal(await pr.push(), false);
   pr.wait(MINUTE);
   assert.equal(await pr.push(), true);
+});
+
+test("turning the cooldown off lifts one already noted in the comment", async (t) => {
+  const pr = pullRequest(t);
+  await pr.push();
+  await pr.finish("success");
+  assert.equal(await pr.push(), false);
+  assert.match(pr.body(), /ctf-score-cooldown-until:/);
+  assert.equal(await pr.push({ COOLDOWN_MINUTES: "0" }), true);
 });
 
 test("a push stopped inside the gate keeps the result and its cooldown", async (t) => {

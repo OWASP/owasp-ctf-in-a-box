@@ -153,6 +153,7 @@ jobs:
             }
             core.info(`cooldown: ${cooldownMinutes} minutes`);
             const cooldownMs = cooldownMinutes * 60 * 1000;
+            if (cooldownMs === 0) return score(); // off, even if a deadline is stamped
             const marker = `<!-- ctf-score:${process.env.TARGET} -->`;
             const untilRe = /<!-- ctf-score-cooldown-until:(\S+) -->/;
             const { data: comments } = await github.rest.issues.listComments({

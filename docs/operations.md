@@ -1275,7 +1275,7 @@ session" policy and short enough that a typo cannot freeze scoring for a
 week — and `0` disables it. Only a run that posts a result starts it: one that
 failed, or that a newer push cancelled before it had a result, starts no new
 cooldown, but one already running still applies. Forks on a scoring workflow
-older than version 5 start it after those runs too, until you run
+older than version 5 can start it after those runs too, until you run
 `./setup/ctf-setup.sh upgrade`
 ([Upgrading the scoring workflow](hosting.md#upgrading-the-scoring-workflow)).
 

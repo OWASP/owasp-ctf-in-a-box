@@ -29,6 +29,7 @@ const {
   countClassicHintPurchases,
   writeAdminAudit,
   ClassicValidationError,
+  ClassicImportConflictError,
 } = vi.hoisted(() => {
   // A real (not mocked) ClassicValidationError, so `err instanceof
   // ClassicValidationError` in the route sees the exact same class the test
@@ -42,6 +43,14 @@ const {
       this.field = field;
     }
   }
+
+  class ClassicImportConflictError extends Error {
+    constructor(message = "the board changed while importing, try again") {
+      super(message);
+      this.name = "ClassicImportConflictError";
+    }
+  }
+
   return {
     requireAdmin: vi.fn(),
     listChallengesForAdmin: vi.fn(),
@@ -57,6 +66,7 @@ const {
     countClassicHintPurchases: vi.fn(),
     writeAdminAudit: vi.fn(),
     ClassicValidationError,
+    ClassicImportConflictError,
   };
 });
 
@@ -88,6 +98,7 @@ vi.mock("@/lib/classic-store", () => ({
   countClassicHintPurchases,
   getSolveCounts: counts.getSolveCounts,
   ClassicValidationError,
+  ClassicImportConflictError,
 }));
 // `adminErrorLabel` is the real (name+message, capped) implementation, not a
 // mock — the redaction assertion below needs it to actually behave like

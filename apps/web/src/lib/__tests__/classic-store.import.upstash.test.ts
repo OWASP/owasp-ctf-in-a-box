@@ -30,6 +30,11 @@ vi.mock("@/lib/attachments-keys", async (importOriginal) => {
     ATTACHMENTS_BYTES_KEY: liveKey("classic-import", "attachment-bytes"),
   };
 });
+vi.mock("@/lib/announce/keys", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/announce/keys")>();
+  const { liveKey } = await import("./live-redis");
+  return { ...actual, ANNOUNCE_RELEASE_REV_KEY: liveKey("classic-import", "release-revision") };
+});
 vi.mock("@/lib/admin-audit-keys", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/admin-audit-keys")>();
   const { liveKey } = await import("./live-redis");
@@ -48,8 +53,10 @@ import {
 } from "@/lib/classic-keys";
 import { ATTACHMENTS_META_KEY, ATTACHMENTS_INDEX_KEY, ATTACHMENTS_BLOB_KEY, ATTACHMENTS_BYTES_KEY } from "@/lib/attachments-keys";
 import { ADMIN_AUDIT_KEY } from "@/lib/admin-audit-keys";
+import { ANNOUNCE_RELEASE_REV_KEY } from "@/lib/announce/keys";
 import { parseBundle, serializeBundle, type ClassicBundle, type ClassicBundleChallenge } from "@/lib/classic-io";
-import { ClassicValidationError, exportBundle, importBundle, listCategories, listChallengesForAdmin, setCategories } from "@/lib/classic-store";
+import { ClassicImportConflictError, ClassicValidationError, exportBundle, importBundle, listCategories, listChallengesForAdmin, setCategories } from "@/lib/classic-store";
+import * as attachmentFilesStore from "@/lib/attachment-files-store";
 import { exportAttachmentFiles, importClassicBundle } from "@/lib/attachment-files-store";
 import { importBundleResponse } from "@/app/api/admin/classic/import-response";
 import { assertPipelineOk, upstashPipeline } from "@/lib/upstash";
@@ -57,7 +64,7 @@ import { actor } from "./audit-actor";
 
 const keys = [CLASSIC_CATEGORIES_KEY, CLASSIC_CHALLENGES_KEY, CLASSIC_FLAG_KEY, CLASSIC_FLAGNORM_KEY,
   CLASSIC_HINTS_KEY, CLASSIC_HINT_COSTS_KEY, CLASSIC_STORIES_KEY, ATTACHMENTS_META_KEY, ATTACHMENTS_INDEX_KEY,
-  ATTACHMENTS_BLOB_KEY, ATTACHMENTS_BYTES_KEY, ADMIN_AUDIT_KEY];
+  ATTACHMENTS_BLOB_KEY, ATTACHMENTS_BYTES_KEY, ADMIN_AUDIT_KEY, ANNOUNCE_RELEASE_REV_KEY];
 const categories = (count: number, prefix = "Existing") => Array.from({ length: count }, (_, i) => `${prefix} ${i + 1}`);
 const challenge = (id: string, category: string): ClassicBundleChallenge => ({
   id, title: id, category, description: "Original description", points: 25, order: 0,
@@ -109,6 +116,32 @@ async function roundTrip() {
 describe.skipIf(!liveConfigured)("Classic bundle category union against real Redis", () => {
   beforeEach(clear);
   afterAll(clear);
+
+  it("increments the release revision once per successful import, but not on rejection", async () => {
+    const bundle = parsed({
+      version: 2,
+      categories: ["New"],
+      challenges: [challenge("new-challenge", "New")],
+    });
+
+    await importBundle(bundle);
+    const afterFirst = Number((await commands([["GET", ANNOUNCE_RELEASE_REV_KEY]]))[0]);
+    expect(afterFirst).toBe(1);
+
+    await importBundle(bundle);
+    const afterSecond = Number((await commands([["GET", ANNOUNCE_RELEASE_REV_KEY]]))[0]);
+    expect(afterSecond).toBe(afterFirst + 1);
+
+    const invalid = parsed({
+      version: 2,
+      categories: categories(CLASSIC_CATEGORIES_MAX + 1),
+      challenges: [challenge("invalid-challenge", "Existing 1")],
+    });
+
+    await expect(importBundle(invalid)).rejects.toBeInstanceOf(ClassicValidationError);
+    const afterRejected = Number((await commands([["GET", ANNOUNCE_RELEASE_REV_KEY]]))[0]);
+    expect(afterRejected).toBe(afterSecond);
+  });
 
   it("accepts 49 plus 1, and the complete 50-category export parses", async () => {
     const existing = categories(CLASSIC_CATEGORIES_MAX - 1);
@@ -187,6 +220,26 @@ describe.skipIf(!liveConfigured)("Classic bundle category union against real Red
     expect(await response.json()).toMatchObject({ field: "categories", error: expect.stringMatching(/categories/) });
     expect(await roundTrip()).toEqual(exported);
     expect(await exportAttachmentFiles()).toEqual(files);
+  });
+
+  it("returns 409 with the original message when the board changes during import", async () => {
+    const conflict = new ClassicImportConflictError();
+    const importSpy = vi.spyOn(attachmentFilesStore, "importClassicBundle")
+      .mockRejectedValueOnce(conflict);
+
+    try {
+      const bundle = parsed({
+        version: 2,
+        categories: ["New"],
+        challenges: [challenge("new-challenge", "New")],
+      });
+      const response = await importBundleResponse(serializeBundle(bundle), actor("organizer"));
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: conflict.message });
+    } finally {
+      importSpy.mockRestore();
+    }
   });
 
   it("refuses a real Redis category read error without writing challenges or replacing the bad key", async () => {

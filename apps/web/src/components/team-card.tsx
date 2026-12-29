@@ -199,8 +199,10 @@ function TeamCardBody({
   const [renameValue, setRenameValue] = useState("");
   const [transferTarget, setTransferTarget] = useState("");
   const [confirmingDisband, setConfirmingDisband] = useState(false);
-  // A code just regenerated here, shown until the refresh replaces the prop.
-  const [latestCode, setLatestCode] = useState<{ code: string; replaces: string | null } | null>(null);
+  // A code regenerated here, and the codes it retired. It is shown until a
+  // refresh brings a newer one: a slow refresh can still carry a retired code,
+  // and a failed read carries none.
+  const [latestCode, setLatestCode] = useState<{ code: string; retired: (string | null)[] } | null>(null);
   // An exit the server wants confirmed (registration closed): the warning,
   // and the request to resend with `confirm: true`.
   const [exitConfirm, setExitConfirm] = useState<PendingExit | null>(null);
@@ -211,7 +213,10 @@ function TeamCardBody({
     setExitConfirm(null);
     try {
       const result = await fn();
-      if (result.code) setLatestCode({ code: result.code, replaces: joinCode });
+      const { code } = result;
+      if (code) {
+        setLatestCode((last) => ({ code, retired: [joinCode, ...(last ? [last.code, ...last.retired] : [])] }));
+      }
       setJoinValue("");
       setCreateValue("");
       router.refresh();
@@ -233,7 +238,8 @@ function TeamCardBody({
       throw new NeedsConfirmError(outcome.confirm.message);
     });
 
-  const displayCode = latestCode?.replaces === joinCode ? latestCode.code : joinCode;
+  const displayCode =
+    latestCode && (joinCode === null || latestCode.retired.includes(joinCode)) ? latestCode.code : joinCode;
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const otherMembers = (team?.members ?? []).filter((member) => member !== captain);
   const labels = rosterLabels(team?.members ?? [], memberNames);

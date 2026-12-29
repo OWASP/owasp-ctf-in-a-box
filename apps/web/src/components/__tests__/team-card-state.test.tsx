@@ -90,6 +90,33 @@ describe("TeamCard across teams and join codes", () => {
     expect(container.textContent).not.toContain("RED222");
   });
 
+  it("keeps a regenerated code when the refresh could not read the team's code", async () => {
+    show(on("red", "RED111"));
+    serverReplies({ code: "RED222" });
+    await click("Regenerate join code");
+    show(on("red", null));
+    expect(container.textContent).toContain("RED222");
+    expect(button("Copy invite link")).toBeDefined();
+  });
+
+  it.each(["during", "after"])("does not go back to a replaced code when its refresh lands %s a second regenerate", async (when) => {
+    show(on("red", "RED111"));
+    serverReplies({ code: "RED222" });
+    await click("Regenerate join code");
+
+    let answer!: (res: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    await click("Regenerate join code");
+    if (when === "during") show(on("red", "RED222"));
+    await act(async () => answer(new Response(JSON.stringify({ code: "RED333" }), { status: 200 })));
+    if (when === "after") show(on("red", "RED222"));
+    expect(container.textContent).toContain("RED333");
+    expect(container.textContent).not.toContain("RED222");
+
+    show(on("red", "RED444")); // another captain's, later
+    expect(container.textContent).toContain("RED444");
+  });
+
   it("stops saying the link is copied once the code changes", async () => {
     show(on("red", "RED111"));
     await click("Copy invite link");

@@ -927,10 +927,12 @@ readable and writable while the stack is running, without a restart:
   slug cannot inherit historical rows) and titles from the current public
   listers, dropping any line whose module, target, challenge, or story step is
   no longer visible. Support progress resets remove feed rows and seen entries
-  for solves no remaining teammate holds. Wiped by the master reset alongside
-  an atomic increment of `ctf:admin:feed-generation` to fence in-flight
-  pre-reset writes. Cosmetic and fail-open: a feed write never fails the solve
-  that produced it.
+  for solves no remaining teammate holds. The reset reads the player's team,
+  classic and quiz solves before it deletes any progress and stops if that read
+  fails; a reset that fails partway cleans up only what it confirmed as
+  deleted. Wiped by the master reset alongside an atomic increment of
+  `ctf:admin:feed-generation` to fence in-flight pre-reset writes. Cosmetic and
+  fail-open: a feed write never fails the solve that produced it.
 
 - **Discord announcements split organizer configuration from run state**
   (`apps/web/src/lib/announce/keys.ts`, #590). **`ctf:admin:discord`** is a

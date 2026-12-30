@@ -10,7 +10,8 @@
 //      disabled target or locked classic story step is DROPPED, not redacted,
 //      and a failed Redis read throws for the route to 503.
 //   3. Support progress reset clears feed rows and seen entries unless another
-//      teammate still holds the solve.
+//      teammate still holds the solve. The snapshot it works from throws on a
+//      failed read, so the reset stops before it deletes anything.
 import { inspect } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -34,7 +35,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/team-store", () => ({ getViewerTeam: mocks.getViewerTeam }));
-vi.mock("@/lib/upstash", () => ({ upstashEval: mocks.upstashEval, upstashPipeline: mocks.upstashPipeline }));
+vi.mock("@/lib/upstash", async (importOriginal) => ({
+  assertPipelineOk: (await importOriginal<typeof import("@/lib/upstash")>()).assertPipelineOk,
+  upstashEval: mocks.upstashEval,
+  upstashPipeline: mocks.upstashPipeline,
+}));
 vi.mock("@/lib/admin-store", () => ({ getAdminSettings: mocks.getAdminSettings }));
 vi.mock("@/lib/classic-store", () => ({
   listChallenges: mocks.listChallenges,
@@ -623,5 +628,33 @@ describe("support progress reset feed cleanup", () => {
       ["HDEL", RECENT_SOLVES_DATA_KEY, ...expectedRemoved],
       ["SREM", RECENT_SOLVES_SEEN_KEY, ...expectedRemoved],
     ]);
+  });
+
+  it("throws when a snapshot read fails, instead of answering null as for a player without a team", async () => {
+    const team = [{ result: "red" }, { result: ["c1"] }, { result: ["q1"] }];
+
+    mocks.upstashPipeline.mockRejectedValueOnce(new Error("redis down"));
+    await expect(snapshotPlayerFeedContext(ALICE_ID)).rejects.toThrow("redis down");
+
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: "red" }, { error: "WRONGTYPE" }, { result: [] }]);
+    await expect(snapshotPlayerFeedContext(ALICE_ID)).rejects.toThrow(/\(reset feed snapshot\): WRONGTYPE/);
+
+    mocks.upstashPipeline.mockResolvedValueOnce(team).mockRejectedValueOnce(new Error("redis down"));
+    await expect(snapshotPlayerFeedContext(ALICE_ID)).rejects.toThrow("redis down");
+
+    mocks.upstashPipeline
+      .mockResolvedValueOnce(team)
+      .mockResolvedValueOnce([{ result: TEAM_CREATED }, { error: "WRONGTYPE" }]);
+    await expect(snapshotPlayerFeedContext(ALICE_ID)).rejects.toThrow(/\(reset feed snapshot team\): WRONGTYPE/);
+  });
+
+  it("answers null for a player without a team and for a team without createdAt", async () => {
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }, { result: ["c1"] }, { result: [] }]);
+    await expect(snapshotPlayerFeedContext(ALICE_ID)).resolves.toBeNull();
+
+    mocks.upstashPipeline
+      .mockResolvedValueOnce([{ result: "red" }, { result: ["c1"] }, { result: [] }])
+      .mockResolvedValueOnce([{ result: null }, { result: [ALICE_ID] }]);
+    await expect(snapshotPlayerFeedContext(ALICE_ID)).resolves.toBeNull();
   });
 });

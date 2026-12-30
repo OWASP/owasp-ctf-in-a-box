@@ -703,6 +703,77 @@ describe("a per-command pipeline error is a failure, not zero", () => {
     ]);
     expect(allCommands().some((c) => c[0] === "LPUSH" && c[1] === "ctf:admin:audit")).toBe(false);
   });
+
+  // #996: the cleanup gets the ids of what the reset confirmed as deleted, no
+  // more and no fewer, and the stage's own error still reaches the organizer.
+  const soloSnapshot = {
+    teamId: "red-team",
+    teamCreatedAt: "2026-08-22T10:00:00Z",
+    teammates: [],
+    classicIds: ["web-robots-only"],
+    quizIds: ["xss-basics"],
+  };
+
+  it("resetUserProgress clears the feed of a Secure Development solve deleted before a later target failed", async () => {
+    feedDeps.snapshotPlayerFeedContext.mockResolvedValueOnce(soloSnapshot);
+    mocks.upstashPipeline
+      .mockResolvedValueOnce(replies(["0", ["ctf:solves:juice-shop", "ctf:solves:dvwa"]]))
+      .mockResolvedValueOnce(replies([`${OCTO}:sqli-1`])) // HKEYS juice-shop
+      .mockResolvedValueOnce(replies(1)) // HDEL juice-shop
+      .mockResolvedValueOnce(replies([`${OCTO}:xss-1`])) // HKEYS dvwa
+      .mockResolvedValueOnce([{ error: WRONGTYPE }]); // HDEL dvwa
+
+    await expect(resetUserProgress(OCTO, ADMIN)).rejects.toThrow(/command failed \(clear secure-dev solves\)/);
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledTimes(1);
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledWith(expect.anything(), [
+      { target: "juice-shop", challengeId: "sqli-1" },
+    ]);
+  });
+
+  it("resetUserProgress keeps a solo team's Classic and quiz feed rows when Secure Development fails before those resets", async () => {
+    feedDeps.snapshotPlayerFeedContext.mockResolvedValueOnce(soloSnapshot);
+    mocks.upstashPipeline.mockRejectedValueOnce(new Error("scan down"));
+
+    await expect(resetUserProgress(OCTO, ADMIN)).rejects.toThrow("scan down");
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledTimes(1);
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledWith({ ...soloSnapshot, classicIds: [], quizIds: [] }, []);
+  });
+
+  it("resetUserProgress keeps the Classic and quiz feed rows when the Classic reset itself failed", async () => {
+    feedDeps.snapshotPlayerFeedContext.mockResolvedValueOnce(soloSnapshot);
+    mockSecureDevKeys("ctf:solves:juice-shop", [`${OCTO}:sqli-1`]);
+    mocks.upstashPipeline.mockResolvedValueOnce(replies(1)); // HDEL juice-shop
+    mocks.upstashEval.mockRejectedValueOnce(new Error("eval down"));
+
+    await expect(resetUserProgress(OCTO, ADMIN)).rejects.toThrow("eval down");
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledWith({ ...soloSnapshot, classicIds: [], quizIds: [] }, [
+      { target: "juice-shop", challengeId: "sqli-1" },
+    ]);
+  });
+
+  it("resetUserProgress keeps the quiz feed rows when the delete of the quiz answers itself failed", async () => {
+    feedDeps.snapshotPlayerFeedContext.mockResolvedValueOnce(soloSnapshot);
+    mockNoSecureDevKeys();
+    mockModuleResets([1, 1, 1, 1, 1]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ error: "READONLY" }, ...replies(1, 1, 1, 1, 1, 1, 1, 1, 1)]);
+
+    await expect(resetUserProgress(OCTO, ADMIN)).rejects.toThrow(/command failed \(reset progress\): READONLY/);
+    expect(feedDeps.clearPlayerRecentSolves).toHaveBeenCalledWith({ ...soloSnapshot, quizIds: [] }, []);
+  });
+
+  it("resetUserProgress stops with progress untouched when the feed snapshot read fails", async () => {
+    // The real snapshot, on this file's mocked Redis.
+    const { snapshotPlayerFeedContext } =
+      await vi.importActual<typeof import("@/lib/recent-solves")>("@/lib/recent-solves");
+    feedDeps.snapshotPlayerFeedContext.mockImplementationOnce(() => snapshotPlayerFeedContext(OCTO));
+    mocks.upstashPipeline.mockRejectedValueOnce(new Error("snapshot down"));
+
+    await expect(resetUserProgress(OCTO, ADMIN)).rejects.toThrow("snapshot down");
+    expect(allCommands().map((c) => c[0])).toEqual(["HGET", "HKEYS", "HKEYS"]);
+    expect(mocks.upstashEval).not.toHaveBeenCalled();
+    expect(foldCache.endScoreLowering).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("deleteUser", () => {

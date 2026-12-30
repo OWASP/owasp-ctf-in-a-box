@@ -46,7 +46,7 @@ import { DEFAULT_SECURE_DEV_TARGETS } from "@/lib/secure-dev-targets";
 import { isLocked, storyPositions } from "@/lib/story-lock";
 import { membersKey, teamKey, userKey } from "@/lib/team-keys";
 import { getViewerTeam } from "@/lib/team-store";
-import { upstashEval, upstashPipeline } from "@/lib/upstash";
+import { assertPipelineOk, upstashEval, upstashPipeline } from "@/lib/upstash";
 import { errorLabel } from "@/lib/error-label";
 import {
   RECENT_SOLVES_DATA_KEY,
@@ -259,43 +259,43 @@ export type PlayerFeedSnapshot = {
  * Snapshot a player's team incarnation, remaining teammates, and classic/quiz
  * solves BEFORE `resetUserProgress` wipes them, so `clearPlayerRecentSolves`
  * can remove any feed rows and dedup entries that no other teammate still
- * holds. Fail-open: a read error returns null and never blocks a progress
- * reset.
+ * holds. Null means there is no team incarnation to clean up for. A read
+ * error throws, so the reset stops before it deletes anything and a retry
+ * still finds every id.
  */
 export async function snapshotPlayerFeedContext(playerId: string): Promise<PlayerFeedSnapshot | null> {
-  try {
-    const [teamRes, classicRes, quizRes] = await upstashPipeline([
+  const [teamRes, classicRes, quizRes] = assertPipelineOk(
+    await upstashPipeline([
       ["HGET", userKey(playerId), "team"],
       ["HKEYS", classicSolvesKey(playerId)],
       ["HKEYS", quizAnswersKey(playerId)],
-    ]);
-    if (teamRes.error || classicRes.error || quizRes.error) return null;
-    const teamId = typeof teamRes.result === "string" && teamRes.result ? teamRes.result : null;
-    if (!teamId) return null;
+    ]),
+    "reset feed snapshot",
+  );
+  const teamId = typeof teamRes.result === "string" && teamRes.result ? teamRes.result : null;
+  if (!teamId) return null;
 
-    const [createdRes, membersRes] = await upstashPipeline([
+  const [createdRes, membersRes] = assertPipelineOk(
+    await upstashPipeline([
       ["HGET", teamKey(teamId), "createdAt"],
       ["SMEMBERS", membersKey(teamId)],
-    ]);
-    if (createdRes.error || membersRes.error) return null;
-    const teamCreatedAt = typeof createdRes.result === "string" && createdRes.result ? createdRes.result : null;
-    if (!teamCreatedAt) return null;
+    ]),
+    "reset feed snapshot team",
+  );
+  const teamCreatedAt = typeof createdRes.result === "string" && createdRes.result ? createdRes.result : null;
+  if (!teamCreatedAt) return null;
 
-    const teammates = (Array.isArray(membersRes.result) ? (membersRes.result as string[]) : []).filter(
-      (m) => typeof m === "string" && m !== playerId,
-    );
-    const classicIds = Array.isArray(classicRes.result)
-      ? classicRes.result.filter((id): id is string => typeof id === "string" && id.length > 0)
-      : [];
-    const quizIds = Array.isArray(quizRes.result)
-      ? quizRes.result.filter((id): id is string => typeof id === "string" && id.length > 0)
-      : [];
+  const teammates = (Array.isArray(membersRes.result) ? (membersRes.result as string[]) : []).filter(
+    (m) => typeof m === "string" && m !== playerId,
+  );
+  const classicIds = Array.isArray(classicRes.result)
+    ? classicRes.result.filter((id): id is string => typeof id === "string" && id.length > 0)
+    : [];
+  const quizIds = Array.isArray(quizRes.result)
+    ? quizRes.result.filter((id): id is string => typeof id === "string" && id.length > 0)
+    : [];
 
-    return { teamId, teamCreatedAt, teammates, classicIds, quizIds };
-  } catch (err) {
-    console.warn("[recent-solves] reset snapshot failed", errorLabel(err));
-    return null;
-  }
+  return { teamId, teamCreatedAt, teammates, classicIds, quizIds };
 }
 
 /**

@@ -99,6 +99,18 @@ describe("TeamCard across teams and join codes", () => {
     expect(button("Copy invite link")).toBeDefined();
   });
 
+  it("does not go back to a replaced code when a later refresh could not read the code", async () => {
+    show(on("red", "RED111"));
+    serverReplies({ code: "RED222" });
+    await click("Regenerate join code");
+    show(on("red", "RED333")); // another captain's
+    show(on("red", null));
+    expect(container.textContent).toContain("RED333");
+    expect(container.textContent).not.toContain("RED222");
+    await click("Copy invite link");
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(/\/join\/RED333$/));
+  });
+
   it.each(["during", "after"])("does not go back to a replaced code when its refresh lands %s a second regenerate", async (when) => {
     show(on("red", "RED111"));
     serverReplies({ code: "RED222" });
@@ -112,6 +124,8 @@ describe("TeamCard across teams and join codes", () => {
     if (when === "after") show(on("red", "RED222"));
     expect(container.textContent).toContain("RED333");
     expect(container.textContent).not.toContain("RED222");
+    await click("Copy invite link");
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringMatching(/\/join\/RED333$/));
 
     show(on("red", "RED444")); // another captain's, later
     expect(container.textContent).toContain("RED444");

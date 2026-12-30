@@ -199,10 +199,12 @@ function TeamCardBody({
   const [renameValue, setRenameValue] = useState("");
   const [transferTarget, setTransferTarget] = useState("");
   const [confirmingDisband, setConfirmingDisband] = useState(false);
-  // A code regenerated here, and the codes it retired. It is shown until a
-  // refresh brings a newer one: a slow refresh can still carry a retired code,
-  // and a failed read carries none.
-  const [latestCode, setLatestCode] = useState<{ code: string; retired: (string | null)[] } | null>(null);
+  // The newest join code seen, from a refresh or from regenerating it here,
+  // and the codes it replaced. A slow refresh can still carry a replaced code,
+  // and a failed read carries none: neither changes what is shown.
+  const [newest, setNewest] = useState<{ code: string | null; replaced: (string | null)[] }>({ code: joinCode, replaced: [] });
+  const showCode = (code: string) => setNewest((last) => ({ code, replaced: [...last.replaced, last.code] }));
+  if (joinCode !== null && joinCode !== newest.code && !newest.replaced.includes(joinCode)) showCode(joinCode);
   // An exit the server wants confirmed (registration closed): the warning,
   // and the request to resend with `confirm: true`.
   const [exitConfirm, setExitConfirm] = useState<PendingExit | null>(null);
@@ -213,10 +215,7 @@ function TeamCardBody({
     setExitConfirm(null);
     try {
       const result = await fn();
-      const { code } = result;
-      if (code) {
-        setLatestCode((last) => ({ code, retired: [joinCode, ...(last ? [last.code, ...last.retired] : [])] }));
-      }
+      if (result.code) showCode(result.code);
       setJoinValue("");
       setCreateValue("");
       router.refresh();
@@ -238,8 +237,7 @@ function TeamCardBody({
       throw new NeedsConfirmError(outcome.confirm.message);
     });
 
-  const displayCode =
-    latestCode && (joinCode === null || latestCode.retired.includes(joinCode)) ? latestCode.code : joinCode;
+  const displayCode = newest.code;
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const otherMembers = (team?.members ?? []).filter((member) => member !== captain);
   const labels = rosterLabels(team?.members ?? [], memberNames);

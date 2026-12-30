@@ -50,7 +50,8 @@ One image (`scorer/Dockerfile`), two modes:
   lowercase-UUID player id, and any other `player`, including a body that
   carries `author` instead, is a `400 invalid player`), `GET /leaderboard`
   (the shape the app renders: rows `{rank, player, points, lastSolveAt,
-  apps}` and a score-over-time series keyed by `player`), `GET /challenges` (the challenge catalogue the
+  apps}` and a score-over-time series keyed by `player` for its top ten, or
+  for everyone with `?series=all`), `GET /challenges` (the challenge catalogue the
   app's `/challenges` page prefers over its static per-app cards), and `GET
   /healthz`. Everything but `POST /score` is unauthenticated — it is all
   public catalogue and standings data. `POST /score` times each solve by the

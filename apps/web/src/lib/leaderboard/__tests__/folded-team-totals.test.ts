@@ -22,7 +22,7 @@ vi.mock("@/lib/enabled-modules", async () =>
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
-  board: null as unknown as (requireComplete?: boolean) => LeaderboardData,
+  board: null as unknown as (requireComplete?: boolean, allSeries?: boolean) => LeaderboardData,
   getQuizTotals: vi.fn(),
   getTeamQuizTotalsBatch: vi.fn(),
   listQuestions: vi.fn(),
@@ -41,7 +41,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/adjustments-store", () => ({ teamAdjustments: mocks.teamAdjustments }));
 
 vi.mock("../source", () => ({
-  getLeaderboardSource: async () => ({ getLeaderboard: async (requireComplete?: boolean) => mocks.board(requireComplete) }),
+  getLeaderboardSource: async () => ({
+    getLeaderboard: async (requireComplete?: boolean, allSeries?: boolean) => mocks.board(requireComplete, allSeries),
+  }),
 }));
 vi.mock("@/lib/enabled-apps", () => ({ getEnabledTotals: async () => ({ challenges: 3 }) }));
 vi.mock("@/lib/quiz-store", () => ({
@@ -415,5 +417,27 @@ describe("the production fold's team totals (issue #520)", () => {
       keys.map((key) => key.replace(/^ctf:(?:quiz:answers|classic:solves):/, "")),
     );
     expect([...read].sort()).toEqual(ranked.slice(1).map((n) => `player${n}`).sort());
+  });
+});
+
+// The scorer ranks its own points alone, so its top ten is not the board's.
+describe("the chart's ten lines are the board's top ten", () => {
+  it("charts a team that an adjustment lifts into the top ten, with its history", async () => {
+    const teams = Array.from({ length: 11 }, (_, i) => ({
+      rank: i + 1, slug: `t${i + 1}`, name: `T${i + 1}`, captain: `p${i + 1}`, members: [`p${i + 1}`], points: 100 - i, apps: dvwa(100 - i, 1),
+    }));
+    const line = (t: (typeof teams)[number]) => ({ slug: t.slug, name: t.name, points: [{ t: "2026-09-30T10:00:00.000Z", score: t.points }] });
+    mocks.board = (_requireComplete, allSeries) => ({
+      ...scorerBoard(),
+      entries: [],
+      teams,
+      teamSeries: (allSeries ? teams : teams.slice(0, 10)).map(line),
+    });
+    mocks.listTeams.mockResolvedValue(teams.map(({ slug, name, members }) => ({ slug, name, members })));
+    mocks.adjustments = new Map([["t11", 50]]);
+    const board = await getFoldedLeaderboard();
+    expect(board.teams[0].slug).toBe("t11");
+    expect(board.teamSeries?.map((t) => t.slug)).toEqual(["t11", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"]);
+    expect(board.teamSeries?.[0].points).toEqual([{ t: "2026-09-30T10:00:00.000Z", score: 90 }]);
   });
 });

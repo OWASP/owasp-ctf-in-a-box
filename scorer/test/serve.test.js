@@ -475,6 +475,24 @@ test("team ranking: equal points, time and name break by slug, whatever order th
   }
 });
 
+// The app charts the top ten of its own board, which also counts the other
+// modules, so the 11th here can be the first there.
+test("GET /leaderboard?series=all sends every player's and team's series, not only the top 10", async (t) => {
+  const ids = Array.from({ length: 11 }, (_, i) => `${i.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`);
+  const at = (i) => new Date(Date.parse("2026-08-14T09:00:00.000Z") + i * 60_000).toISOString();
+  const store = teamStore(ids.map((id, i) => ({ slug: `team-${i}`, name: `Team ${i}`, captain: id, members: [id] })));
+  for (const [i, id] of ids.entries()) await store.recordSolves("dvwa", id, ["sqli-low"], at(i));
+  const server = await startServer({ rubric: RUBRIC, store, token: TOKEN });
+  t.after(() => server.close());
+  const get = async (query) => (await fetch(`http://127.0.0.1:${server.address().port}/leaderboard${query}`)).json();
+
+  const all = await get("?series=all");
+  assert.deepEqual(all.series, ids.map((player, i) => ({ player, points: [{ t: at(i), score: 1 }] })));
+  assert.deepEqual(all.teamSeries.map((s) => s.slug), ids.map((_, i) => `team-${i}`));
+  const top = await get("");
+  assert.deepEqual([top.series.length, top.teamSeries.length], [10, 10]);
+});
+
 test("team rollup is additive: individual entries/series are unchanged by the team columns", async () => {
   const seed = async (store) => {
     await store.recordSolves("juice-shop", pid("alice"), ["reflected-xss-search"], T[0]);

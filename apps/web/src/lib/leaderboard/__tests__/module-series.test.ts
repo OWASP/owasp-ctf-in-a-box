@@ -186,7 +186,7 @@ describe("withModuleSeries", () => {
       // caught value's `command`/`cause` (#500 follow-up).
       mocks.upstashPipeline.mockRejectedValueOnce(decoratedError());
       const base = data();
-      expect(await withModuleSeries(base)).toBe(base);
+      expect(await withModuleSeries(base)).toEqual(base);
       expectLabelOnly(consoleError);
     } finally {
       consoleError.mockRestore();
@@ -196,7 +196,7 @@ describe("withModuleSeries", () => {
   it("reads nothing when no app-side module is enabled", async () => {
     mocks.getEnabledModuleIds.mockResolvedValue(new Set(["secure-development"]));
     const base = data();
-    expect(await withModuleSeries(base)).toBe(base);
+    expect(await withModuleSeries(base)).toEqual(base);
     expect(mocks.upstashPipeline).not.toHaveBeenCalled();
   });
 
@@ -246,6 +246,28 @@ describe("withModuleSeries", () => {
     expect(result.teamSeries?.map((t) => t.slug)).toEqual(teams.slice(0, 10).map((t) => t.slug));
     const commands = mocks.upstashPipeline.mock.calls[0][0] as unknown[][];
     expect(commands).toHaveLength(10);
+  });
+
+  // The fold asks the scorer for every history. With no app-side points to merge, the board
+  // still charts its own top ten, in its own order.
+  it("charts only the top-ten rows' own lines when there is nothing to merge", async () => {
+    mocks.getEnabledModuleIds.mockResolvedValue(new Set(["secure-development"]));
+    const points = [{ t: "2026-01-01T09:00:00.000Z", score: 5 }];
+    const ids = Array.from({ length: 12 }, (_, i) => `p${i + 1}`);
+    // p12 is last in the scorer's order and first on the board, as after a
+    // hint penalty or a team adjustment.
+    const ranked = ["p12", ...ids.slice(0, 11)];
+    const result = await withModuleSeries(
+      data({
+        entries: ranked.map((id, i) => ({ ...entry(id, 100 - i), rank: i + 1 })),
+        teams: ranked.map((id, i) => ({ ...team(`team-${id}`, [id]), rank: i + 1 })),
+        series: ids.map((id) => ({ playerId: id, name: id, image: null, points })),
+        teamSeries: ids.map((id) => ({ slug: `team-${id}`, name: id, points })),
+      }),
+    );
+    expect(result.series?.map((s) => s.playerId)).toEqual(ranked.slice(0, 10));
+    expect(result.teamSeries?.map((s) => s.slug)).toEqual(ranked.slice(0, 10).map((id) => `team-${id}`));
+    expect(result.series?.[0].points).toEqual(points);
   });
 
   it("still reads a charted team's member who holds no entry of their own", async () => {

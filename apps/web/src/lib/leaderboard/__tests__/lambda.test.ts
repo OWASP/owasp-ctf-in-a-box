@@ -61,6 +61,13 @@ describe("lambdaSource.getLeaderboard", () => {
     });
   });
 
+  it("asks the scorer for every series only when told to", async () => {
+    vi.stubEnv("LEADERBOARD_API_URL", "https://scorer.example/");
+    const fetchMock = stubFetch(RESPONSE);
+    await lambdaSource.getLeaderboard(false, true);
+    expect(fetchMock).toHaveBeenCalledWith("https://scorer.example/leaderboard?series=all", { cache: "no-store" });
+  });
+
   it("captures lastSolveAt and uses it as the source's updatedAt", async () => {
     vi.stubEnv("LEADERBOARD_API_URL", "https://scorer.example");
     stubFetch(RESPONSE);

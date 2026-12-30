@@ -208,7 +208,7 @@ export function EntryRow({
                   {multiModule && (
                     <p className="mb-2 text-xs uppercase tracking-wider text-muted">
                       {m.title}
-                      <span className="ml-2 font-mono text-zinc-300">{entry.modules![m.id]!.points} pts</span>
+                      <span className="ml-2 font-mono text-zinc-300">{entry.modules![m.id]!.points.toLocaleString("en-US")} pts</span>
                     </p>
                   )}
                   <ModuleDetail

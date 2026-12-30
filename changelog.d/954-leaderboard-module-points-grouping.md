@@ -1,0 +1,1 @@
+- **Fixed: a contestant's module totals on the leaderboard group thousands (#954).** Expanding a contestant's row on an event with two or more modules headed each module with its points as "1500 pts", under a row total of "1,500". The headings now read "1,500 pts", as the team view's module rows already did. Nothing to change on the box.

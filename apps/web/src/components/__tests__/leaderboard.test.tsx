@@ -434,6 +434,24 @@ describe("per-challenge catalog", () => {
 });
 
 describe("per-module breakdown", () => {
+  // The heading groups thousands like the row's own total above it, and like
+  // the team row's module figures (ProgressRow).
+  it("groups thousands in each module heading", () => {
+    const e = entry({
+      points: 2750,
+      modules: {
+        "secure-development": { points: 1500, completed: 8, lastActivityAt: null, detail: { kind: "secure-development", apps: {} } },
+        quiz: { points: 1250, completed: 25, lastActivityAt: null, detail: { kind: "quiz", answered: 25, total: 30, points: 1250 } },
+      },
+    });
+    const html = renderToStaticMarkup(
+      <EntryRow entry={e} topPoints={2750} isOwn={false} isOpen onToggle={() => {}} capabilities={CAPS} modules={MODULES} enabledApps={apps} />,
+    );
+    expect(html).toMatch(/>1,500(<!-- -->)? pts</);
+    expect(html).toMatch(/>1,250(<!-- -->)? pts</);
+    expect(html).not.toMatch(/>1500(<!-- -->)? pts</);
+  });
+
   it("labels each module's contribution in the expanded row", () => {
     const e = entry({
       points: 132,

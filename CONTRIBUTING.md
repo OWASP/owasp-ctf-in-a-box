@@ -232,11 +232,21 @@ git commit -s -m "fix: whatever you fixed"
 `-s` appends a trailer built from your `user.name` and `user.email`:
 
 ```
-Signed-off-by: Your Name <you@example.com>
+Signed-off-by: <your name> <<your email>>
 ```
 
 The name and email must be real and must match what git is configured with —
-a sign-off is a statement, not a formality.
+a sign-off is a statement, not a formality. Check what git will use before
+your first commit (the sign-off takes the committer line, the commit's
+author the other; an environment variable can override either):
+
+```sh
+git var GIT_AUTHOR_IDENT && git var GIT_COMMITTER_IDENT
+```
+
+To keep your address private, use your GitHub noreply address (under
+**Settings → Emails** on GitHub). Never copy an example address into
+`user.email`: GitHub credits a commit to whichever account owns its address.
 
 Forgot it on the last commit:
 

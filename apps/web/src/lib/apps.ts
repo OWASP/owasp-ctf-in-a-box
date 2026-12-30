@@ -122,9 +122,13 @@ export const apps: AppMeta[] = [
 
 export const appsById = Object.fromEntries(apps.map((a) => [a.id, a])) as Record<AppId, AppMeta>;
 
-/** Joins app names for prose: "DVWA" / "DVWA, and Juice Shop" / "DVWA, Juice Shop, and WebGoat". */
+/** Joins app names for prose: "DVWA" / "DVWA and Juice Shop" / "DVWA, Juice Shop, and WebGoat".
+ *  The serial comma belongs to three or more names only; two take a bare
+ *  "and". */
 export function joinAppNames(names: string[]): string {
-  return names.length > 1 ? `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}` : (names[0] ?? "");
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 }
 
 /**

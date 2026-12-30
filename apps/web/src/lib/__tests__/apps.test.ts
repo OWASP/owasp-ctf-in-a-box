@@ -17,10 +17,17 @@ describe("joinAppNames", () => {
   it("returns the single name unchanged", () => {
     expect(joinAppNames(["DVWA"])).toBe("DVWA");
   });
-  it("Oxford-joins two or more names", () => {
-    expect(joinAppNames(["DVWA", "Juice Shop"])).toBe("DVWA, and Juice Shop");
+  // The landing page always passes two names (its two top-scoring targets),
+  // so this is the case most players read.
+  it("joins two names with a bare and, no comma", () => {
+    expect(joinAppNames(["VulnerableApp", "Juice Shop"])).toBe("VulnerableApp and Juice Shop");
+  });
+  it("Oxford-joins three or more names", () => {
     expect(joinAppNames(["DVWA", "Juice Shop", "WebGoat"])).toBe(
       "DVWA, Juice Shop, and WebGoat",
+    );
+    expect(joinAppNames(["DVWA", "Juice Shop", "WebGoat", "VAmPI"])).toBe(
+      "DVWA, Juice Shop, WebGoat, and VAmPI",
     );
   });
 });

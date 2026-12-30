@@ -237,7 +237,7 @@ move people from **Support**. Before launch and during play nothing changes.
 If the settings read fails, these actions are allowed and the failure is
 logged, the same fail-open direction as the registration check.
 
-![A contestant's profile: the header shows their points plus one done-out-of-available stat per enabled module, and the team card below carries the join code, invite link and captain controls](assets/profile.jpg)
+![A contestant's profile: the linked GitHub handle, total points plus one done-out-of-available stat per enabled module, and the team card below with join code, invite link and captain status](assets/profile.jpg)
 
 <sup>The profile is where teams live day to day: the join code and invite link
 to share, the captain's controls, and a header stat per enabled module.</sup>
@@ -273,7 +273,7 @@ controls sit behind a **left sidebar** in three groups (it collapses to a
   size, the schedule, then demo seed and the master reset at the bottom),
   **Hints**, **Admins**, **Sponsors**.
 
-![The admin panel's Event tab: the per-module switches, the freeze and team-registration toggles, the players-per-team cap, and the schedule fields with a live "right now: scoring is live" readout](assets/admin-event.jpg)
+![The admin panel's Event tab: switches for Secure Development, Quiz and Jeopardy, freeze and team-registration toggles, players-per-team cap, Launch status and Un-launch button, and schedule fields with a live "scoring is live · registration is open" readout](assets/admin-event.jpg)
 
 **Overview is the default** on load, regardless of how many modules are
 enabled — unless the URL names another destination (see the deep links
@@ -760,7 +760,7 @@ The panel offers:
   Ns ago" stamp beside the "as of" time; **Refresh** is the same read for when
   you won't wait. You get:
 
-  ![The Insights tab: the five participation figures, a solve timeline, and the hardest-first challenge table with solves, attempts, solve rate, average tries and median time to solve per challenge](assets/admin-insights.jpg)
+  ![The Insights tab: Refresh, challenges CSV and team standings CSV controls, the five participation figures, the solve timeline, and the hardest-first challenge table](assets/admin-insights.jpg)
 
 
   - **Participation** — on a team / ever on a team / submitted / scored /
@@ -860,7 +860,7 @@ The panel offers:
   score you are about to delete is the guard against resetting the wrong
   person while a room waits.
 
-  ![The Support tab after a contestant lookup: their team and captain status, when they first joined a team, points and solves per module, attempt count and hint spend, with the reset and delete controls beneath](assets/admin-support.jpg)
+  ![The Support tab after a contestant lookup: their team and captain status, when they first joined a team, points and solves per module, attempt count and hint spend, username rename field, and password reset control](assets/admin-support.jpg)
 
 
   From there: **reset progress** (clears their Secure Development solves on
@@ -1914,7 +1914,7 @@ Like the quiz, it doesn't touch GitHub, the scorer, or `sync` at all — see
 [docs/architecture.md](architecture.md#jeopardy-data-flow) for how it scores
 entirely inside the app.
 
-![The Jeopardy board as a contestant sees it: challenges grouped by category as compact tiles — title, points, and a green check once solved — with the solved-count and points progress bar above them](assets/flags.jpg)
+![The Jeopardy board as a contestant sees it: challenges grouped by category as compact tiles with title, First blood badge, points, team solve count and a green check once solved, below the solved-count and points progress bar](assets/flags.jpg)
 
 <sup>The board as a contestant sees it: every card says what it's worth, a
 badge marks the flags where casing matters, and grading answers the instant
@@ -1963,7 +1963,7 @@ those categories, each heading carrying its count. A challenge itself has a titl
 category (picked from that list), a Markdown description (a live preview
 renders alongside the box as you type), a point value, and a flag.
 
-![The Jeopardy module's admin tab: the module's title and blurb, the submission cooldown, the ordered categories as chips carrying move, rename and remove controls, and the challenge list grouped by category with drag-to-reorder, Edit, and a per-row menu for the rest](assets/admin-classic.jpg)
+![The Jeopardy module's admin tab: the Enabled toggle, setup summary, module title and blurb, submission cooldown, and ordered category chips](assets/admin-classic.jpg)
 
 <sup>The whole module is authored here — categories, challenges, cooldown,
 even the module's display name — live, with no rebuild.</sup>

@@ -38,7 +38,7 @@ mutating commands instead of running them) and `--out <path>` (default
 sequence below names each one where it's used; `teardown` is covered in
 [operations.md](operations.md#running-an-event).
 
-![The guided setup wizard in a terminal: an ASCII banner, then numbered steps — a dry run, where the secrets and event basics already in place are ticked off and the wizard reaches the scorer-image check as its first step still to do](assets/wizard.jpg)
+![The guided setup wizard in a terminal: ASCII banner and numbered dry-run steps with .env present, org, Secure Development scorer image, admin claim code set, and the scorer-image check](assets/wizard.jpg)
 
 <sup>The wizard on a resumed run: every step already done is ticked and
 skipped, and it continues from the first one still to do. On a first run each
@@ -332,7 +332,7 @@ id — failing closed, so a `gh` error without `admin:org` scope reports "not
 verified" rather than "installed". See
 [docs/operations.md](operations.md#the-org-and-the-bootstrap-keys-ctf-setupsh-doctor).
 
-![ctf-setup.sh doctor status matrix: one row per fork, one column per step](assets/doctor.jpg)
+![ctf-setup.sh doctor status matrix showing admin claim code, GITHUB_ORG and REDIS_PASSWORD checks, one row per fork and one column per step, legend with pending branch protection marker, and scorer package privacy check](assets/doctor.jpg)
 
 **Automated by `ctf-setup org`** (one pass per target):
 

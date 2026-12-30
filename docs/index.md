@@ -16,7 +16,7 @@ project, home page
 university, a high school, an OWASP chapter, a meetup, from one box and one
 free GitHub org.
 
-![Walkthrough of the contestant leaderboard: sweeping the score-over-time graph to read every team's score at that instant, then expanding the leading team to its members, its per-module totals and its per-target breakdown](assets/demo.gif)
+![Walkthrough of the contestant team leaderboard: sweeping the score-over-time graph to read each team's points, then expanding the leading team to its member chips and its per-module totals for Secure Development, Quiz and Jeopardy](assets/demo.gif)
 
 <sup>The real contestant app with seeded demo players. Hover the graph to read
 every team's score at that moment; expand a team for its roster, what each
@@ -87,11 +87,11 @@ scoring code to write.
 
 | Contestant breakdown | Challenge browser |
 |---|---|
-| ![A contestant's row expanded: per-module totals, then the per-target progress with each challenge's patched or open state](assets/hero.jpg) | ![The challenge browser: one card per vulnerable app, expandable to every challenge with its point value and OWASP category, searchable by challenge, app or OWASP code](assets/challenges.jpg) |
+| ![A contestant's row expanded: total points, solved count, and per-target Secure Development progress](assets/hero.jpg) | ![The challenge browser: one card per vulnerable app, expandable to every challenge with its point value and OWASP category, searchable by challenge, app or OWASP code](assets/challenges.jpg) |
 
 | Jeopardy flag board | Quiz |
 |---|---|
-| ![The Jeopardy board: challenges grouped by category as compact tiles — title, points, and a green check once solved — each opening the challenge's own page with the description and flag form](assets/flags.jpg) | ![The quiz: single- and multi-select questions, each showing its point value and remaining attempts, graded the moment you submit](assets/quiz.jpg) |
+| ![The Jeopardy board: challenges grouped by category as compact tiles with points, team solve counts, First blood badges, and a green check once solved](assets/flags.jpg) | ![The quiz: single- and multi-select questions, answered ones collapsed to what they earned and open ones showing choices, remaining attempts and point value](assets/quiz.jpg) |
 
 <sup>Captured from the contestant app with seeded demo players. The board ranks
 <strong>teams</strong> by default and switches to individual standings; anything
@@ -111,7 +111,7 @@ it asks for each value inline and does every automatable step.
 one column per provisioning step, confirming even the UI-only steps it can read
 back by API.
 
-![ctf-setup.sh doctor status matrix: one row per fork, one column per step](assets/doctor.jpg)
+![ctf-setup.sh doctor status matrix showing admin claim code, GITHUB_ORG and REDIS_PASSWORD checks, one row per fork and one column per step, legend with pending branch protection marker, and scorer package privacy check](assets/doctor.jpg)
 
 ## Targets (Secure Development module)
 

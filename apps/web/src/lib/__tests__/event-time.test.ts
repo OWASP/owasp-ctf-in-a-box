@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_EVENT_TIME_ZONE, adminTime, canonicalTimeZone, formatInZone, instantToWall, wallToInstant, zoneLabel,
+  DEFAULT_EVENT_TIME_ZONE, adminTime, canonicalTimeZone, formatInZone, instantToWall, readWallInput, wallToInstant, zoneLabel,
 } from "@/lib/event-time";
 
 // #547: one configured zone for every date the event shows. These run in
@@ -99,6 +99,25 @@ describe("wall clock <-> instant", () => {
     expect(wallToInstant("0026-10-03T09:00", "UTC")).toBeNull();
     expect(instantToWall(null, "UTC")).toBe("");
     expect(instantToWall("garbage", "UTC")).toBe("");
+  });
+
+  it.each([
+    ["non-leap Feb 29", "2026-02-29T12:00"],
+    ["Feb 30", "2026-02-30T12:00"],
+    ["Apr 31", "2026-04-31T12:00"],
+    ["month 13", "2026-13-01T12:00"],
+    ["month 00", "2026-00-10T12:00"],
+    ["day 00", "2026-06-00T12:00"],
+    ["hour 25", "2026-06-15T25:00"],
+    ["minute 60", "2026-06-15T12:60"],
+    ["second 60", "2026-06-15T12:00:60"],
+  ])("rejects %s instead of rolling over (%s)", (_label, wall) => {
+    expect(wallToInstant(wall, "UTC")).toBeNull();
+    expect(readWallInput({ value: wall, validity: { badInput: false } }, "UTC")).toEqual({ kind: "incomplete" });
+  });
+
+  it("still converts valid leap day", () => {
+    expect(wallToInstant("2024-02-29T12:00", "UTC")).toBe("2024-02-29T12:00:00.000Z");
   });
 });
 

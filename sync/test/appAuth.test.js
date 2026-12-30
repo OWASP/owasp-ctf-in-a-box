@@ -111,6 +111,33 @@ test("getToken refuses when the App is not installed on the event's org", async 
   assert.ok(!fetchImpl.calls.some((c) => c.url.includes("access_tokens")));
 });
 
+// Reinstalling the App gives the org a new installation id, and the old one
+// answers 404 from then on.
+test("getToken looks the installation up again when it refreshes the token", async () => {
+  const base = 1_700_000_000_000;
+  const auth = makeAppAuth({ appId: "1", privateKey, org: "event-org", apiUrl: "https://api.github.test" });
+  let current = 22;
+  const mint = (id) => () =>
+    id === current
+      ? jsonRes(201, { token: `tok-${id}`, expires_at: new Date(base + 3600_000).toISOString() })
+      : jsonRes(404, { message: "Not Found" });
+  const fetchImpl = stubFetch([
+    ["/orgs/event-org/installation", () => jsonRes(200, { id: current })],
+    ["/app/installations/22/access_tokens", mint(22)],
+    ["/app/installations/33/access_tokens", mint(33)],
+  ]);
+  assert.equal(await auth.getToken(fetchImpl, base), "tok-22");
+  current = 33;
+  assert.equal(await auth.getToken(fetchImpl, base + 56 * 60_000), "tok-33");
+});
+
+test("getToken never looks up another installation when one is configured", async () => {
+  const auth = makeAppAuth({ appId: "1", privateKey, installationId: 99, org: "event-org", apiUrl: "https://api.github.test" });
+  const fetchImpl = stubFetch([["/app/installations/99/access_tokens", () => jsonRes(404, { message: "Not Found" })]]);
+  await assert.rejects(() => auth.getToken(fetchImpl, 1_700_000_000_000), /GitHub 404 minting installation token/);
+  await assert.rejects(() => auth.getToken(fetchImpl, 1_700_000_000_000), /GitHub 404 minting installation token/);
+});
+
 test("getToken with no org refuses to guess between several installations", async () => {
   const auth = makeAppAuth({ appId: "1", privateKey, apiUrl: "https://api.github.test" });
   const fetchImpl = stubFetch([["/app/installations", () => jsonRes(200, [{ id: 11, account: { login: "a" } }, { id: 22, account: { login: "b" } }])]]);

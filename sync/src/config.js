@@ -12,7 +12,8 @@ export const REPO_NAMES = {
 };
 
 // Poll auth: a GitHub App (org-scoped, auto-expiring, revocable installation
-// tokens). Returns a uniform async getToken(fetchImpl) seam.
+// tokens). Returns a uniform async getToken(fetchImpl) seam, plus forgetToken
+// for a token GitHub refused.
 function resolveAuth(env, apiUrl) {
   if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY) {
     throw new Error("auth: GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY are required (GitHub App)");
@@ -29,7 +30,7 @@ function resolveAuth(env, apiUrl) {
   }
   // The org picks the installation when no id is set (appAuth.js).
   const auth = makeAppAuth({ appId: env.GITHUB_APP_ID, privateKey, installationId, org: (env.GITHUB_ORG ?? "").trim(), apiUrl });
-  return { getToken: (fetchImpl) => auth.getToken(fetchImpl) };
+  return { getToken: (fetchImpl) => auth.getToken(fetchImpl), forgetToken: auth.forgetToken };
 }
 
 /** A numeric env knob that must be an integer in [1, max].
@@ -69,10 +70,11 @@ export function loadConfig(env = process.env) {
   if (!org) throw new Error("GITHUB_ORG is not set");
   if (!env.SCORER_TOKEN) throw new Error("SCORER_TOKEN env var is required");
   const apiUrl = env.GITHUB_API_URL ?? "https://api.github.com";
-  const { getToken } = resolveAuth(env, apiUrl);
+  const { getToken, forgetToken } = resolveAuth(env, apiUrl);
   return {
     org,
     getToken,
+    forgetToken,
     apiUrl,
     scorerUrl: env.SCORER_URL ?? "http://scorer:4000",
     scorerToken: env.SCORER_TOKEN,

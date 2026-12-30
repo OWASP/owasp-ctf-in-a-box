@@ -23,6 +23,7 @@ export async function fetchNewScoreComments(cfg, repo, cursor, fetchImpl = fetch
 
   const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS) });
   if (res.status === 304) return { comments: [], cursor };
+  if (res.status === 401) cfg.forgetToken();
   if (!res.ok) throw new Error(`GitHub ${res.status} polling ${repo}`);
 
   const all = await res.json();

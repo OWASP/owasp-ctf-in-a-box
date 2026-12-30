@@ -34,7 +34,6 @@ function pickSoleInstallation(list) {
 // via injected fetchImpl + now.
 export function makeAppAuth({ appId, privateKey, installationId, org, apiUrl = "https://api.github.com" }) {
   let cache = null;      // { token, expiresAt(ms) }
-  let instId = installationId;
 
   async function ghJson(url, opts, what) {
     const res = await opts.fetchImpl(url, {
@@ -49,6 +48,9 @@ export function makeAppAuth({ appId, privateKey, installationId, org, apiUrl = "
   async function getToken(fetchImpl = fetch, now = Date.now()) {
     if (cache && cache.expiresAt - now > REFRESH_SKEW_MS) return cache.token;
     const jwt = mintAppJwt({ appId, privateKey, now });
+    // Looked up for every new token, never remembered: reinstalling the App
+    // gives the org a new installation id, and the old one answers 404.
+    let instId = installationId;
     if (instId == null && org) {
       // The event org's own installation, asked for directly. An App
       // installed on several orgs used to hand back the FIRST one's token,
@@ -85,5 +87,11 @@ export function makeAppAuth({ appId, privateKey, installationId, org, apiUrl = "
     return cache.token;
   }
 
-  return { getToken };
+  // For a token GitHub refused (401): uninstalling the App ends its tokens
+  // before they expire. The next getToken mints a new one.
+  function forgetToken() {
+    cache = null;
+  }
+
+  return { getToken, forgetToken };
 }

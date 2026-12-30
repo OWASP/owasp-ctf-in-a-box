@@ -17,6 +17,12 @@
  *  directly to decide whether a team is full (ADR 31). */
 export const TEAM_MAX_MEMBERS = 4;
 
+/** A player count in prose: "1 player", "4 players". The cap can be 1 (a solo
+ *  event), so no message may build the noun as a bare "players". */
+export function playersLabel(n: number): string {
+  return `${n} ${n === 1 ? "player" : "players"}`;
+}
+
 /** Upper bound accepted for the override. Not a product opinion — a guard so a
  *  typo cannot store a number that makes "team is full" unreachable. */
 export const TEAM_MAX_MEMBERS_MAX = 100;

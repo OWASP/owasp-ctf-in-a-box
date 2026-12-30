@@ -1055,6 +1055,16 @@ describe("team member cap", () => {
     expect(result).toEqual({ ok: false, error: "Team is full (2 players max)" });
   });
 
+  it("names a cap of 1 in the singular", async () => {
+    const store = await loadStore(true);
+    mockRegistrationOpen();
+    mockCodeLookup("red-team");
+    mockTeamCap("1");
+    mocks.upstashEval.mockResolvedValueOnce("full");
+    const result = await store.joinTeam("octocat", "somecode");
+    expect(result).toEqual({ ok: false, error: "Team is full (1 player max)" });
+  });
+
   it("fails OPEN to the default when the store read throws", async () => {
     // Deliberately the opposite of the admin access check: a Redis blip must
     // not make every team look full and wedge registration. The Lua script

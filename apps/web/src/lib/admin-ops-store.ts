@@ -28,6 +28,7 @@ import { currentUsername, hasPassword, renameUsername } from "@/lib/username-sto
 import { unlinkGithubBlockReason } from "@/lib/unlink-github";
 import { USERNAME_COPY } from "@/lib/username-rules";
 import { resolveTeamMaxMembers } from "@/lib/team-store";
+import { playersLabel } from "@/lib/team-limits";
 import {
   HINTS_SPENT_KEY,
   membersKey,
@@ -1020,7 +1021,8 @@ export async function forceAddToTeam(
   if (status === "no-team") throw new OpsValidationError("slug", `No team "${slug}"`);
   if (status === "already-member") throw new OpsValidationError("id", `${name} is already on "${slug}"`);
   if (status === "full") {
-    throw new OpsValidationError("slug", `"${slug}" is full (${cap} players). Tick override to add them anyway`);
+    // The script answers "full" only when it was handed a cap, so `cap` is set.
+    throw new OpsValidationError("slug", `"${slug}" is full (${playersLabel(cap ?? 0)}). Tick override to add them anyway`);
   }
   if (status === "is-captain") {
     throw new OpsValidationError("id", `${name} captains "${other}", which has other members. Transfer that captaincy first`);

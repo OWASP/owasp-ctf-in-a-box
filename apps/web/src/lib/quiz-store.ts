@@ -622,6 +622,12 @@ export async function getTeamQuizTotalsBatch(
   if (logins.length === 0) return teams.map(() => ({ points: 0, answered: 0, lastAt: null, itemIds: [] }));
 
   const results = await upstashPipeline(logins.map((login) => ["HGETALL", answersKey(login)]));
+  // A per-command failure arrives as a VALUE, not a throw (AGENTS.md), so an
+  // unchecked reply folds the failed member as having answered nothing: partial
+  // answer data is a misleading total, never a smaller true one. Fail closed,
+  // like the classic team path and `getQuizTotals` for the aggregate hashes.
+  const failed = results.find((r) => r?.error);
+  if (failed) throw new Error(`quiz team answers read failed: ${failed.error}`);
   if (requireComplete && !hasCompleteTeamScores(results, logins.length)) {
     throw new Error("Incomplete Quiz team scores");
   }

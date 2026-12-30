@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img alt="Walkthrough of the contestant leaderboard: sweeping the score-over-time graph to read every team's points at that instant, then expanding the leading team to its members, its per-module totals, its per-target breakdown and the list of flags it has open" src="docs/assets/demo.gif" width="820">
+  <img alt="Walkthrough of the contestant team leaderboard: sweeping the score-over-time graph to read each team's points, then expanding the leading team to its member chips and its per-module totals for Secure Development, Quiz and Jeopardy" src="docs/assets/demo.gif" width="820">
 </p>
 
 ## What this is
@@ -142,11 +142,11 @@ bundle. Around whichever modules you enable, the platform provides:
 
 | Contestant breakdown | Challenge browser |
 |---|---|
-| ![A contestant's row expanded: per-module totals, then per-target progress with each challenge's patched or open state](docs/assets/hero.jpg) | ![The challenge browser: one card per vulnerable app, expandable to every challenge with its point value and OWASP category, searchable by challenge, app or OWASP code](docs/assets/challenges.jpg) |
+| ![A contestant's row expanded: total points, solved count, and per-target Secure Development progress](docs/assets/hero.jpg) | ![The challenge browser: one card per vulnerable app, expandable to every challenge with its point value and OWASP category, searchable by challenge, app or OWASP code](docs/assets/challenges.jpg) |
 
 | Jeopardy flag board | Quiz |
 |---|---|
-| ![The Jeopardy board: challenges grouped by category as compact tiles — title, points, and a green check once solved — each opening the challenge's own page with the description and flag form](docs/assets/flags.jpg) | ![The quiz: single- and multi-select questions, each showing its point value and remaining attempts, graded on submit](docs/assets/quiz.jpg) |
+| ![The Jeopardy board: challenges grouped by category as compact tiles with points, team solve counts, First blood badges, and a green check once solved](docs/assets/flags.jpg) | ![The quiz: single- and multi-select questions, answered ones collapsed to what they earned and open ones showing choices, remaining attempts and point value](docs/assets/quiz.jpg) |
 
 ## Secure Development targets
 
@@ -205,6 +205,18 @@ Components, the score data flow and the security model:
 On a Compose box, all state lives in named Docker volumes, so a reboot loses
 nothing; the AWS module keeps it in ElastiCache instead. The full
 organizer guide is [docs/operations.md](docs/operations.md).
+
+<p align="center">
+  <img alt="Organizer workflow in /admin: enabling Secure Development, Quiz and Jeopardy modules, checking launch status and the scoring schedule, viewing live Overview metrics, and looking up a contestant in Support to inspect their team, points and per-contestant controls without resetting the event" src="docs/assets/organizer-workflow.gif" width="820">
+</p>
+
+<p align="center">
+  <img alt="Projector display mode (?display=1): event logo, remaining time, live badge, ranked team standings, recent solves feed, sponsor strip and join QR code" src="docs/assets/projector-board.jpg" width="820">
+</p>
+
+<p align="center">
+  <img alt="Contestant first steps: creating a username and password account, starting a solo team on the profile page, opening the Jeopardy board, submitting a flag and seeing the solved tile" src="docs/assets/contestant-first-steps.gif" width="820">
+</p>
 
 ## What it is not
 

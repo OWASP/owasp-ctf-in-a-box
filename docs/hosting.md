@@ -461,7 +461,7 @@ That matters most for the changes you least want stranded — a security fix to
 The rendered workflow carries a version stamp copied from the template:
 
 ```
-# ctf-workflow-version: 4
+# ctf-workflow-version: 5
 ```
 
 `doctor` reports every fork's version against the kit's, and names the fix
@@ -469,9 +469,9 @@ The rendered workflow carries a version stamp copied from the template:
 says in your checkout):
 
 ```
-scoring workflow version (template is v4):
-  juice-shop         ✅ v4
-  dvwa               ❌ v3 — stale (template v4); run: ./setup/ctf-setup.sh upgrade
+scoring workflow version (template is v5):
+  juice-shop         ✅ v5
+  dvwa               ❌ v4 — stale (template v5); run: ./setup/ctf-setup.sh upgrade
   webgoat            ❌ pre-versioning — provisioned before workflow stamping; run: ./setup/ctf-setup.sh upgrade
 ```
 

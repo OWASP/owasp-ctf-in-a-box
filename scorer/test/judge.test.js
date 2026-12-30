@@ -177,6 +177,15 @@ test("oracle discipline: no probe path or expect string leaks into the report", 
   }
 });
 
+test("the run log never says how many challenges are patched (#994)", async (t) => {
+  const env = await baseEnv(t);
+  const logged = t.mock.method(console, "error", () => {});
+  const { solved, total } = await judge(env);
+  const lines = logged.mock.calls.map((call) => call.arguments.join(" "));
+  assert.ok(lines.some((line) => line.includes("juice-shop judged")));
+  assert.doesNotMatch(lines.join("\n"), new RegExp(`patched|${solved.length} ?/ ?${total}`));
+});
+
 test("startup validation: missing TARGET/APP_URL, unknown target, no rubric", async (t) => {
   const env = await baseEnv(t);
   await assert.rejects(judge({ ...env, TARGET: undefined }), /TARGET is required/);

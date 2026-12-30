@@ -214,6 +214,8 @@ export async function judge(env = process.env, { fetchImpl = fetch } = {}) {
   const reportPath = join(outDir, "ctf-score.md");
   writeFileSync(reportPath, renderReport({ challenges, solved, author, target: TARGET, pr, sha, judgedAt: new Date().toISOString(), disclose }));
 
-  console.error(`ctf-score-engine: ${TARGET} judged — ${solved.length}/${challenges.length} patched (${reportPath})`);
+  // No count: contestants can read this log, and a run cancelled right here
+  // posts no verdict and so starts no cooldown.
+  console.error(`ctf-score-engine: ${TARGET} judged (${reportPath})`);
   return { solved, total: challenges.length, reportPath };
 }

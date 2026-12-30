@@ -52,7 +52,7 @@ import { listStories,
 import { getViewerHints } from "@/lib/hint-store";
 import type { AppProgress, LeaderboardEntry } from "@/lib/leaderboard/types";
 import { getLeaderboardSource } from "@/lib/leaderboard/source";
-import { challengeTotal } from "@/lib/leaderboard/non-patched";
+import { challengeTotal, liveSourceTotal } from "@/lib/leaderboard/non-patched";
 import { getQuizTotals, getViewerQuiz, listQuestions, type Question, type QuizTotal, type ViewerQuiz } from "@/lib/quiz-store";
 import { getEnabledModuleIds } from "@/lib/enabled-modules";
 import { getResolvedModules } from "@/lib/resolved-modules";
@@ -244,7 +244,7 @@ export default async function ProfilePage({
   // with nothing submitted read `0 non-patched / 0 total` on an event with a
   // full catalogue to work through.
   const patchedCount = profile?.patched ?? 0;
-  const challengeCount = challengeTotal(enabledTotals.challenges, profile?.total ?? 0);
+  const challengeCount = challengeTotal(enabledTotals.challenges, liveSourceTotal(profile, enabledAppsById));
   // Hint spend is deducted and the app-side modules' points are added, in that
   // order, as overlays — the exact same math (and order) as the leaderboard's
   // withHintPenalties (subtract, floor at 0) followed by

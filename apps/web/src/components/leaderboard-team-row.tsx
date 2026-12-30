@@ -16,6 +16,7 @@ import AppBreakdown from "@/components/app-breakdown";
 import BoardItemLists from "@/components/board-item-lists";
 import { hasAppSideProgress } from "@/lib/leaderboard/app-side-progress";
 import ProgressRow, { moduleUnit } from "@/components/progress/progress-row";
+import { atLeast } from "@/lib/leaderboard/denominators";
 import { Avatar, RankChip } from "@/components/leaderboard-chrome";
 import { fillStyle } from "@/components/progress/progress-bar";
 import type { LeaderboardEntry, ModuleProgress, TeamStanding, LeaderboardData } from "@/lib/leaderboard/types";
@@ -25,8 +26,16 @@ import type { LeaderboardEntry, ModuleProgress, TeamStanding, LeaderboardData } 
  *  carries per-module TOTALS but no per-module maxima, so `max` is the sum of
  *  the target ceilings where the catalogue supplies them (secure-development)
  *  and 0 elsewhere — the row then shows the points earned without inventing a
- *  denominator. */
-function teamModuleRow(id: ModuleId, progress: ModuleProgress, team: TeamStanding) {
+ *  denominator.
+ *
+ *  Only the targets the event runs count towards either sum: the scorer reports
+ *  every target in its rubric on every team. */
+function teamModuleRow(
+  id: ModuleId,
+  progress: ModuleProgress,
+  team: TeamStanding,
+  enabledApps: readonly AppMeta[],
+) {
   const base = { unit: moduleUnit(id), earned: progress.points };
   const detail = progress.detail;
   switch (detail.kind) {
@@ -35,20 +44,20 @@ function teamModuleRow(id: ModuleId, progress: ModuleProgress, team: TeamStandin
     case "classic":
       return { ...base, done: detail.solved, total: detail.total, max: 0 };
     case "secure-development": {
-      const apps = Object.values(team.apps ?? detail.apps);
+      const reported = team.apps ?? detail.apps;
+      const apps = enabledApps.map((a) => reported[a.id]);
       // `completed` is the authoritative count (the union fold computes it);
-      // the targets supply the denominator and the ceiling, and the
-      // denominator is clamped to the numerator so a team whose per-target
-      // data is missing reads "6 / 6", never "6 / 0".
+      // the targets supply the denominator and the ceiling. Both are clamped
+      // to what the team has: solves on a target since switched off still
+      // count, and a team whose per-target data is missing reads "6 / 6",
+      // never "6 / 0". A ceiling of 0 means no point data, and stays 0.
       const done = progress.completed;
+      const max = apps.reduce((n, a) => n + (a?.maxPoints ?? 0), 0);
       return {
         ...base,
         done,
-        total: Math.max(
-          apps.reduce((n, a) => n + (a?.total ?? 0), 0),
-          done,
-        ),
-        max: apps.reduce((n, a) => n + (a?.maxPoints ?? 0), 0),
+        total: atLeast(apps.reduce((n, a) => n + (a?.total ?? 0), 0), done),
+        max: max > 0 ? atLeast(max, progress.points) : 0,
       };
     }
     default: {
@@ -205,7 +214,7 @@ export function TeamRow({
               {moduleRows.map((m) => {
                   const progress = team.modules![m.id]!;
                   return (
-                    <ProgressRow key={m.id} label={m.title} level="module" {...teamModuleRow(m.id, progress, team)}>
+                    <ProgressRow key={m.id} label={m.title} level="module" {...teamModuleRow(m.id, progress, team, enabledApps)}>
                       {progress.detail.kind === "secure-development" && team.apps ? (
                         <AppBreakdown entry={{ ...TEAM_ENTRY_STUB, playerId: team.slug, name: team.name, apps: team.apps }} showPoints enabledApps={enabledApps} catalog={catalog} />
                       ) : undefined}

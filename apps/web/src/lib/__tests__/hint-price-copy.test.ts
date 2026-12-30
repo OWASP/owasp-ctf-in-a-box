@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { hintConfirmCopy, hintPricePhrase, hintPriceTag, hintRepricedCopy } from "@/lib/hint-defaults";
+import { hintBalanceTag, hintConfirmCopy, hintPricePhrase, hintPriceTag, hintRepricedCopy } from "@/lib/hint-defaults";
 import { SECURE_DEVELOPMENT_DEF } from "@/lib/module-defs/secure-development";
 import type { FaqContext } from "@/lib/modules";
 
@@ -27,6 +27,23 @@ describe("hint price wording", () => {
     expect(hintPriceTag(10)).toBe("−10 pts");
     expect(hintPricePhrase(10)).toBe("10 points");
     expect(hintConfirmCopy(10)).toBe("Confirm: spend 10 points on this hint.");
+  });
+});
+
+// The points left after a purchase, printed beside the charge: singular at 1,
+// and grouped like every other score on the site.
+describe("the balance after a hint purchase", () => {
+  it("is singular at 1", () => {
+    expect(hintBalanceTag(1)).toBe("1 pt left");
+  });
+
+  it("is plural at 0 and above 1", () => {
+    expect(hintBalanceTag(0)).toBe("0 pts left");
+    expect(hintBalanceTag(40)).toBe("40 pts left");
+  });
+
+  it("groups thousands the way the leaderboard does", () => {
+    expect(hintBalanceTag(1250)).toBe("1,250 pts left");
   });
 });
 

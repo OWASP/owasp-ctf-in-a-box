@@ -47,6 +47,13 @@ export function hintPriceTag(cost: number): string {
   return `−${cost} ${cost === 1 ? "pt" : "pts"}`;
 }
 
+/** The balance after a purchase: "1 pt left", "1,250 pts left". Grouped the
+ *  way the leaderboard and profile print a score, so the same figure does not
+ *  read "1250" here and "1,250" there. */
+export function hintBalanceTag(balance: number): string {
+  return `${balance.toLocaleString("en-US")} ${balance === 1 ? "pt" : "pts"} left`;
+}
+
 /** In a sentence: "free", "1 point", "10 points". */
 export function hintPricePhrase(cost: number): string {
   if (cost === 0) return "free";

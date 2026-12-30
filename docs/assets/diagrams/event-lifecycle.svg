@@ -1,0 +1,115 @@
+<svg viewBox="0 0 880 392" xmlns="http://www.w3.org/2000/svg" width="100%" role="img" aria-labelledby="ttl desc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">
+  <title id="ttl">Event lifecycle: setup to teardown</title>
+  <desc id="desc">An organizer runs ctf-setup.sh to write .env and provision the event org, then claims the first admin seat at /admin/claim with the one-time bootstrap code. Everything else is configured live in /admin before launching the scoring window. During play, contestants score across enabled modules and organizers handle support actions without resetting the event. Afterward, scoring freezes and closes, the organizer exports the event archive, and ctf-setup.sh teardown archives the target repos.</desc>
+  <style>
+    :root {
+      --bg: #ffffff; --surface: #f6f8fa; --surface-2: #eaeef2; --border: #d0d7de;
+      --text-bright: #1f2328; --text: #424a53; --text-muted: #656d76;
+      --accent: #0f7a5a; --accent-2: #0757ba; --accent-3: #8a4b00; --accent-4: #5b32b0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117; --surface: #161b22; --surface-2: #21262d; --border: #30363d;
+        --text-bright: #f0f6fc; --text: #c9d1d9; --text-muted: #8b949e;
+        --accent: #56d4a4; --accent-2: #58a6ff; --accent-3: #ffa657; --accent-4: #d2a8ff;
+      }
+    }
+    .dgm-flow { stroke-dasharray: 5 5; animation: dgm-flowdash 1.1s linear infinite; }
+    .dgm-ants { stroke-dasharray: 5 5; animation: dgm-antsdash 2.2s linear infinite; }
+    .dgm-gate { animation: dgm-lit 4s ease-in-out infinite; }
+    .dgm-g2 { animation-delay: .5s; }
+    .dgm-g3 { animation-delay: 1s; }
+    .dgm-g4 { animation-delay: 1.5s; }
+    @keyframes dgm-flowdash { to { stroke-dashoffset: -20; } }
+    @keyframes dgm-antsdash { to { stroke-dashoffset: -20; } }
+    @keyframes dgm-lit {
+      0%, 100% { stroke: var(--border); }
+      10%, 22% { stroke: var(--accent); }
+      40% { stroke: var(--border); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .dgm-flow, .dgm-ants, .dgm-gate { animation: none; }
+    }
+  </style>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--text-muted)"/>
+    </marker>
+    <marker id="arR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--accent)"/>
+    </marker>
+    <marker id="arB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--accent-2)"/>
+    </marker>
+  </defs>
+
+  <rect width="880" height="392" rx="10" fill="var(--bg)"/>
+  <rect x="0.5" y="0.5" width="879" height="391" rx="10" fill="none" stroke="var(--border)"/>
+
+  <text x="440" y="24" text-anchor="middle" font-size="10" fill="var(--text-muted)" letter-spacing="1">EVENT LIFECYCLE &#183; SETUP TO TEARDOWN</text>
+
+  <text x="36" y="54" font-size="10" fill="var(--text-muted)" letter-spacing="1">PRE-EVENT &#183; PREPARE</text>
+  <rect x="36" y="64" width="184" height="68" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="128" y="90" text-anchor="middle" font-size="12" fill="var(--text-bright)">1. ctf-setup.sh</text>
+  <text x="128" y="108" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">.env &#183; secrets &#183; org</text>
+  <text x="128" y="121" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">verify with doctor</text>
+
+  <line class="dgm-flow" x1="222" y1="98" x2="242" y2="98" stroke="var(--text-muted)" marker-end="url(#ar)"/>
+
+  <rect class="dgm-gate" x="248" y="64" width="184" height="68" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="340" y="90" text-anchor="middle" font-size="12" fill="var(--text-bright)">2. claim admin seat</text>
+  <text x="340" y="108" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">sign in &#8594; /admin/claim</text>
+  <text x="340" y="121" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">one-time bootstrap code</text>
+
+  <line class="dgm-flow" x1="434" y1="98" x2="454" y2="98" stroke="var(--text-muted)" marker-end="url(#ar)"/>
+
+  <rect class="dgm-gate dgm-g2" x="460" y="64" width="184" height="68" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="552" y="90" text-anchor="middle" font-size="12" fill="var(--text-bright)">3. configure /admin</text>
+  <text x="552" y="108" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">modules &#183; targets &#183; rules</text>
+  <text x="552" y="121" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">schedule &#183; sponsors</text>
+
+  <line class="dgm-ants" x1="646" y1="98" x2="666" y2="98" stroke="var(--accent)" marker-end="url(#arR)"/>
+
+  <rect class="dgm-gate dgm-g3" x="672" y="64" width="172" height="68" rx="8" fill="var(--surface)" stroke="var(--accent)"/>
+  <text x="758" y="90" text-anchor="middle" font-size="12" fill="var(--text-bright)">4. launch</text>
+  <text x="758" y="108" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">scoringStartsAt set</text>
+  <text x="758" y="121" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">forks opened public</text>
+
+  <!-- Turn connector down to row 2 (right to left) -->
+  <path class="dgm-ants" d="M758 134 L758 192" fill="none" stroke="var(--accent)" marker-end="url(#arR)"/>
+
+  <text x="36" y="188" font-size="10" fill="var(--text-muted)" letter-spacing="1">LIVE EVENT &#8594; CLOSEOUT</text>
+
+  <rect class="dgm-gate dgm-g4" x="672" y="198" width="172" height="68" rx="8" fill="var(--surface)" stroke="var(--accent-2)"/>
+  <text x="758" y="224" text-anchor="middle" font-size="12" fill="var(--text-bright)">5. play</text>
+  <text x="758" y="242" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">teams &#183; Link GitHub</text>
+  <text x="758" y="255" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">Support fixes one player</text>
+
+  <line class="dgm-flow" x1="670" y1="232" x2="650" y2="232" stroke="var(--text-muted)" marker-end="url(#ar)"/>
+
+  <rect x="460" y="198" width="184" height="68" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="552" y="224" text-anchor="middle" font-size="12" fill="var(--text-bright)">6. freeze &amp; close</text>
+  <text x="552" y="242" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">scoringEndsAt passes</text>
+  <text x="552" y="255" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">teams locked final</text>
+
+  <line class="dgm-flow" x1="458" y1="232" x2="438" y2="232" stroke="var(--text-muted)" marker-end="url(#ar)"/>
+
+  <rect x="248" y="198" width="184" height="68" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="340" y="224" text-anchor="middle" font-size="12" fill="var(--text-bright)">7. export archive</text>
+  <text x="340" y="242" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">content &amp; settings JSON</text>
+  <text x="340" y="255" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">keep private (plaintext)</text>
+
+  <line class="dgm-flow" x1="246" y1="232" x2="226" y2="232" stroke="var(--text-muted)" marker-end="url(#ar)"/>
+
+  <rect x="36" y="198" width="184" height="68" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="128" y="224" text-anchor="middle" font-size="12" fill="var(--text-bright)">8. teardown</text>
+  <text x="128" y="242" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">ctf-setup.sh teardown</text>
+  <text x="128" y="255" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">archive repos &#183; drop app</text>
+
+  <!-- Summary bar -->
+  <rect x="36" y="294" width="808" height="44" rx="8" fill="var(--surface-2)" stroke="var(--border)"/>
+  <text x="440" y="314" text-anchor="middle" font-size="10.5" fill="var(--text-bright)">runtime settings live in Redis (ctf:admin:settings) &#8212; changes apply live, with no rebuild</text>
+  <text x="440" y="329" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">before doors open: walk docs/security-checklist.md &#183; after close: download standings CSV from Insights</text>
+
+  <text x="36" y="366" font-size="10" fill="var(--text-muted)">Compose state persists in named Docker volumes; uninstall the GitHub App and delete org Actions secrets at teardown.</text>
+</svg>

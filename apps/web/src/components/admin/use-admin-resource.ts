@@ -285,13 +285,16 @@ export function useAdminResource<Row, Item, Editor, Payload>(
   }
 
   /** Re-reads the lists with no write in flight. A read that a write overtook
-   *  holds the rows from before it, so it is dropped and read again. */
+   *  holds the rows from before it, so it is dropped and read again. It is not
+   *  parsed either: `parseList` may hand part of the reply to the panel. */
   async function readLists(): Promise<LoadResult<Row>> {
     for (;;) {
       const write = lastWrite.current;
       await write;
-      const result = await loadResource(config);
-      if (lastWrite.current === write) return result;
+      const current = () => lastWrite.current === write;
+      const parseList: typeof config.parseList = (data) => (current() ? config.parseList(data) : { rows: [], categories: [] });
+      const result = await loadResource({ ...config, parseList });
+      if (current()) return result;
     }
   }
 

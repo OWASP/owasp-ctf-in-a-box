@@ -306,6 +306,7 @@ describe("useAdminResource — a reorder and an open editor", () => {
     const store = new Map(["a", "b", "c"].map((id, i) => [id, item(id, i + 1).item]));
     let gate: Promise<void> = Promise.resolve();
     const server: { refuse?: (method: string, posted?: Item) => boolean } = {};
+    const parseList = vi.fn(config.parseList);
     const hold = () => {
       let release = () => {};
       gate = new Promise((resolve) => (release = resolve));
@@ -332,10 +333,11 @@ describe("useAdminResource — a reorder and an open editor", () => {
         ...config,
         toPayload: (e) => ({ id: e.id, title: e.title, order: e.order }),
         rowPayload: (r) => ({ ...r.item }),
+        parseList,
       }),
     );
     await waitFor(() => expect(result.current.loaded).toBe(true));
-    return { result, store, hold, server };
+    return { result, store, hold, server, parseList };
   }
 
   it("saves an item where it was moved to while its editor was open", async () => {
@@ -426,6 +428,22 @@ describe("useAdminResource — a reorder and an open editor", () => {
     releaseRead();
     await act(() => reading);
     expect(result.current.rows.map((r) => [r.item.id, r.item.order])).toEqual([["c", 1], ["a", 2], ["b", 3]]);
+  });
+
+  // The classic panel's parser also hands the stories to their editor, which
+  // starts over on them and loses what was typed.
+  it("parses only the read it keeps when a reorder overtook the first one", async () => {
+    const { result, hold, parseList } = await mounted();
+    parseList.mockClear();
+    const releaseRead = hold();
+    let reading: Promise<void> = Promise.resolve();
+    act(() => void (reading = result.current.reload()));
+    hold()();
+    await act(() => result.current.move(2, 0));
+    releaseRead();
+    await act(() => reading);
+    expect(parseList).toHaveBeenCalledTimes(1);
+    expect(parseList.mock.calls[0][0]).toMatchObject({ things: expect.arrayContaining([{ item: { id: "c", title: "C", order: 1 }, secret: "" }]) });
   });
 
   it("holds a list read until the reorder in flight is stored", async () => {

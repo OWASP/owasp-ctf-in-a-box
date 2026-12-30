@@ -52,7 +52,7 @@ Everything runs as one `docker-compose.yml` stack (see
 Two independent things happen in parallel: contestants browsing the app, and
 scores flowing in from GitHub.
 
-<img src="assets/diagrams/system-overview.svg" alt="Animated diagram. One docker-compose box at runtime. The contestant browser reaches caddy over HTTPS; caddy proxies to the app; the app reads teams and hints from srh and the leaderboard from scorer; scorer is the one writer for secure-development score state, landing it in redis via srh; secure-development scores arrive one way, by sync polling GitHub and posting to scorer directly, the push tile where a scoring Action posted to /score having been removed in v0.6 per issue 377. Quiz and Jeopardy score entirely app-side and never touch scorer.">
+<img src="assets/diagrams/system-overview.svg" alt="One docker-compose box at runtime. The contestant browser reaches caddy over HTTPS; caddy proxies to the app; the app reads accounts, teams, links and hints from srh (keyed by player id) and the leaderboard from scorer, and sends optional Discord webhook announcements directly from the app. Scorer is the one writer for secure-development score state, landing it in redis via srh. Secure-development scores arrive exclusively by sync polling GitHub and posting to scorer directly with zero inbound scoring surface; unlinked authors are held until linked before close. Quiz and Jeopardy score entirely app-side and never touch scorer.">
 
 The plain-text shape, for anything that can't render the animation above:
 
@@ -112,7 +112,7 @@ state; everything else that touches scores goes through it.
 
 ## Data flow for a score
 
-<img src="assets/diagrams/score-data-flow.svg" alt="Animated diagram. A contestant opens a PR; a pull_request_target Action judges the patch in the base repo; it posts a PR comment carrying the score marker, the one score transport since push ingest was removed in v0.6 per issue 377; sync's tick then filters comments by author, parses and validates, then POSTs to /score itself; scorer is the one writer, landing the score in redis via srh monotonically; the app then reads GET /leaderboard and composes the overlay pipeline (module-contributions, then team-standings, then hint-penalties, then score adjustments last) before rendering. The score marker is trust-authoritative and only ever comes from the judge's own output, never from the PR checkout.">
+<img src="assets/diagrams/score-data-flow.svg" alt="A contestant opens a PR; a pull_request_target Action judges the patch in the base repo and posts a PR comment carrying the score marker. Sync polls those comments about every 30 seconds, filters by author, parses and validates, resolves the GitHub login to a player id via ctf:link:github (holding unlinked scores in ctf:sd:held:* until linked before close), and POSTs to /score itself. Scorer is the one writer, landing the score in redis via srh monotonically. The app reads GET /leaderboard and composes the overlay pipeline (module-contributions, then team-standings, then hint-penalties, then score adjustments last) before rendering. The score marker is trust-authoritative and only ever comes from the judge's own output, never from the PR checkout.">
 
 1. A contestant forks a target repo in the event org, patches a
    vulnerability, and opens a PR back to the org's copy.
@@ -344,7 +344,7 @@ for why the board is built this way.
 
 ## Quiz data flow
 
-<img src="assets/diagrams/quiz-data-flow.svg" alt="Animated diagram. A contestant submits an answer; a cheap JS gate pre-check runs first; the real authority is one atomic Lua script that rechecks the cap and cooldown against current state, compares the answer, and on a match writes the answer row and bumps the aggregates; quiz points are then ADDED to the leaderboard, never attributed, and a team's total is the union of its members' correct answers, never their sum.">
+<img src="assets/diagrams/quiz-data-flow.svg" alt="A contestant submits an answer; a cheap JS gate pre-check runs first; the real authority is one atomic Lua script that rechecks the cap and cooldown against current state, compares the answer, and on a match writes the answer row and bumps the aggregates; quiz points are then ADDED to the leaderboard, never attributed, and a team's total is the union of its members' correct answers, never their sum.">
 
 The `quiz` module never touches `scorer`, `sync`, or GitHub — it's the app's
 own, entirely separate scoring path, running inside `apps/web` against Redis
@@ -488,7 +488,7 @@ authored content, not event-run state a reset should ever destroy.
 
 ## Jeopardy data flow
 
-<img src="assets/diagrams/classic-data-flow.svg" alt="Animated diagram. A contestant submits a flag; a cheap JS pre-check runs first, failing open on a paused or out-of-window read but closed on a cooldown-lookup error; the real authority is one atomic SUBMIT_SCRIPT that rechecks the already-solved guard and cooldown against fresh state, compares the flag's normalized form, and on a match writes the solve row and bumps the aggregates; Jeopardy points are ADDED to the leaderboard, never attributed, and a team's total is the union of its members' solved challenges, never their sum.">
+<img src="assets/diagrams/classic-data-flow.svg" alt="A contestant submits a flag; a cheap JS pre-check runs first, failing open on a paused or out-of-window read but closed on a cooldown-lookup error; the real authority is one atomic SUBMIT_SCRIPT that rechecks the already-solved guard and cooldown against fresh state, compares the flag's normalized form, and on a match writes the solve row and bumps the aggregates; Jeopardy points are ADDED to the leaderboard, never attributed, and a team's total is the union of its members' solved challenges, never their sum.">
 
 The `classic` module is the jeopardy-style flag board: an organizer authors a
 set of challenges, each hiding a flag under a description; a contestant reads

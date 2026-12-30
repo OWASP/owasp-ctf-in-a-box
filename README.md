@@ -166,6 +166,8 @@ They are public: the targets and their solutions are already published, so a
 private rubric only protects against gaming the checks. To use your own, or
 to write new ones, see [docs/scorer.md](docs/scorer.md).
 
+<img src="docs/assets/diagrams/secure-development-loop.svg" alt="A contestant forks a target repository from the event org, patches a vulnerability and opens a pull request. An active org Actions policy allows pull_request_target for .github/workflows/ctf-score.yml, which runs the rubric outside the PR checkout and posts a bot-authored score comment. Sync polls comments about every 30 seconds and resolves the author's GitHub login via ctf:link:github to a player id. Linked authors score immediately through scorer POST /score onto the leaderboard; unlinked authors have their score held in ctf:sd:held:* until they link GitHub before scoring closes, when sync releases it.">
+
 ## How it works
 
 One Docker Compose stack. Caddy terminates TLS in front of the Next.js app,
@@ -180,7 +182,9 @@ comments, so nothing has to reach your box from outside — it works behind NAT,
 on a campus network or on venue wifi. Scores only ever go up: a later failing
 run never takes back a solve.
 
-<img src="docs/assets/diagrams/score-ingest-overview.svg" alt="Animated diagram. A contestant answers quiz and Jeopardy challenges in the app, and opens a patch PR against a fork in the event org. The fork's Action runs the rubric and posts a score comment on the PR. Sync pulls that comment about every 30 seconds, needing no inbound network surface: polling is the one score transport, the push branch that once let the Action POST straight to the scorer having been removed in v0.6 per issue 377. The score enters through one audited writer, the scorer's bearer-authed POST /score, which validates and writes monotonically into redis, and the app renders the live leaderboard from it.">
+<img src="docs/assets/diagrams/score-ingest-overview.svg" alt="A contestant answers quiz and Jeopardy challenges in the app, and opens a patch PR against a fork in the event org. The fork's Action runs the rubric and posts a score comment on the PR. Sync polls that comment about every 30 seconds with zero inbound network surface, resolves the author's GitHub login to a player id (holding the score until they link before close), and sends the score through one audited writer, the scorer's bearer-authed POST /score, which validates and writes monotonically into redis. The app renders the live leaderboard from it.">
+
+<img src="docs/assets/diagrams/system-overview.svg" alt="One docker-compose box at runtime. The contestant browser reaches caddy over HTTPS; caddy proxies to the app; the app reads accounts, teams, links and hints from srh (keyed by player id) and the leaderboard from scorer, and sends optional Discord webhook announcements directly from the app. Scorer is the one writer for secure-development score state, landing it in redis via srh. Secure-development scores arrive exclusively by sync polling GitHub and posting to scorer directly with zero inbound scoring surface; unlinked authors are held until linked before close. Quiz and Jeopardy score entirely app-side and never touch scorer.">
 
 Components, the score data flow and the security model:
 [docs/architecture.md](docs/architecture.md). Why it is built this way:
@@ -205,6 +209,8 @@ Components, the score data flow and the security model:
 On a Compose box, all state lives in named Docker volumes, so a reboot loses
 nothing; the AWS module keeps it in ElastiCache instead. The full
 organizer guide is [docs/operations.md](docs/operations.md).
+
+<img src="docs/assets/diagrams/event-lifecycle.svg" alt="An organizer runs ctf-setup.sh to write .env and provision the event org, then claims the first admin seat at /admin/claim with the one-time bootstrap code. Everything else is configured live in /admin before launching the scoring window. During play, contestants score across enabled modules and organizers handle support actions without resetting the event. Afterward, scoring freezes and closes, the organizer exports the event archive, and ctf-setup.sh teardown archives the target repos.">
 
 <p align="center">
   <img alt="Organizer workflow in /admin: enabling Secure Development, Quiz and Jeopardy modules, checking launch status and the scoring schedule, viewing live Overview metrics, and looking up a contestant in Support to inspect their team, points and per-contestant controls without resetting the event" src="docs/assets/organizer-workflow.gif" width="820">

@@ -687,13 +687,30 @@ describe("getTeamQuizTotalsBatch", () => {
   const answer = (points: number, at: string) => JSON.stringify({ choices: ["a"], points, at });
 
   it.each([
-    ["a command failed", [{ result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] }, { error: "unavailable" }]],
     ["a reply is missing", [{ result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] }]],
     ["an answer is unreadable", [{ result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] }, { result: ["q2", "not json"] }]],
   ])("rejects an incomplete export read when %s", async (_reason, replies) => {
     mocks.upstashPipeline.mockResolvedValue(replies);
     await expect(getTeamQuizTotalsBatch([["ada", "cyd"]], true)).rejects.toThrow("Incomplete Quiz team scores");
     await expect(getTeamQuizTotalsBatch([["ada", "cyd"]])).resolves.toMatchObject([{ points: 10 }]);
+  });
+
+  // `upstashPipeline` reports a per-command failure as a VALUE, not a throw.
+  // Folding it as empty data scores that member as having answered nothing,
+  // which is a misleading team total, never a smaller true one. The classic
+  // team path already fails closed on this; the quiz path must too, on the
+  // default read as well as the export read.
+  it("rejects on a failed member read instead of folding it as empty", async () => {
+    mocks.upstashPipeline.mockResolvedValue([
+      { result: ["q1", answer(10, "2026-01-01T00:00:00.000Z")] },
+      { error: "NOAUTH Authentication required." },
+    ]);
+    await expect(getTeamQuizTotalsBatch([["ada"], ["cyd"]])).rejects.toThrow(
+      "quiz team answers read failed: NOAUTH Authentication required.",
+    );
+    await expect(getTeamQuizTotalsBatch([["ada"], ["cyd"]], true)).rejects.toThrow(
+      "quiz team answers read failed: NOAUTH Authentication required.",
+    );
   });
 
   it("issues ONE pipeline for every team on the board, not one per team", async () => {

@@ -127,6 +127,10 @@ sync_image   = "PLACEHOLDER-deploy.sh-overwrites-this"
 # sync_cpu          = 256    # Secure Development events only
 # sync_memory       = 512
 
+# Uptime alert: a Route 53 check on /health/deep and a CloudWatch alarm that
+# e-mails this address (confirm the link AWS sends first). Empty: no alarm.
+# alert_email = "ops@example.org"
+
 # ElastiCache. t4g.micro carries an event of this size comfortably.
 # cache_node_type     = "cache.t4g.micro"
 # cache_replica_count = 1    # 1 gives automatic failover across two AZs; 0 is cheaper

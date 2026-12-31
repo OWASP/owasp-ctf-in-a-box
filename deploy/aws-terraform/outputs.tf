@@ -100,3 +100,13 @@ output "next_steps" {
     6. Tear the event down when it ends:  terraform destroy
   EOT
 }
+
+output "uptime_alarm" {
+  description = "The uptime alarm on /health/deep, or null when alert_email is empty. The address must follow the confirmation link AWS e-mails it before any alert is delivered."
+  value = local.uptime_alarm ? {
+    alarm_name      = aws_cloudwatch_metric_alarm.uptime[0].alarm_name
+    health_check_id = aws_route53_health_check.deep[0].id
+    region          = local.route53_metrics_region
+    topic_arn       = aws_sns_topic.alerts[0].arn
+  } : null
+}

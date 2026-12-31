@@ -24,9 +24,15 @@
 ## What this is
 
 Everything a security event needs, on one machine you control: player
-accounts (username and password, plus GitHub sign-in if you turn it on),
+accounts (username and password, with GitHub as the optional OAuth sign-in
+provider — see [Player accounts](docs/hosting.md#player-accounts) and
+[Sign-in providers](docs/hosting.md#sign-in-providers)),
 teams, a live leaderboard, an organizer admin panel, and the
-scoring behind it. You pick which challenge **modules** run, alone or
+scoring behind it. For players, GitHub is needed only in **Secure Development**,
+where they link their GitHub account so patch pull requests score; Quiz and
+Jeopardy players need no GitHub (the setup wizard still requires an
+organizer signed into the `gh` CLI for every event). You pick which challenge
+**modules** run, alone or
 together on one leaderboard:
 
 - **Secure Development** — contestants fork a deliberately vulnerable app,
@@ -48,8 +54,10 @@ anyone who wants to run an event without becoming a cloud operator.
 
 ## Status
 
-**v1.0, proven at a real event.** The first live event ran on October 7–9,
-2026, on the [AWS module](docs/aws.md) behind Cloudflare:
+**Current release: v2.1.0.** The kit is proven at two live events: October
+7–9, 2026, on the [AWS module](docs/aws.md) behind Cloudflare, and BSides
+Philly on December 11, 2026 (running v2.0.0). Figures from the October 7–9
+event:
 
 | | |
 |---|---|
@@ -101,7 +109,11 @@ the event box about 2 GB of memory; without it, scorer and sync do not run.
 </p>
 
 **In a cloud instead?** [docs/aws.md](docs/aws.md) (Terraform: ECS Fargate,
-ElastiCache and an ALB) or [docs/fly.md](docs/fly.md) (one Fly machine).
+ElastiCache and an ALB; sizing options including `scorer_desired_count` in the
+[AWS module README](https://github.com/OWASP/owasp-ctf-in-a-box/blob/main/deploy/aws-terraform/README.md))
+or [docs/fly.md](docs/fly.md) (one Fly machine). Both deploy scripts warn on a
+stale scorer image — see [AWS deploy](docs/aws.md#deploy) and
+[Fly image builds](docs/fly.md#1-images-are-built-here-not-by-fly).
 Fly runs the whole stack, scorer included, so it needs a scorer image
 (`SCORE_IMAGE`) and suits an event that runs Secure Development; a
 Quiz/Jeopardy-only event uses Compose or AWS. Every step in detail:
@@ -164,7 +176,10 @@ The rubrics live in `scorer/rubric.owasp/`, vendored from
 [OWASP-CTF/dc34-owasp-secure-development-ctf](https://github.com/OWASP-CTF/dc34-owasp-secure-development-ctf).
 They are public: the targets and their solutions are already published, so a
 private rubric only protects against gaming the checks. To use your own, or
-to write new ones, see [docs/scorer.md](docs/scorer.md).
+to write new ones, see [docs/scorer.md](docs/scorer.md). Public-fork scoring
+requires an org Actions policy allowing `pull_request_target` for
+`.github/workflows/ctf-score.yml`, created by `./setup/ctf-setup.sh org`; see
+[Prerequisites](docs/hosting.md#prerequisites).
 
 <img src="docs/assets/diagrams/secure-development-loop.svg" alt="A contestant forks a target repository from the event org, patches a vulnerability and opens a pull request. An active org Actions policy allows pull_request_target for .github/workflows/ctf-score.yml, which runs the rubric outside the PR checkout and posts a bot-authored score comment. Sync polls comments about every 30 seconds and resolves the author's GitHub login via ctf:link:github to a player id. Linked authors score immediately through scorer POST /score onto the leaderboard; unlinked authors have their score held in ctf:sd:held:* until they link GitHub before scoring closes, when sync releases it.">
 
@@ -192,15 +207,19 @@ Components, the score data flow and the security model:
 
 ## Running an event
 
-- **Contestants** create an account on the box (or sign in with a provider
-  you turned on) and form or join a team (a team is required to score), then play whichever modules you enabled.
+- **Contestants** create an account on the box (or sign in with GitHub if
+  turned on) and form or join a team (a team is required to score), then play whichever modules you enabled.
   With Secure Development on, each contestant also links GitHub from their
   profile: a PR scores for the account its author is linked to, and an
   unlinked author's score is held until they link, which must be before
   scoring closes.
 - **Organizers** run everything from `/admin`: the schedule, the freeze,
-  registration, content — and when one contestant gets stuck, they fix that
-  one contestant instead of resetting the event.
+  registration, content, and optional
+  [Discord announcements](docs/operations.md#discord-announcements) (including
+  scheduled Jeopardy releases and scoring close) — and when one contestant
+  gets stuck, they fix that one contestant instead of resetting the event.
+  `/admin` flags a failing Discord webhook and surfaces held Secure
+  Development scores (searchable by GitHub login in **Support**).
 - **Before the doors open**, walk [the security checklist](docs/security-checklist.md).
 - **When it's over**, `./setup/ctf-setup.sh teardown` archives the target
   repos; then uninstall the GitHub App and delete the org's Actions secrets

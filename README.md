@@ -54,9 +54,10 @@ anyone who wants to run an event without becoming a cloud operator.
 
 ## Status
 
-**v2.1.0, proven at two live events.** The kit ran October 7–9, 2026, on the
-[AWS module](docs/aws.md) behind Cloudflare, and at BSides Philly on December
-11, 2026 (running v2.0.0). Figures from the October 7–9 event:
+**Current release: v2.1.0.** The kit is proven at two live events: October
+7–9, 2026, on the [AWS module](docs/aws.md) behind Cloudflare, and BSides
+Philly on December 11, 2026 (running v2.0.0). Figures from the October 7–9
+event:
 
 | | |
 |---|---|

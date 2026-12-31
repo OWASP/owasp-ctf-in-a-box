@@ -293,6 +293,181 @@ describe("useAdminResource — remove and closesOnDelete interaction", () => {
   });
 });
 
+// Every write posts a whole row, position and content together, so a save and
+// a reorder of the same list can each put back what the other just changed.
+describe("useAdminResource — a reorder and an open editor", () => {
+  type Positioned = { mode: "edit"; id: string; title: string; order: number };
+  const item = (id: string, order: number): Row => ({ item: { id, title: id.toUpperCase(), order }, secret: "" });
+  const editorFor = (row: Row): Positioned => ({ mode: "edit", ...row.item });
+
+  /** The hook over a store that keeps what is posted. `hold()` parks replies
+   *  until the returned release is called; `refuse` picks requests to fail. */
+  async function mounted() {
+    const store = new Map(["a", "b", "c"].map((id, i) => [id, item(id, i + 1).item]));
+    let gate: Promise<void> = Promise.resolve();
+    const server: { refuse?: (method: string, posted?: Item) => boolean } = {};
+    const parseList = vi.fn(config.parseList);
+    const hold = () => {
+      let release = () => {};
+      gate = new Promise((resolve) => (release = resolve));
+      return release;
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const posted = init?.body ? (JSON.parse(String(init.body)) as Item) : undefined;
+        const listed = [...store.values()];
+        await gate;
+        if (server.refuse?.(init?.method ?? "GET", posted)) return jsonResponse(503, { error: "redis down" });
+        if (!posted) return jsonResponse(200, { things: listed.map((stored) => ({ item: stored, secret: "" })) });
+        if (init?.method === "DELETE") {
+          store.delete(posted.id);
+          return jsonResponse(200, { ok: true });
+        }
+        store.set(posted.id, posted);
+        return jsonResponse(200, { item: posted });
+      }),
+    );
+    const { result } = renderHook(() =>
+      useAdminResource<Row, Item, Positioned, Payload>({
+        ...config,
+        toPayload: (e) => ({ id: e.id, title: e.title, order: e.order }),
+        rowPayload: (r) => ({ ...r.item }),
+        parseList,
+      }),
+    );
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    return { result, store, hold, server, parseList };
+  }
+
+  it("saves an item where it was moved to while its editor was open", async () => {
+    const { result, store } = await mounted();
+    act(() => void result.current.openEditor(editorFor(result.current.rows[2])));
+    await act(() => result.current.move(2, 0));
+    expect(result.current.editing).toMatchObject({ id: "c", order: 1 });
+
+    await act(() => result.current.submitEditor({ ...result.current.editing!, title: "C edited" }));
+    expect(store.get("c")).toEqual({ id: "c", title: "C edited", order: 1 });
+    expect(result.current.rows.map((r) => r.item.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("leaves a moved item's editor clean, and a new item at its own position", async () => {
+    const { result } = await mounted();
+    act(() => void result.current.openEditor(editorFor(result.current.rows[2])));
+    await act(() => result.current.move(2, 0));
+    act(() => result.current.setEditing({ ...result.current.editing!, title: "typed" }));
+    act(() => result.current.setEditing({ ...result.current.editing!, title: "C" }));
+    act(() => void result.current.openEditor({ mode: "edit", id: "new", title: "", order: 4 }));
+    expect(result.current.pendingEditor).toBeNull();
+    expect(result.current.editing).toMatchObject({ id: "new", order: 4 });
+  });
+
+  it("holds the form while a reorder is writing", async () => {
+    const { result, hold } = await mounted();
+    const release = hold();
+    let moving: Promise<void> = Promise.resolve();
+    act(() => void (moving = result.current.move(1, 0)));
+    expect(result.current.formPending).toBe(true);
+    release();
+    await act(() => moving);
+    expect(result.current.formPending).toBe(false);
+  });
+
+  it("refuses a reorder while a save is writing", async () => {
+    const { result, store, hold } = await mounted();
+    act(() => void result.current.openEditor(editorFor(result.current.rows[0])));
+    const release = hold();
+    let saving: Promise<void> = Promise.resolve();
+    act(() => void (saving = result.current.submitEditor({ ...result.current.editing!, title: "A edited" })));
+    expect(result.current.reorderPending).toBe(true);
+    await act(() => result.current.move(1, 0));
+    release();
+    await act(() => saving);
+    expect([...store.values()]).toEqual([{ id: "a", title: "A edited", order: 1 }, item("b", 2).item, item("c", 3).item]);
+    expect(result.current.reorderPending).toBe(false);
+  });
+
+  it("refuses a delete while a reorder is writing, and keeps its confirmation open", async () => {
+    const { result, store, hold } = await mounted();
+    act(() => result.current.requestDelete(result.current.rows[0].item));
+    const release = hold();
+    let moving: Promise<void> = Promise.resolve();
+    act(() => void (moving = result.current.move(1, 0)));
+    await act(() => result.current.remove("a"));
+    expect(result.current.deleteTarget).toMatchObject({ id: "a" });
+    release();
+    await act(() => moving);
+    expect(store.has("a")).toBe(true);
+
+    await act(() => result.current.remove("a"));
+    expect(store.has("a")).toBe(false);
+    expect(result.current.deleteTarget).toBeNull();
+  });
+
+  it("holds the form and the list while a delete is writing", async () => {
+    const { result, store, hold } = await mounted();
+    const release = hold();
+    let removing: Promise<void> = Promise.resolve();
+    act(() => void (removing = result.current.remove("c")));
+    expect(result.current.formPending).toBe(true);
+    expect(result.current.reorderPending).toBe(true);
+    await act(() => result.current.move(2, 0));
+    release();
+    await act(() => removing);
+    expect([...store.keys()]).toEqual(["a", "b"]);
+    expect(result.current.formPending).toBe(false);
+  });
+
+  it("drops a list read that a reorder overtook, and reads again", async () => {
+    const { result, hold } = await mounted();
+    const releaseRead = hold();
+    let reading: Promise<void> = Promise.resolve();
+    act(() => void (reading = result.current.reload()));
+    hold()();
+    await act(() => result.current.move(2, 0));
+    releaseRead();
+    await act(() => reading);
+    expect(result.current.rows.map((r) => [r.item.id, r.item.order])).toEqual([["c", 1], ["a", 2], ["b", 3]]);
+  });
+
+  // The classic panel's parser also hands the stories to their editor, which
+  // starts over on them and loses what was typed.
+  it("parses only the read it keeps when a reorder overtook the first one", async () => {
+    const { result, hold, parseList } = await mounted();
+    parseList.mockClear();
+    const releaseRead = hold();
+    let reading: Promise<void> = Promise.resolve();
+    act(() => void (reading = result.current.reload()));
+    hold()();
+    await act(() => result.current.move(2, 0));
+    releaseRead();
+    await act(() => reading);
+    expect(parseList).toHaveBeenCalledTimes(1);
+    expect(parseList.mock.calls[0][0]).toMatchObject({ things: expect.arrayContaining([{ item: { id: "c", title: "C", order: 1 }, secret: "" }]) });
+  });
+
+  it("holds a list read until the reorder in flight is stored", async () => {
+    const { result, hold } = await mounted();
+    const release = hold();
+    let moving: Promise<void> = Promise.resolve();
+    let reading: Promise<void> = Promise.resolve();
+    act(() => void (moving = result.current.move(2, 0)));
+    act(() => void (reading = result.current.reload()));
+    release();
+    await act(() => Promise.all([moving, reading]));
+    expect(result.current.rows.map((r) => [r.item.id, r.item.order])).toEqual([["c", 1], ["a", 2], ["b", 3]]);
+  });
+
+  it("shows the positions that were stored when a reorder fails and the list can't be re-read", async () => {
+    const { result, store, server } = await mounted();
+    server.refuse = (method, posted) => method === "GET" || posted?.id === "a";
+    await act(() => result.current.move(2, 0));
+    expect(result.current.listError).toContain("redis down");
+    expect(store.get("c")?.order).toBe(1);
+    expect(Object.fromEntries(result.current.rows.map((r) => [r.item.id, r.item.order]))).toEqual({ a: 1, b: 2, c: 1 });
+  });
+});
+
 // The category and story editors hold every write while `!loaded`, because a
 // list this panel has not read would be saved over the stored one. That hold
 // is only as good as the latch: a failed read must leave `loaded` false (no

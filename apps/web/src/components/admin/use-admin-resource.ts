@@ -24,7 +24,7 @@
 // list looks like. This hook decides when a write happens and what state it
 // moves; the panel decides what is written and what is shown.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type DescribeError, parseJson, sendJson } from "@/components/admin/fetch";
 import {
   type RowAccessors,
@@ -44,10 +44,16 @@ import {
  *  replace the draft silently, the exact failure being guarded against. */
 type EditorSnapshot = { kind: "none" } | { kind: "value"; json: string } | { kind: "unserializable" };
 
+/** What the form can change: everything but the position, which belongs to
+ *  the list, so moving an open item leaves its draft clean. */
+function serializeDraft(editor: unknown): string {
+  return JSON.stringify({ ...(editor as object), order: undefined });
+}
+
 /** Records what an editor looks like at the moment it opens. */
 export function snapshotEditor<Editor>(editor: Editor): EditorSnapshot {
   try {
-    return { kind: "value", json: JSON.stringify(editor) };
+    return { kind: "value", json: serializeDraft(editor) };
   } catch {
     // No draft type has a cycle. If one ever does, the cost of being wrong is
     // a confirmation nobody needed, not work thrown away.
@@ -67,7 +73,7 @@ export function editorIsDirty<Editor>(current: Editor | null, snapshot: EditorSn
   if (current === null || snapshot.kind === "none") return false;
   if (snapshot.kind === "unserializable") return true;
   try {
-    return JSON.stringify(current) !== snapshot.json;
+    return serializeDraft(current) !== snapshot.json;
   } catch {
     return true;
   }
@@ -81,6 +87,17 @@ export function editorIsDirty<Editor>(current: Editor | null, snapshot: EditorSn
 export function closesOnDelete<Editor>(editing: Editor | null, id: string): boolean {
   if (!editing || typeof editing !== "object") return false;
   return "id" in editing && (editing as { id: unknown }).id === id;
+}
+
+/** The open editor, at the position the list has its item in now.
+ *
+ *  An editor records the position its item had when it opened, and the list
+ *  can still be reordered behind it; saving the recorded one would move the
+ *  item back. A new item is in no row yet and keeps its own. */
+function atListedOrder<Row, Editor>(editor: Editor | null, list: readonly Row[], rows: RowAccessors<Row>): Editor | null {
+  if (!editor || typeof editor !== "object" || !("id" in editor) || !("order" in editor)) return editor;
+  const row = list.find((r) => rows.id(r) === editor.id);
+  return row ? { ...editor, order: rows.order(row) } : editor;
 }
 
 type LoadResult<Row> = { ok: true; rows: Row[]; categories: string[] } | { ok: false; message: string };
@@ -149,22 +166,22 @@ export async function postRow<Row, Editor, Payload>(
   return { ok: true, row };
 }
 
-type ReorderOutcome<Row> = { ok: true } | { ok: false; message: string; fresh: LoadResult<Row> };
+type ReorderOutcome<Row> = { ok: true } | { ok: false; message: string; written: readonly Row[]; fresh: LoadResult<Row> };
 
 /** The reorder write-back: re-saves each changed row, in order, through the
  *  upsert route. On the FIRST failure it stops and re-reads the lists from
  *  the store — earlier rows are already stored with their new order, so the
  *  pre-move list is no longer what the store has (#283) — and returns the
- *  reorder's own message alongside that fresh read. Exported for direct
- *  testing against a stubbed `fetch`. */
+ *  reorder's own message alongside that fresh read and the rows that were
+ *  written. Exported for direct testing against a stubbed `fetch`. */
 export async function writeBackReorder<Row, Editor, Payload>(
   config: Pick<AdminResourceConfig<Row, Editor, Payload>, "endpoint" | "describeError" | "rows" | "parseList" | "loadErrorMessage" | "parseUpsert">,
   changed: readonly Row[],
   rowPayload: (row: Row) => Payload,
 ): Promise<ReorderOutcome<Row>> {
-  for (const row of changed) {
+  for (const [i, row] of changed.entries()) {
     const result = await postRow(config, rowPayload(row));
-    if (!result.ok) return { ok: false, message: result.message, fresh: await loadResource(config) };
+    if (!result.ok) return { ok: false, message: result.message, written: changed.slice(0, i), fresh: await loadResource(config) };
   }
   return { ok: true };
 }
@@ -185,6 +202,7 @@ export type AdminResource<Row, Item, Editor> = {
   /** The position a brand-new item takes. */
   nextOrder: number;
 
+  /** The open editor. Its `order` follows the list, not the moment it opened. */
   editing: Editor | null;
   /** Records a change to the OPEN editor — what the form calls per keystroke.
    *  To open a different one, use `openEditor`, which guards the draft. */
@@ -201,6 +219,9 @@ export type AdminResource<Row, Item, Editor> = {
   confirmDraftSwitch: () => void;
   /** Keeps the current draft; the parked editor is dropped. */
   cancelDraftSwitch: () => void;
+  /** True while ANY write is in flight, as is `reorderPending`. A save and a
+   *  reorder post whole rows, so one that overlaps another write puts back
+   *  what that write changed, or an item it deleted. */
   formPending: boolean;
   formError: string | null;
   /** Closes the form unless a save is in flight. */
@@ -255,6 +276,27 @@ export function useAdminResource<Row, Item, Editor, Payload>(
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [reorderPending, setReorderPending] = useState(false);
+  const writePending = formPending || reorderPending || deletePending;
+  const lastWrite = useRef<Promise<unknown>>(Promise.resolve());
+
+  function tracked<T>(write: Promise<T>): Promise<T> {
+    lastWrite.current = write;
+    return write;
+  }
+
+  /** Re-reads the lists with no write in flight. A read that a write overtook
+   *  holds the rows from before it, so it is dropped and read again. It is not
+   *  parsed either: `parseList` may hand part of the reply to the panel. */
+  async function readLists(): Promise<LoadResult<Row>> {
+    for (;;) {
+      const write = lastWrite.current;
+      await write;
+      const current = () => lastWrite.current === write;
+      const parseList: typeof config.parseList = (data) => (current() ? config.parseList(data) : { rows: [], categories: [] });
+      const result = await loadResource({ ...config, parseList });
+      if (current()) return result;
+    }
+  }
 
   /** Replaces local state with a fresh read of the store. Shared by the mount
    *  effect and `reload`, so an import's refresh and a Retry click land the
@@ -288,13 +330,13 @@ export function useAdminResource<Row, Item, Editor, Payload>(
   }, []);
 
   async function reload(): Promise<void> {
-    applyLoad(await loadResource(config));
+    applyLoad(await readLists());
   }
 
   async function submitEditor(editor: Editor): Promise<void> {
     setFormPending(true);
     setFormError(null);
-    const result = await postRow(config, config.toPayload(editor));
+    const result = await tracked(postRow(config, config.toPayload(editor)));
     setFormPending(false);
     if (!result.ok) {
       setFormError(result.message);
@@ -356,10 +398,11 @@ export function useAdminResource<Row, Item, Editor, Payload>(
   }
 
   async function remove(id: string): Promise<void> {
+    if (writePending) return;
     setDeletePending(true);
     setDeleteError(null);
     try {
-      const result = await sendJson<{ error?: string }>(config.endpoint, { method: "DELETE", body: { id } }, config.describeError);
+      const result = await tracked(sendJson<{ error?: string }>(config.endpoint, { method: "DELETE", body: { id } }, config.describeError));
       if (!result.ok) {
         setDeleteError(result.message);
         return;
@@ -379,7 +422,7 @@ export function useAdminResource<Row, Item, Editor, Payload>(
 
   async function move(from: number, to: number): Promise<void> {
     const rowPayload = config.rowPayload;
-    if (!rowPayload || from === to || reorderPending) return;
+    if (!rowPayload || from === to || writePending) return;
     const before = rows;
     const after = reorderRows(before, from, to, accessors);
     const changed = changedOrderRows(before, after, accessors);
@@ -389,17 +432,17 @@ export function useAdminResource<Row, Item, Editor, Payload>(
     onWrite?.();
     setReorderPending(true);
     setListError(null);
-    const outcome = await writeBackReorder(config, changed, rowPayload);
+    const outcome = await tracked(writeBackReorder(config, changed, rowPayload));
     if (!outcome.ok) {
       // The store, not `before`, is the source of truth for what landed:
       // rows written before the failure keep their new order there. Show
-      // the store's list when it can be read, the pre-move list when it
-      // cannot, and the reorder's own error either way.
+      // the store's list when it can be read, the pre-move list with those
+      // rows moved when it cannot, and the reorder's own error either way.
       if (outcome.fresh.ok) {
         setRows(outcome.fresh.rows);
         setCategories(outcome.fresh.categories);
       } else {
-        setRows(before);
+        setRows(outcome.written.reduce((list, row) => upsertRow(list, row, accessors), before));
       }
       setListError(outcome.message);
     }
@@ -415,13 +458,13 @@ export function useAdminResource<Row, Item, Editor, Payload>(
     loaded,
     reload,
     nextOrder: nextOrderOf(rows, accessors),
-    editing,
+    editing: atListedOrder(editing, rows, accessors),
     setEditing,
     openEditor,
     pendingEditor,
     confirmDraftSwitch,
     cancelDraftSwitch,
-    formPending,
+    formPending: writePending,
     formError,
     cancelEditor,
     submitEditor,
@@ -431,7 +474,7 @@ export function useAdminResource<Row, Item, Editor, Payload>(
     requestDelete,
     cancelDelete,
     remove,
-    reorderPending,
+    reorderPending: writePending,
     move,
   };
 }

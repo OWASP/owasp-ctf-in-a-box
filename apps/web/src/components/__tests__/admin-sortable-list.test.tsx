@@ -164,11 +164,13 @@ describe("SortableList", () => {
     expect(html).not.toMatch(/<button[^>]*aria-label="Move &quot;Second thing&quot; up"[^>]*disabled=""/);
   });
 
-  it("marks rows draggable, and stops both drag and the move buttons while a reorder is in flight", () => {
+  it("marks rows draggable, and stops drag, the move buttons and Delete while a write is in flight", () => {
     expect(render()).toContain('draggable="true"');
     const busy = render({ reorderPending: true });
     expect(busy).toContain('draggable="false"');
     expect(busy).toMatch(/<button[^>]*aria-label="Move &quot;First thing&quot; down"[^>]*disabled=""/);
+    expect(busy).toMatch(/<button[^>]*disabled=""[^>]*>Delete<\/button>/);
+    expect(render()).not.toMatch(/<button[^>]*disabled=""[^>]*>Delete<\/button>/);
   });
 
   it("hides the grip glyph from assistive tech", () => {

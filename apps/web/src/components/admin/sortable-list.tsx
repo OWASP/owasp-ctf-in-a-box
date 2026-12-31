@@ -94,8 +94,8 @@ export default function SortableList<Row>({
    *  "Checking…" vocabulary the tab header already uses, and `emptyText` is
    *  reserved for a COMPLETED read that returned nothing (issue #331). */
   loading?: boolean;
-  /** True while a reorder's writes are in flight — drag and the move items
-   *  are held until it settles. */
+  /** True while a write to the list is in flight — drag, the move items and
+   *  Delete are held until it settles. */
   reorderPending?: boolean;
   /** Absent: the list cannot be reordered (no drag, no Move items). */
   onMove?: (from: number, to: number) => void;
@@ -221,6 +221,7 @@ export default function SortableList<Row>({
                             )}
                             <button
                               type="button"
+                              disabled={reorderPending}
                               onClick={(e) => {
                                 closeMenu(e);
                                 onDelete(row);

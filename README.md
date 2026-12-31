@@ -24,9 +24,13 @@
 ## What this is
 
 Everything a security event needs, on one machine you control: player
-accounts (username and password, plus GitHub sign-in if you turn it on),
+accounts (username and password, with GitHub as the optional OAuth sign-in
+provider — see [Player accounts](docs/hosting.md#player-accounts) and
+[Sign-in providers](docs/hosting.md#sign-in-providers)),
 teams, a live leaderboard, an organizer admin panel, and the
-scoring behind it. You pick which challenge **modules** run, alone or
+scoring behind it. GitHub is needed only for **Secure Development**, where
+players link their GitHub account so patch pull requests score; Quiz and
+Jeopardy need no GitHub. You pick which challenge **modules** run, alone or
 together on one leaderboard:
 
 - **Secure Development** — contestants fork a deliberately vulnerable app,
@@ -48,8 +52,9 @@ anyone who wants to run an event without becoming a cloud operator.
 
 ## Status
 
-**v1.0, proven at a real event.** The first live event ran on October 7–9,
-2026, on the [AWS module](docs/aws.md) behind Cloudflare:
+**v2.1.0, proven at two live events.** The kit ran October 7–9, 2026, on the
+[AWS module](docs/aws.md) behind Cloudflare, and at BSides Philly on December
+11, 2026 (running v2.0.0). Figures from the October 7–9 event:
 
 | | |
 |---|---|

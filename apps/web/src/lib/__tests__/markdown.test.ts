@@ -85,6 +85,222 @@ describe("parseMarkdown", () => {
     ]);
   });
 
+  it("nests italic inside bold and bold inside italic", () => {
+    expect(parseMarkdown("**bold with *em* inside**")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "strong",
+            children: [
+              { kind: "text", text: "bold with " },
+              { kind: "em", children: [{ kind: "text", text: "em" }] },
+              { kind: "text", text: " inside" },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(parseMarkdown("*em with **bold** inside*")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "em",
+            children: [
+              { kind: "text", text: "em with " },
+              { kind: "strong", children: [{ kind: "text", text: "bold" }] },
+              { kind: "text", text: " inside" },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("splits a *** run shared by a closing italic and a closing bold", () => {
+    expect(parseMarkdown("**bold *italic***")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "strong",
+            children: [
+              { kind: "text", text: "bold " },
+              { kind: "em", children: [{ kind: "text", text: "italic" }] },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("splits a *** run shared by an opening italic and an opening bold", () => {
+    expect(parseMarkdown("***bold** italic*")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "em",
+            children: [
+              { kind: "strong", children: [{ kind: "text", text: "bold" }] },
+              { kind: "text", text: " italic" },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("closes a *** run after more than one italic span inside the bold", () => {
+    expect(parseMarkdown("**bold *one* and *two***")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "strong",
+            children: [
+              { kind: "text", text: "bold " },
+              { kind: "em", children: [{ kind: "text", text: "one" }] },
+              { kind: "text", text: " and " },
+              { kind: "em", children: [{ kind: "text", text: "two" }] },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("opens a *** run before a bold span inside the italic", () => {
+    expect(parseMarkdown("***one** and **two** after*")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "em",
+            children: [
+              { kind: "strong", children: [{ kind: "text", text: "one" }] },
+              { kind: "text", text: " and " },
+              { kind: "strong", children: [{ kind: "text", text: "two" }] },
+              { kind: "text", text: " after" },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  // Code spans and links bind tighter than emphasis: a `*` inside one is
+  // never an emphasis marker, so no match can cut the span in two.
+  it("keeps a code span whole when it holds an asterisk next to a *** run", () => {
+    expect(parseMarkdown("***bold** `x*y`")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "text", text: "*" },
+          { kind: "strong", children: [{ kind: "text", text: "bold" }] },
+          { kind: "text", text: " " },
+          { kind: "code", text: "x*y" },
+        ],
+      },
+    ]);
+  });
+
+  it("leaves the first star of an unclosed *** run outside the bold", () => {
+    expect(parseMarkdown("***bold**")).toEqual([
+      {
+        kind: "paragraph",
+        children: [{ kind: "text", text: "*" }, { kind: "strong", children: [{ kind: "text", text: "bold" }] }],
+      },
+    ]);
+  });
+
+  it("still opens bold on a whole italic span", () => {
+    expect(parseMarkdown("***a* b**")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "strong",
+            children: [{ kind: "em", children: [{ kind: "text", text: "a" }] }, { kind: "text", text: " b" }],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps a link whole when its label holds an asterisk inside a *** run", () => {
+    expect(parseMarkdown("**[a*b](https://example.com)***")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          {
+            kind: "strong",
+            children: [{ kind: "link", href: "https://example.com/", children: [{ kind: "text", text: "a*b" }] }],
+          },
+          { kind: "text", text: "*" },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps a code span whole inside bold and italic", () => {
+    expect(parseMarkdown("**run `a*b` now** and *see `c**d`*")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "strong", children: [{ kind: "text", text: "run " }, { kind: "code", text: "a*b" }, { kind: "text", text: " now" }] },
+          { kind: "text", text: " and " },
+          { kind: "em", children: [{ kind: "text", text: "see " }, { kind: "code", text: "c**d" }] },
+        ],
+      },
+    ]);
+  });
+
+  it("renders a private-use character in the source as itself", () => {
+    expect(parseMarkdown("a \uE000 `b` \uE000")).toEqual([
+      {
+        kind: "paragraph",
+        children: [
+          { kind: "text", text: "a " },
+          { kind: "text", text: "\uE000" },
+          { kind: "text", text: " " },
+          { kind: "code", text: "b" },
+          { kind: "text", text: " " },
+          { kind: "text", text: "\uE000" },
+        ],
+      },
+    ]);
+  });
+
+  it("stays linear on long unclosed runs of italic spans in bold and bold spans in italic", () => {
+    const started = Date.now();
+    parseMarkdown(`**${"a *b* ".repeat(500)}`);
+    parseMarkdown(`***a**${" **b**".repeat(500)}`);
+    parseMarkdown(`**${"*b* ".repeat(900)}*c`);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("stays linear on a long unclosed *** run", () => {
+    const started = Date.now();
+    parseMarkdown(`**${"a ".repeat(1300)}*b${" c".repeat(1300)}`);
+    parseMarkdown(`***${"a ".repeat(1300)}**${" b".repeat(1300)}`);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("keeps a lone asterisk inside bold as text", () => {
+    expect(parseMarkdown("**2 * 3 = 6**")).toEqual([
+      { kind: "paragraph", children: [{ kind: "strong", children: [{ kind: "text", text: "2 * 3 = 6" }] }] },
+    ]);
+  });
+
+  it("stays linear on a long run of unclosed emphasis", () => {
+    const started = Date.now();
+    parseMarkdown(`**${"a *".repeat(1300)}`);
+    parseMarkdown(`*${"a **b** ".repeat(400)}`);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("parses a fenced code block with its language", () => {
     expect(parseMarkdown("```js\nlet x = 1;\n```")).toEqual([
       { kind: "codeblock", lang: "js", text: "let x = 1;" },

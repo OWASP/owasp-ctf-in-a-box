@@ -44,6 +44,18 @@ const RELEASE_HELD_SCRIPT = `redis.call('HDEL', KEYS[1], ARGV[1])
 if redis.call('HLEN', KEYS[1]) == 0 then redis.call('SREM', KEYS[2], ARGV[2]) end
 return 1`;
 
+// KEYS[1] = ctf:activity:log, KEYS[2] = ctf:admin:settings,
+// ARGV[1] = entry JSON, ARGV[2] = epoch ms string, ARGV[3] = cap - 1.
+const LOG_ACTIVITY_SCRIPT = `local ok, raw = pcall(redis.call, 'HGET', KEYS[2], 'resetAt')
+local resetAt = ok and tonumber(raw) or nil
+local at = tonumber(ARGV[2])
+if resetAt and at and at < resetAt then
+  return 0
+end
+redis.call('LPUSH', KEYS[1], ARGV[1])
+redis.call('LTRIM', KEYS[1], 0, tonumber(ARGV[3]))
+return 1`;
+
 // Generic scheduled window: true when `now` is before start / after end.
 // Absent/unparseable bounds are ignored — the registration window's rule;
 // scoring goes through outsideScoringWindow below. Mirrors apps/web
@@ -407,10 +419,13 @@ export function makeRedis(env = process.env, fetchImpl = fetch, log = console.er
     // must never stop a hold or a release.
     async logActivity(row) {
       try {
-        await pipeline([
-          ["LPUSH", ACTIVITY_LOG_KEY, JSON.stringify(row)],
-          ["LTRIM", ACTIVITY_LOG_KEY, 0, ACTIVITY_LOG_MAX - 1],
-        ]);
+        const parsedAt = typeof row?.at === "string" ? Date.parse(row.at) : NaN;
+        const atMs = Number.isFinite(parsedAt) ? String(parsedAt) : "";
+        await evalScript(
+          LOG_ACTIVITY_SCRIPT,
+          [ACTIVITY_LOG_KEY, ADMIN_SETTINGS_KEY],
+          [JSON.stringify(row), atMs, String(ACTIVITY_LOG_MAX - 1)],
+        );
       } catch (err) {
         log(`ctf-sync: activity log write failed: ${err.message}`);
       }

@@ -908,7 +908,11 @@ readable and writable while the stack is running, without a restart:
   flags, answers, or hint text**. An adjustment row names the verb, the
   signed points and the team slug; the organizer's reason stays on the
   Support ledger and the audit line. Wiped by the master reset alongside the
-  other progress keys; distinct from `ctf:admin:audit`, which records what
+  other progress keys; both the app writer (`logActivity`) and sync's
+  `logActivity` fence on `ctf:admin:settings`'s `resetAt` inside a Lua
+  `EVAL` (with `LPUSH`+`LTRIM` in the same script), dropping any in-flight
+  entry whose timestamp precedes `resetAt` while failing open if `resetAt`
+  is absent. Distinct from `ctf:admin:audit`, which records what
   *organizers* changed.
 
 - **`ctf:feed:recent-solves` + `ctf:feed:recent-solves:data` +

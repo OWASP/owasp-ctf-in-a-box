@@ -204,15 +204,19 @@ Components, the score data flow and the security model:
 
 ## Running an event
 
-- **Contestants** create an account on the box (or sign in with a provider
-  you turned on) and form or join a team (a team is required to score), then play whichever modules you enabled.
+- **Contestants** create an account on the box (or sign in with GitHub if
+  turned on) and form or join a team (a team is required to score), then play whichever modules you enabled.
   With Secure Development on, each contestant also links GitHub from their
   profile: a PR scores for the account its author is linked to, and an
   unlinked author's score is held until they link, which must be before
   scoring closes.
 - **Organizers** run everything from `/admin`: the schedule, the freeze,
-  registration, content — and when one contestant gets stuck, they fix that
-  one contestant instead of resetting the event.
+  registration, content, and optional
+  [Discord announcements](docs/operations.md#discord-announcements) (including
+  scheduled Jeopardy releases and scoring close) — and when one contestant
+  gets stuck, they fix that one contestant instead of resetting the event.
+  `/admin` flags a failing Discord webhook and surfaces held Secure
+  Development scores (searchable by GitHub login in **Support**).
 - **Before the doors open**, walk [the security checklist](docs/security-checklist.md).
 - **When it's over**, `./setup/ctf-setup.sh teardown` archives the target
   repos; then uninstall the GitHub App and delete the org's Actions secrets

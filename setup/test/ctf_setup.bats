@@ -1368,6 +1368,34 @@ _stub_prereqs() {
   echo "$output" | grep -qF 'docker compose --profile secdev --profile app up -d --build'
 }
 
+# Compose interpolates the project .env unless it is told otherwise, so an
+# event set up in another file has to be named at the bring-up too: without it
+# the containers start on .env's settings, or not at all when there is none.
+@test "wizard --out brings the containers up on the file it set up" {
+  _stub_prereqs
+  # One <> per argument, so a file name split at its space does not match.
+  printf '#!/bin/sh\n{ printf docker; printf " <%%s>" "$@"; echo; } >> "$BATS_TEST_TMPDIR/docker.calls"\n' > "$BATS_TEST_TMPDIR/stubbin/docker"
+  _env_fixture_no_secdev
+  mv .env "staging one.env"
+  printf 'EVENT_URL=https://staging.example.org\n' >> "staging one.env"
+  # stdin at EOF takes every default, and "bring them up now?" defaults to yes.
+  run env CTF_NO_BROWSER=1 PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" bash "$SCRIPT" wizard --out "staging one.env" < /dev/null
+  [ "$status" -eq 0 ]
+  grep -qxF 'docker <compose> <--env-file> <staging one.env> <--profile> <app> <up> <-d> <--build>' "$BATS_TEST_TMPDIR/docker.calls"
+  # What it prints can be pasted back, so the name is shell-quoted.
+  echo "$output" | grep -qF 'docker compose --env-file staging\ one.env --profile app up -d --build'
+}
+
+@test "wizard on the default .env brings the containers up without --env-file" {
+  _stub_prereqs
+  printf '#!/bin/sh\necho "docker $*" >> "$BATS_TEST_TMPDIR/docker.calls"\n' > "$BATS_TEST_TMPDIR/stubbin/docker"
+  _env_fixture_no_secdev
+  printf 'EVENT_URL=https://ctf.example.org\n' >> .env
+  run env CTF_NO_BROWSER=1 PATH="$BATS_TEST_TMPDIR/stubbin:$PATH" bash "$SCRIPT" wizard < /dev/null
+  [ "$status" -eq 0 ]
+  grep -qxF 'docker compose --profile app up -d --build' "$BATS_TEST_TMPDIR/docker.calls"
+}
+
 @test "a stale SCORE_INGEST=push in .env no longer changes the bring-up" {
   _stub_prereqs
   # Before #377 removed push, step 8 read this value and brought up

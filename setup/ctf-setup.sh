@@ -2789,16 +2789,24 @@ wiz_ui_only_steps() {
 # No build-arg: the app reads GITHUB_ORG and ADMIN_CLAIM_CODE_HASH from the
 # env file at RUN time (config v2) — nothing is baked into the image, so a new
 # claim code is an edit and a container recreate, not a rebuild.
+#
+# Compose interpolates the project .env unless told otherwise, so a file named
+# with --out has to be passed on: without it the containers start on .env's
+# settings, or not at all when there is no .env.
 wiz_bring_up() {
-  local secdev="$1"
+  local out="$1" secdev="$2" env_file=() shown=""
   wiz_step "8/9  Bring the containers up"
   local profiles=(--profile app)
   if [ "$secdev" -eq 1 ]; then
     profiles=(--profile secdev "${profiles[@]}")
   fi
-  echo "  docker compose ${profiles[*]} up -d --build"
+  if [ "$out" != ".env" ]; then
+    env_file=(--env-file "$out")
+    shown="--env-file $(printf '%q' "$out") "
+  fi
+  echo "  docker compose ${shown}${profiles[*]} up -d --build"
   if ask_yn "  Bring the containers up now?" Y; then
-    docker compose "${profiles[@]}" up -d --build
+    docker compose ${env_file[@]+"${env_file[@]}"} "${profiles[@]}" up -d --build
   fi
 }
 
@@ -2885,7 +2893,7 @@ cmd_wizard() {
   wiz_oauth_app "$org" "$secdev"
   wiz_org "$org" "$secdev"
   wiz_ui_only_steps "$org" "$secdev" "$provisioned"
-  wiz_bring_up "$secdev"
+  wiz_bring_up "$out" "$secdev"
   wiz_verify "$secdev"
 
   # Optional, and deliberately NOT a tenth numbered step: the nine above stand

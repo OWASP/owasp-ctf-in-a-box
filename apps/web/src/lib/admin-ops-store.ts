@@ -330,13 +330,15 @@ type ResetScope = {
 
 /** Deletes every `ctf:solves:<target>` field belonging to `player`, matched
  *  on the exact `"<playerId>:"` field prefix. Returns how
- *  many went. Separate from the pipeline below because it has to SCAN first. */
+ *  many went. Each solve is appended to the caller's `solves` as soon as its
+ *  delete is confirmed, so the caller still has them when a later target
+ *  throws. Separate from the pipeline below because it has to SCAN first. */
 async function clearSecureDevSolves(
   player: string,
-): Promise<{ removed: number; solves: { target: string; challengeId: string }[] }> {
+  solves: { target: string; challengeId: string }[],
+): Promise<number> {
   let cursor = "0";
   let removed = 0;
-  const solves: { target: string; challengeId: string }[] = [];
   const prefix = `${player}:`;
   do {
     const [scan] = await upstashPipeline([
@@ -372,7 +374,7 @@ async function clearSecureDevSolves(
       }
     }
   } while (cursor !== "0");
-  return { removed, solves };
+  return removed;
 }
 
 // KEYS: [1]=solves(player) [2]=attempts(player) [3]=points [4]=solved
@@ -485,13 +487,19 @@ const SECURE_DEV_RETURNS_WARNING =
 async function resetProgressOf(player: string, actor: AuditActor): Promise<ResetScope> {
   // Capture team incarnation and classic/quiz solve ids before wiping them so
   // the projector feed can drop revoked solves (and free their dedup keys)
-  // even if a later stage fails after earlier progress is already gone.
+  // even if a later stage fails after earlier progress is already gone. A
+  // failed read throws here, before any progress is deleted: a retry could
+  // not find the ids once their solves are gone.
   const feedSnapshot = await snapshotPlayerFeedContext(player);
-  let secureDevSolves: { target: string; challengeId: string }[] = [];
+  // What the stages below confirmed as deleted: the feed keeps the rest. A
+  // stage that threw counts as not deleted, so a lost reply, or a Classic
+  // script that failed after its DEL, leaves rows of deleted solves behind.
+  const secureDevSolves: { target: string; challengeId: string }[] = [];
+  let classicCleared = false;
+  let quizCleared = false;
   let cleared: ResetScope["cleared"];
   try {
-    const secureDev = await clearSecureDevSolves(player);
-    secureDevSolves = secureDev.solves;
+    const secureDevRemoved = await clearSecureDevSolves(player, secureDevSolves);
 
     // MIND WHAT EACH AGGREGATE IS KEYED BY — they are not alike, and treating
     // them alike is a silent corruption.
@@ -519,27 +527,29 @@ async function resetProgressOf(player: string, actor: AuditActor): Promise<Reset
       solvecount: CLASSIC_SOLVECOUNT_KEY,
       lastAt: CLASSIC_LAST_AT_KEY,
     });
+    classicCleared = true;
 
+    const replies = await upstashPipeline([
+      ["DEL", quizAnswersKey(player)],
+      ["DEL", quizAttemptsKey(player)],
+      ["HDEL", QUIZ_POINTS_KEY, player],
+      ["HDEL", QUIZ_ANSWERED_KEY, player],
+      ["DEL", userHintsKey(player)],
+      ["DEL", userHintTimesKey(player)],
+      ["DEL", userHintCostsKey(player)],
+      ["HDEL", HINTS_SPENT_KEY, player],
+      // Last, so the counts below keep their positions.
+      ["HDEL", QUIZ_LAST_AT_KEY, player],
+      // When this player first opened each challenge: it only times
+      // their solves, so it goes with them. After the counted replies.
+      ["DEL", classicOpenedKey(player)],
+    ]);
+    // Before the check below: the commands run independently, so the answers
+    // can be gone when a later command failed.
+    quizCleared = !replies[0].error;
     // Checked before anything is counted or audited: a failed DEL/HDEL left
     // that progress in place, so the reset must not report it cleared.
-    const replies = assertPipelineOk(
-      await upstashPipeline([
-        ["DEL", quizAnswersKey(player)],
-        ["DEL", quizAttemptsKey(player)],
-        ["HDEL", QUIZ_POINTS_KEY, player],
-        ["HDEL", QUIZ_ANSWERED_KEY, player],
-        ["DEL", userHintsKey(player)],
-        ["DEL", userHintTimesKey(player)],
-        ["DEL", userHintCostsKey(player)],
-        ["HDEL", HINTS_SPENT_KEY, player],
-        // Last, so the counts below keep their positions.
-        ["HDEL", QUIZ_LAST_AT_KEY, player],
-        // When this player first opened each challenge: it only times
-        // their solves, so it goes with them. After the counted replies.
-        ["DEL", classicOpenedKey(player)],
-      ]),
-      "reset progress",
-    );
+    assertPipelineOk(replies, "reset progress");
     const n = (i: number) => Number(replies[i]?.result) || 0;
 
     cleared = {
@@ -551,10 +561,17 @@ async function resetProgressOf(player: string, actor: AuditActor): Promise<Reset
       classicAggregates: classicReset.aggregatesRemoved,
       classicSolveCountsDecremented: classicReset.solveCountsDecremented,
       hints: n(4) + n(5) + n(6) + n(7),
-      secureDevSolves: secureDev.removed,
+      secureDevSolves: secureDevRemoved,
     };
   } finally {
-    await clearPlayerRecentSolves(feedSnapshot, secureDevSolves);
+    await clearPlayerRecentSolves(
+      feedSnapshot && {
+        ...feedSnapshot,
+        classicIds: classicCleared ? feedSnapshot.classicIds : [],
+        quizIds: quizCleared ? feedSnapshot.quizIds : [],
+      },
+      secureDevSolves,
+    );
   }
 
   await audit("ops:user-reset", actor, { player, cleared });

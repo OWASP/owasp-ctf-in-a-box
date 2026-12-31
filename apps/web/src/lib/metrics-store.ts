@@ -365,11 +365,17 @@ export async function computeEventMetrics(): Promise<EventMetrics> {
   // rows produces the same figure for EVERY module from one source. Reading
   // both would invite the two to disagree and leave no way to tell which was
   // right.
-  const [quizPointsRes, classicPointsRes, hintsSpentRes] = await upstashPipeline([
-    ["HGETALL", QUIZ_POINTS_KEY],
-    ["HGETALL", CLASSIC_POINTS_KEY],
-    ["HGETALL", HINTS_SPENT_KEY],
-  ]);
+  // A per-command error resolves as { error } rather than throwing; leaving it
+  // unchecked turns a Redis failure into silent zeroes on the Insights panel
+  // alongside real per-player data from the reads below.
+  const [quizPointsRes, classicPointsRes, hintsSpentRes] = assertPipelineOk(
+    await upstashPipeline([
+      ["HGETALL", QUIZ_POINTS_KEY],
+      ["HGETALL", CLASSIC_POINTS_KEY],
+      ["HGETALL", HINTS_SPENT_KEY],
+    ]),
+    "metrics aggregates",
+  );
 
   const quizPoints = new Map(hashEntries(quizPointsRes.result).map(([k, v]) => [k.toLowerCase(), Number(v) || 0]));
   const classicPoints = new Map(

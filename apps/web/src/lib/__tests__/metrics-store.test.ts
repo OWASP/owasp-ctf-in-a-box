@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  upstashPipeline: vi.fn<(commands: (string | number)[][]) => Promise<{ result?: unknown }[]>>(),
+  upstashPipeline: vi.fn<(commands: (string | number)[][]) => Promise<{ result?: unknown; error?: string }[]>>(),
   listTeams: vi.fn<() => Promise<{ slug: string; name: string; members: string[] }[]>>(),
   // Secure Development points come from the leaderboard SOURCE, not from a
   // Redis hash this store reads itself (issue #432): `ctf:solves:*` carries
@@ -1189,5 +1189,26 @@ describe("ever on a team counts a leaver who scored nothing", () => {
     );
     const m = await computeEventMetrics();
     expect(m.funnel).toMatchObject({ onATeam: 1, everOnATeam: 2 });
+  });
+});
+
+// A per-command error on the initial aggregate pipeline resolves as { error }
+// instead of throwing; unchecked, it silently zeroes module and hint totals
+// while per-player reads below still report real solves and hint spend.
+describe("aggregate pipeline errors", () => {
+  it.each([
+    ["ctf:quiz:points", 0],
+    ["ctf:classic:points", 1],
+    ["ctf:hints:spent", 2],
+  ] as const)("throws when HGETALL %s fails with a Redis error reply", async (_key, index) => {
+    mocks.getLeaderboardSourceMode.mockResolvedValue("empty");
+    const replies: { result?: unknown; error?: string }[] = [
+      { result: [] },
+      { result: [] },
+      { result: [] },
+    ];
+    replies[index] = { error: "WRONGTYPE Operation against a key holding the wrong kind of value" };
+    mocks.upstashPipeline.mockResolvedValueOnce(replies);
+    await expect(computeEventMetrics()).rejects.toThrow(/metrics aggregates.*WRONGTYPE/);
   });
 });

@@ -60,6 +60,16 @@ ENV
     # this suite, and read as a pass.
     [ -s "$RENDERED" ]
   }
+  # The `command:` and `entrypoint:` blocks of every service, on one line.
+  # Compose may fold a long scalar across lines, and where it folds depends on
+  # its version. YAML rejoins a fold with a single space, so collapsing each
+  # newline and its indentation to one space gives the same text at any width.
+  # Only these blocks: joined whole, the file would put every environment value
+  # on the same line as the commands.
+  rendered_commands() {
+    awk '/^ ? ? ? ?[^ ]/ { f = /^    (command|entrypoint):/ } f' "$RENDERED" \
+      | tr '\n' ' ' | tr -s ' '
+  }
   # The render shells out to `docker compose`. Skipping is honest when docker
   # is absent (a laptop without it running the rest of the suite). CI sets
   # FLY_BATS_REQUIRE_DOCKER=1, which turns that skip into a failure: a render
@@ -422,7 +432,10 @@ ENV
   # a container's command is visible to `docker inspect`, to `ps` inside the
   # stack, and in every machine-config dump Fly produces. It travels as an
   # environment variable and is expanded by the container's own shell.
-  [ -z "$(grep -F 'requirepass' "$RENDERED" | grep -F 'FIXTUREREDISPASS')" ]
+  commands="$(rendered_commands)"
+  # An empty extraction would pass the leak check below without reading argv.
+  grep -qF 'requirepass' <<<"$commands"
+  [ -z "$(grep -F 'FIXTUREREDISPASS' <<<"$commands")" ]
 }
 
 @test "render: a URL with userinfo has its host rewritten too" {
@@ -452,7 +465,7 @@ ENV
   render
   # The counterpart to the two tests above: stripping and unescaping must not
   # have removed the expansion itself.
-  grep -qF 'requirepass "$REDIS_PASSWORD"' "$RENDERED"
+  rendered_commands | grep -F 'requirepass "$REDIS_PASSWORD"'
 }
 
 @test "render: redis hands its data dir to the redis user before dropping privileges" {
@@ -468,7 +481,7 @@ ENV
   # this pins that it survives the render (the `$$` unescape included).
   # Drop the chown from docker-compose.yml and this fails; it cannot pass on
   # a file that was never written, because render() asserts the file exists.
-  grep -qF 'mkdir -p "$REDIS_DIR" && chown redis "$REDIS_DIR" && exec docker-entrypoint.sh redis-server' "$RENDERED"
+  rendered_commands | grep -F 'mkdir -p "$REDIS_DIR" && chown redis "$REDIS_DIR" && exec docker-entrypoint.sh redis-server'
 }
 
 @test "render: every service resolves to loopback, not a service name" {

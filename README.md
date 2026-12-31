@@ -28,9 +28,11 @@ accounts (username and password, with GitHub as the optional OAuth sign-in
 provider — see [Player accounts](docs/hosting.md#player-accounts) and
 [Sign-in providers](docs/hosting.md#sign-in-providers)),
 teams, a live leaderboard, an organizer admin panel, and the
-scoring behind it. GitHub is needed only for **Secure Development**, where
-players link their GitHub account so patch pull requests score; Quiz and
-Jeopardy need no GitHub. You pick which challenge **modules** run, alone or
+scoring behind it. For players, GitHub is needed only in **Secure Development**,
+where they link their GitHub account so patch pull requests score; Quiz and
+Jeopardy players need no GitHub (the setup wizard still requires an
+organizer signed into the `gh` CLI for every event). You pick which challenge
+**modules** run, alone or
 together on one leaderboard:
 
 - **Secure Development** — contestants fork a deliberately vulnerable app,

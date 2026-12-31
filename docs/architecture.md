@@ -52,7 +52,7 @@ Everything runs as one `docker-compose.yml` stack (see
 Two independent things happen in parallel: contestants browsing the app, and
 scores flowing in from GitHub.
 
-<img src="assets/diagrams/system-overview.svg" alt="One docker-compose box at runtime. The contestant browser reaches caddy over HTTPS; caddy proxies to the app; the app reads accounts, teams, links and hints from srh (keyed by player id) and the leaderboard from scorer, and sends optional Discord webhook announcements directly from the app. Scorer is the one writer for secure-development score state, landing it in redis via srh. Secure-development scores arrive exclusively by sync polling GitHub and posting to scorer directly with zero inbound scoring surface; unlinked authors are held until linked before close. Quiz and Jeopardy score entirely app-side and never touch scorer.">
+<img src="assets/diagrams/system-overview.svg" alt="One docker-compose box at runtime. The contestant browser reaches caddy over HTTPS; caddy proxies to the app; the app reads accounts, teams, links and hints from srh — accounts and hints keyed by player id, teams by team slug, and links by GitHub login — and the leaderboard from scorer, and sends optional Discord webhook announcements directly from the app. Scorer is the one writer for secure-development score state, landing it in redis via srh. Secure-development scores arrive exclusively by sync polling GitHub and posting to scorer directly with zero inbound scoring surface; unlinked authors are held until linked before close. Quiz and Jeopardy score entirely app-side and never touch scorer.">
 
 The plain-text shape, for anything that can't render the animation above:
 

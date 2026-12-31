@@ -37,7 +37,7 @@ const settings: AdminSettings = {
   enabledModuleIds: null,
   eventIdentity: {},
   secureDevTargets: null,
-  sponsorLogoSize: null,
+  sponsorLogoSize: null, displayTheme: "dark",
 };
 
 const modules: readonly ResolvedModule[] = [{ id: "quiz", title: "Quiz", blurb: "b", targets: [] } as never];

@@ -10,7 +10,16 @@
 import { useEffect, useState } from "react";
 import { clockText } from "@/lib/display-clock";
 
-export default function DisplayClock({ startsAt, endsAt }: { startsAt: string | null; endsAt: string | null }) {
+export default function DisplayClock({
+  startsAt,
+  endsAt,
+  textClass = "text-white",
+}: {
+  startsAt: string | null;
+  endsAt: string | null;
+  /** The text colour class; white on the dark board, near-black on the light one (#665). */
+  textClass?: string;
+}) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -22,7 +31,7 @@ export default function DisplayClock({ startsAt, endsAt }: { startsAt: string | 
   // suppressHydrationWarning does not cover — it only forgives text.
   const text = clockText(now, startsAt, endsAt);
   return (
-    <span suppressHydrationWarning className="font-mono text-[2vh] tabular-nums tracking-widest text-white">
+    <span suppressHydrationWarning className={`font-mono text-[2vh] tabular-nums tracking-widest ${textClass}`}>
       {text}
     </span>
   );

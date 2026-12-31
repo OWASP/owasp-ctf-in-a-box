@@ -151,7 +151,7 @@ const settings: AdminSettings = {
   enabledModuleIds: null,
   eventIdentity: {},
   secureDevTargets: null,
-  sponsorLogoSize: null,
+  sponsorLogoSize: null, displayTheme: "dark",
 };
 
 describe("AdminControls tab shell", () => {

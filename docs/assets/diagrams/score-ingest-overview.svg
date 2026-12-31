@@ -1,6 +1,6 @@
 <svg viewBox="0 0 880 448" xmlns="http://www.w3.org/2000/svg" width="100%" role="img" aria-labelledby="ttl desc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">
   <title id="ttl">Score ingest: one transport, one audited writer</title>
-  <desc id="desc">A contestant answers quiz and Jeopardy challenges in the app, and opens a patch PR against a fork in the event org. The fork's Action runs the rubric and posts a score comment on the PR. Sync pulls that comment about every 30 seconds, needing no inbound network surface: polling is the one score transport, the push branch that once let the Action POST straight to the scorer having been removed in v0.6 per issue 377. The score enters through one audited writer, the scorer's bearer-authed POST /score, which validates and writes monotonically into redis, and the app renders the live leaderboard from it.</desc>
+  <desc id="desc">A contestant answers quiz and Jeopardy challenges in the app, and opens a patch PR against a fork in the event org. The fork's Action runs the rubric and posts a score comment on the PR. Sync polls that comment about every 30 seconds with zero inbound network surface, resolves the author's GitHub login to a player id (holding the score until they link before close), and sends the score through one audited writer, the scorer's bearer-authed POST /score, which validates and writes monotonically into redis. The app renders the live leaderboard from it.</desc>
   <style>
     :root {
       --bg: #ffffff; --surface: #f6f8fa; --surface-2: #eaeef2; --border: #d0d7de;
@@ -90,7 +90,7 @@
 
   <line class="dgm-flow" x1="556" y1="208" x2="468" y2="208" stroke="var(--text-muted)" marker-end="url(#ar)"/>
 
-  <text x="30" y="396" font-size="10" fill="var(--text-muted)">poll &#8212; zero inbound network surface; works behind NAT and venue wifi</text>
-  <text x="30" y="412" font-size="10" fill="var(--text-muted)">push &#8212; removed in v0.6 (#377): it needed a public URL and an inbound /score route, and was never proven end to end</text>
-  <text x="30" y="428" font-size="10" fill="var(--text-muted)">the score enters through one audited writer: scorer's bearer-authed POST /score, written monotonically</text>
+  <text x="30" y="396" font-size="10" fill="var(--text-muted)">poll-only ingest &#8212; zero inbound network surface; works behind NAT and venue wifi</text>
+  <text x="30" y="412" font-size="10" fill="var(--text-muted)">sync maps GitHub login &#8594; player id (ctf:link:github:&lt;login&gt;); unlinked scores wait in ctf:sd:held:* until link before close</text>
+  <text x="30" y="428" font-size="10" fill="var(--text-muted)">one audited writer: scorer's bearer-authed POST /score, written monotonically</text>
 </svg>

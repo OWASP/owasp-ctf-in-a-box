@@ -1,6 +1,6 @@
 <svg viewBox="0 0 880 512" xmlns="http://www.w3.org/2000/svg" width="100%" role="img" aria-labelledby="ttl desc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">
   <title id="ttl">System overview</title>
-  <desc id="desc">One docker-compose box at runtime. The contestant browser reaches caddy over HTTPS; caddy proxies to the app; the app reads teams and hints from srh and the leaderboard from scorer; scorer is the one writer for secure-development score state, landing it in redis via srh; secure-development scores arrive one way, by sync polling GitHub and posting to scorer directly, the push tile where a scoring Action posted to /score having been removed in v0.6 per issue 377. Quiz and Jeopardy score entirely app-side and never touch scorer.</desc>
+  <desc id="desc">One docker-compose box at runtime. The contestant browser reaches caddy over HTTPS; caddy proxies to the app; the app reads accounts, teams, links and hints from srh — accounts and hints keyed by player id, teams by team slug, and links by GitHub login — and the leaderboard from scorer, and sends optional Discord webhook announcements directly from the app. Scorer is the one writer for secure-development score state, landing it in redis via srh. Secure-development scores arrive exclusively by sync polling GitHub and posting to scorer directly with zero inbound scoring surface; unlinked authors are held until linked before close. Quiz and Jeopardy score entirely app-side and never touch scorer.</desc>
   <style>
     :root {
       --bg: #ffffff; --surface: #f6f8fa; --surface-2: #eaeef2; --border: #d0d7de;
@@ -67,7 +67,7 @@
   <text x="440" y="244" text-anchor="middle" font-size="10" fill="var(--text-muted)">apps/web &#183; Next.js UI</text>
 
   <path class="dgm-flow" d="M352 258 C 306 284 296 300 274 314" fill="none" stroke="var(--text-muted)" marker-end="url(#ar)"/>
-  <text x="316" y="292" text-anchor="end" font-size="10" fill="var(--text-muted)">teams &#183; hints</text>
+  <text x="316" y="292" text-anchor="end" font-size="10" fill="var(--text-muted)">player id &#183; teams &#183; hints</text>
 
   <path class="dgm-flow" d="M528 258 C 574 284 584 300 606 314" fill="none" stroke="var(--text-muted)" marker-end="url(#ar)"/>
   <text x="566" y="292" font-size="10" fill="var(--text-muted)">leaderboard</text>
@@ -88,10 +88,16 @@
   <rect x="64" y="398" width="206" height="48" rx="8" fill="var(--surface)" stroke="var(--border)"/>
   <text x="167" y="427" text-anchor="middle" font-size="13" fill="var(--text-bright)">redis</text>
 
-  <text x="596" y="412" font-size="10" fill="var(--text-muted)" letter-spacing="1">SCORING INGEST</text>
+  <path class="dgm-flow" d="M544 229 L620 229" fill="none" stroke="var(--accent-4)" marker-end="url(#ar)"/>
+  <rect x="626" y="202" width="190" height="54" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="721" y="226" text-anchor="middle" font-size="12" fill="var(--text-bright)">Discord webhook</text>
+  <text x="721" y="244" text-anchor="middle" font-size="10" fill="var(--text-muted)">optional announcements</text>
+
+  <text x="596" y="412" font-size="10" fill="var(--text-muted)" letter-spacing="1">POLL-ONLY INGEST</text>
   <rect x="596" y="418" width="234" height="82" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="4 4"/>
-  <rect class="dgm-gate" x="610" y="449" width="206" height="28" rx="6" fill="var(--surface)" stroke="var(--border)"/>
-  <text x="713" y="468" text-anchor="middle" font-size="10" fill="var(--text)">poll: sync &#8594; /score</text>
+  <rect class="dgm-gate" x="610" y="438" width="206" height="28" rx="6" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="713" y="457" text-anchor="middle" font-size="10" fill="var(--text)">sync &#8594; POST /score</text>
+  <text x="713" y="484" text-anchor="middle" font-size="10" fill="var(--text-muted)">no inbound scoring route</text>
 
   <path class="dgm-ants" d="M713 416 L713 364" fill="none" stroke="var(--accent)" marker-end="url(#arR)"/>
 

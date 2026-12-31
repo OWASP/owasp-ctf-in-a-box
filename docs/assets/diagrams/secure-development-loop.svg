@@ -1,0 +1,121 @@
+<svg viewBox="0 0 880 460" xmlns="http://www.w3.org/2000/svg" width="100%" role="img" aria-labelledby="ttl desc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">
+  <title id="ttl">Secure Development patch-to-points loop</title>
+  <desc id="desc">A contestant forks a target repository from the event org, patches a vulnerability and opens a pull request. An active org Actions policy allows pull_request_target for .github/workflows/ctf-score.yml, which runs the rubric outside the PR checkout and posts a bot-authored score comment. Sync polls comments about every 30 seconds and resolves the author's GitHub login via ctf:link:github to a player id. Linked authors score immediately through scorer POST /score onto the leaderboard; unlinked authors have their score held in ctf:sd:held:* until they link GitHub before scoring closes, when sync releases it.</desc>
+  <style>
+    :root {
+      --bg: #ffffff; --surface: #f6f8fa; --surface-2: #eaeef2; --border: #d0d7de;
+      --text-bright: #1f2328; --text: #424a53; --text-muted: #656d76;
+      --accent: #0f7a5a; --accent-2: #0757ba; --accent-3: #8a4b00; --accent-4: #5b32b0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117; --surface: #161b22; --surface-2: #21262d; --border: #30363d;
+        --text-bright: #f0f6fc; --text: #c9d1d9; --text-muted: #8b949e;
+        --accent: #56d4a4; --accent-2: #58a6ff; --accent-3: #ffa657; --accent-4: #d2a8ff;
+      }
+    }
+    .dgm-flow { stroke-dasharray: 5 5; animation: dgm-flowdash 1.1s linear infinite; }
+    .dgm-ants { stroke-dasharray: 5 5; animation: dgm-antsdash 2.2s linear infinite; }
+    .dgm-gate { animation: dgm-lit 4s ease-in-out infinite; }
+    .dgm-g2 { animation-delay: .4s; }
+    .dgm-g3 { animation-delay: .8s; }
+    .dgm-g4 { animation-delay: 1.2s; }
+    @keyframes dgm-flowdash { to { stroke-dashoffset: -20; } }
+    @keyframes dgm-antsdash { to { stroke-dashoffset: -20; } }
+    @keyframes dgm-lit {
+      0%, 100% { stroke: var(--border); }
+      10%, 22% { stroke: var(--accent); }
+      40% { stroke: var(--border); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .dgm-flow, .dgm-ants, .dgm-gate { animation: none; }
+    }
+  </style>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--text-muted)"/>
+    </marker>
+    <marker id="arR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--accent)"/>
+    </marker>
+    <marker id="arB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--accent-2)"/>
+    </marker>
+    <marker id="arO" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--accent-3)"/>
+    </marker>
+  </defs>
+
+  <rect width="880" height="460" rx="10" fill="var(--bg)"/>
+  <rect x="0.5" y="0.5" width="879" height="459" rx="10" fill="none" stroke="var(--border)"/>
+
+  <text x="440" y="24" text-anchor="middle" font-size="10" fill="var(--text-muted)" letter-spacing="1">SECURE DEVELOPMENT &#183; PATCH TO POINTS</text>
+
+  <!-- Row 1: Fork -> Patch -> PR -> Action runs rubric -->
+  <rect x="36" y="48" width="152" height="56" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="112" y="72" text-anchor="middle" font-size="13" fill="var(--text-bright)">1. fork</text>
+  <text x="112" y="90" text-anchor="middle" font-size="10" fill="var(--text-muted)">target in event org</text>
+
+  <line class="dgm-flow" x1="190" y1="76" x2="226" y2="76" stroke="var(--text-muted)" marker-end="url(#ar)"/>
+
+  <rect x="232" y="48" width="152" height="56" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="308" y="72" text-anchor="middle" font-size="13" fill="var(--text-bright)">2. patch</text>
+  <text x="308" y="90" text-anchor="middle" font-size="10" fill="var(--text-muted)">fix the flaw locally</text>
+
+  <line class="dgm-flow" x1="386" y1="76" x2="422" y2="76" stroke="var(--text-muted)" marker-end="url(#ar)"/>
+
+  <rect x="428" y="48" width="152" height="56" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="504" y="72" text-anchor="middle" font-size="13" fill="var(--text-bright)">3. open PR</text>
+  <text x="504" y="90" text-anchor="middle" font-size="10" fill="var(--text-muted)">against ctf branch</text>
+
+  <line class="dgm-ants" x1="582" y1="76" x2="618" y2="76" stroke="var(--accent-2)" marker-end="url(#arB)"/>
+
+  <rect class="dgm-gate" x="624" y="48" width="220" height="56" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="734" y="72" text-anchor="middle" font-size="13" fill="var(--text-bright)">4. Action runs rubric</text>
+  <text x="734" y="90" text-anchor="middle" font-size="10" fill="var(--text-muted)">pull_request_target &#183; base repo</text>
+
+  <!-- Org Actions policy note box -->
+  <rect x="596" y="120" width="248" height="46" rx="6" fill="var(--surface-2)" stroke="var(--border)" stroke-dasharray="4 3"/>
+  <text x="720" y="139" text-anchor="middle" font-size="10" fill="var(--text-bright)">org Actions policy required</text>
+  <text x="720" y="155" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">allow pull_request_target: ctf-score.yml</text>
+  <line x1="734" y1="106" x2="734" y2="118" stroke="var(--border)" stroke-dasharray="3 2"/>
+
+  <!-- Score comment -> Sync polls -> Decision -->
+  <line class="dgm-ants" x1="734" y1="168" x2="734" y2="198" stroke="var(--accent-2)" marker-end="url(#arB)"/>
+
+  <rect class="dgm-gate dgm-g2" x="624" y="204" width="220" height="56" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="734" y="228" text-anchor="middle" font-size="13" fill="var(--text-bright)">5. score comment</text>
+  <text x="734" y="246" text-anchor="middle" font-size="10" fill="var(--text-muted)">bot marker from judge output</text>
+
+  <line class="dgm-ants" x1="620" y1="232" x2="544" y2="232" stroke="var(--accent-2)" marker-end="url(#arB)"/>
+  <text x="582" y="222" text-anchor="middle" font-size="10" fill="var(--accent-2)">poll ~30 s</text>
+
+  <rect class="dgm-gate dgm-g3" x="328" y="204" width="210" height="56" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="433" y="228" text-anchor="middle" font-size="13" fill="var(--text-bright)">6. sync resolves login</text>
+  <text x="433" y="246" text-anchor="middle" font-size="10" fill="var(--text-muted)">ctf:link:github:&lt;login&gt; &#8594; id</text>
+
+  <!-- Linked path -> Leaderboard -->
+  <line class="dgm-ants" x1="324" y1="232" x2="254" y2="232" stroke="var(--accent)" marker-end="url(#arR)"/>
+  <text x="289" y="222" text-anchor="middle" font-size="10" fill="var(--accent)">linked</text>
+
+  <rect class="dgm-gate dgm-g4" x="36" y="204" width="212" height="56" rx="8" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="142" y="228" text-anchor="middle" font-size="13" fill="var(--text-bright)">7. leaderboard points</text>
+  <text x="142" y="246" text-anchor="middle" font-size="10" fill="var(--text-muted)">scorer POST /score &#8594; redis</text>
+
+  <!-- Unlinked / held-score branch -->
+  <path class="dgm-flow" d="M433 262 L433 320" fill="none" stroke="var(--accent-3)" marker-end="url(#arO)"/>
+  <text x="445" y="295" font-size="10" fill="var(--accent-3)">not linked yet (or after close)</text>
+
+  <rect x="308" y="326" width="250" height="60" rx="8" fill="var(--surface)" stroke="var(--accent-3)"/>
+  <text x="433" y="350" text-anchor="middle" font-size="13" fill="var(--text-bright)">held in ctf:sd:held:*</text>
+  <text x="433" y="368" text-anchor="middle" font-size="10" fill="var(--text-muted)">waits until player links GitHub</text>
+  <text x="433" y="381" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">must link before scoring closes</text>
+
+  <!-- Release arrow back to leaderboard -->
+  <path class="dgm-ants" d="M304 356 C 185 356 142 328 142 266" fill="none" stroke="var(--accent)" marker-end="url(#arR)"/>
+  <text x="200" y="374" text-anchor="middle" font-size="10" fill="var(--accent)">release pass on next tick</text>
+
+  <!-- Footer invariants -->
+  <text x="36" y="424" font-size="10" fill="var(--text-muted)">zero inbound surface: sync polls GitHub outbound, never exposing /score to the internet</text>
+  <text x="36" y="440" font-size="10" fill="var(--text-muted)">accounts and solves key on player id (UUID), never GitHub login; scores are monotonic</text>
+</svg>

@@ -1,6 +1,6 @@
 <svg viewBox="0 0 880 512" xmlns="http://www.w3.org/2000/svg" width="100%" role="img" aria-labelledby="ttl desc" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">
   <title id="ttl">Data flow for a score</title>
-  <desc id="desc">A contestant opens a PR; a pull_request_target Action judges the patch in the base repo; it posts a PR comment carrying the score marker, the one score transport since push ingest was removed in v0.6 per issue 377; sync's tick then filters comments by author, parses and validates, then POSTs to /score itself; scorer is the one writer, landing the score in redis via srh monotonically; the app then reads GET /leaderboard and composes the overlay pipeline (module-contributions, then team-standings, then hint-penalties, then score adjustments last) before rendering. The score marker is trust-authoritative and only ever comes from the judge's own output, never from the PR checkout.</desc>
+  <desc id="desc">A contestant opens a PR; a pull_request_target Action judges the patch in the base repo and posts a PR comment carrying the score marker. Sync polls those comments about every 30 seconds, filters by author, parses and validates, resolves the GitHub login to a player id via ctf:link:github (holding unlinked scores in ctf:sd:held:* until linked before close), and POSTs to /score itself. Scorer is the one writer, landing the score in redis via srh monotonically. The app reads GET /leaderboard and composes the overlay pipeline (module-contributions, then team-standings, then hint-penalties, then score adjustments last) before rendering. The score marker is trust-authoritative and only ever comes from the judge's own output, never from the PR checkout.</desc>
   <style>
     :root {
       --bg: #ffffff; --surface: #f6f8fa; --surface-2: #eaeef2; --border: #d0d7de;
@@ -75,7 +75,7 @@
 
   <rect class="dgm-gate dgm-g2" x="610" y="236" width="200" height="54" rx="8" fill="var(--surface)" stroke="var(--border)"/>
   <text x="710" y="260" text-anchor="middle" font-size="13" fill="var(--text-bright)">sync</text>
-  <text x="710" y="278" text-anchor="middle" font-size="10" fill="var(--text-muted)">author &#8594; parse &#8594; validate</text>
+  <text x="710" y="278" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">login &#8594; id &#183; hold if unlinked</text>
 
   <line class="dgm-ants" x1="606" y1="263" x2="548" y2="263" stroke="var(--accent-2)" marker-end="url(#arB)"/>
 

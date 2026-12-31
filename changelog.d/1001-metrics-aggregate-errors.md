@@ -1,0 +1,1 @@
+- **Fixed: Insights reports an error instead of zeroed module and hint totals when a Redis aggregate read fails (#1001).** A per-command error from `ctf:quiz:points`, `ctf:classic:points`, or `ctf:hints:spent` returns `503 unavailable` from `/api/admin/metrics` instead of showing `0` scorers or `0` hint spend beside live per-player figures.

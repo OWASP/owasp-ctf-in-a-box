@@ -3,7 +3,7 @@ import { adminErrorLabel, writeAdminAudit } from "@/lib/admin-store";
 import { AttachmentFilesError, importClassicBundle, type ClassicImportSummary } from "@/lib/attachment-files-store";
 import { AttachmentError } from "@/lib/attachments-store";
 import { parseBundle } from "@/lib/classic-io";
-import { ClassicValidationError } from "@/lib/classic-store";
+import { ClassicImportConflictError, ClassicValidationError } from "@/lib/classic-store";
 import type { AuditActor } from "@/lib/admin-audit-keys";
 
 /**
@@ -28,6 +28,9 @@ export async function importBundleResponse(text: string, actor: AuditActor): Pro
   try {
     summary = await importClassicBundle(parsed.bundle);
   } catch (err) {
+    if (err instanceof ClassicImportConflictError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
     if (err instanceof ClassicValidationError) {
       return NextResponse.json({ error: err.message, field: err.field }, { status: 400 });
     }

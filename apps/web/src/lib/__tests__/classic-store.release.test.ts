@@ -97,13 +97,24 @@ describe("reading and re-writing it", () => {
   });
 
   it("an import writes the schedule with its mirror", async () => {
-    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [] }, { result: null }]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }, { result: null }]);
+    mocks.upstashEval.mockResolvedValueOnce(["ok", "1", "0"]);
+
     await importBundle({
       version: 4,
       categories: ["Web"],
       challenges: [{ id: "s", title: "S", category: "Web", description: "", points: 1, order: 0, flag: "f", releaseAt: FUTURE }],
     });
-    expect(storedRecord("s")).toMatchObject({ enabled: false, releaseAt: FUTURE, releaseAtMs: Date.parse(FUTURE) });
+
+    const evalArgs = mocks.upstashEval.mock.calls.at(-1)?.[2] as string[];
+    const payload = JSON.parse(evalArgs[5]);
+    const imported = payload.challenges.find((c: { id: string }) => c.id === "s");
+
+    expect(JSON.parse(imported.record)).toMatchObject({
+      enabled: false,
+      releaseAt: FUTURE,
+      releaseAtMs: Date.parse(FUTURE),
+    });
   });
 
   it("exports the release time at version 4", async () => {

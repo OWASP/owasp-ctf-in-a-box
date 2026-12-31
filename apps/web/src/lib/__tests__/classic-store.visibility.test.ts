@@ -114,7 +114,9 @@ describe("writing it", () => {
   });
 
   it("an import writes enabled:false from the bundle and nothing for a live row", async () => {
-    mocks.upstashPipeline.mockResolvedValueOnce([{ result: [] }, { result: null }]);
+    mocks.upstashPipeline.mockResolvedValueOnce([{ result: null }, { result: null }]);
+    mocks.upstashEval.mockResolvedValueOnce(["ok", "2", "0"]);
+
     await importBundle({
       version: 4,
       categories: ["Web"],
@@ -123,8 +125,14 @@ describe("writing it", () => {
         { id: "on", title: "On", category: "Web", description: "", points: 1, order: 1, flag: "f" },
       ],
     });
-    expect(storedRecord("off").enabled).toBe(false);
-    expect("enabled" in storedRecord("on")).toBe(false);
+
+    const evalArgs = mocks.upstashEval.mock.calls.at(-1)?.[2] as string[];
+    const payload = JSON.parse(evalArgs[5]);
+    const off = payload.challenges.find((c: { id: string }) => c.id === "off");
+    const on = payload.challenges.find((c: { id: string }) => c.id === "on");
+
+    expect(JSON.parse(off.record).enabled).toBe(false);
+    expect("enabled" in JSON.parse(on.record)).toBe(false);
   });
 });
 

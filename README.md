@@ -106,7 +106,11 @@ the event box about 2 GB of memory; without it, scorer and sync do not run.
 </p>
 
 **In a cloud instead?** [docs/aws.md](docs/aws.md) (Terraform: ECS Fargate,
-ElastiCache and an ALB) or [docs/fly.md](docs/fly.md) (one Fly machine).
+ElastiCache and an ALB; sizing options including `scorer_desired_count` in the
+[AWS module README](https://github.com/OWASP/owasp-ctf-in-a-box/blob/main/deploy/aws-terraform/README.md))
+or [docs/fly.md](docs/fly.md) (one Fly machine). Both deploy scripts warn on a
+stale scorer image — see [AWS deploy](docs/aws.md#deploy) and
+[Fly image builds](docs/fly.md#1-images-are-built-here-not-by-fly).
 Fly runs the whole stack, scorer included, so it needs a scorer image
 (`SCORE_IMAGE`) and suits an event that runs Secure Development; a
 Quiz/Jeopardy-only event uses Compose or AWS. Every step in detail:
@@ -169,7 +173,10 @@ The rubrics live in `scorer/rubric.owasp/`, vendored from
 [OWASP-CTF/dc34-owasp-secure-development-ctf](https://github.com/OWASP-CTF/dc34-owasp-secure-development-ctf).
 They are public: the targets and their solutions are already published, so a
 private rubric only protects against gaming the checks. To use your own, or
-to write new ones, see [docs/scorer.md](docs/scorer.md).
+to write new ones, see [docs/scorer.md](docs/scorer.md). Public-fork scoring
+requires an org Actions policy allowing `pull_request_target` for
+`.github/workflows/ctf-score.yml`, created by `./setup/ctf-setup.sh org`; see
+[Prerequisites](docs/hosting.md#prerequisites).
 
 <img src="docs/assets/diagrams/secure-development-loop.svg" alt="A contestant forks a target repository from the event org, patches a vulnerability and opens a pull request. An active org Actions policy allows pull_request_target for .github/workflows/ctf-score.yml, which runs the rubric outside the PR checkout and posts a bot-authored score comment. Sync polls comments about every 30 seconds and resolves the author's GitHub login via ctf:link:github to a player id. Linked authors score immediately through scorer POST /score onto the leaderboard; unlinked authors have their score held in ctf:sd:held:* until they link GitHub before scoring closes, when sync releases it.">
 

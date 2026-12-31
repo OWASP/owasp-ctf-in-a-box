@@ -6,7 +6,10 @@ import { lambdaSource } from "./lambda";
 import { emptySource } from "./empty";
 
 export interface LeaderboardSource {
-  getLeaderboard(requireComplete?: boolean): Promise<LeaderboardData>;
+  /** `allSeries` asks for every row's score history, not only the source's own
+   *  top ten. Only the leaderboard fold needs it: it charts the ten rows that
+   *  lead once every module, hint cost and adjustment is counted. */
+  getLeaderboard(requireComplete?: boolean, allSeries?: boolean): Promise<LeaderboardData>;
   getUser(playerId: string): Promise<UserProfile | null>;
 }
 

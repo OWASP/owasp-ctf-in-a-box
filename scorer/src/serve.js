@@ -270,8 +270,10 @@ export function createHandler({
   return async (req, res) => {
     try {
       if (req.method === "POST" && req.url === "/score") return await score(req, res);
-      if (req.method === "GET" && req.url.split("?")[0] === "/leaderboard") {
-        const board = await buildLeaderboard({ store, rubric, targets: targetsInPlay() });
+      const [path, query] = req.url.split("?");
+      if (req.method === "GET" && path === "/leaderboard") {
+        const allSeries = new URLSearchParams(query).get("series") === "all";
+        const board = await buildLeaderboard({ store, rubric, targets: targetsInPlay(), allSeries });
         return json(res, 200, {
           leaderboard: board.entries,
           series: board.series,
@@ -342,7 +344,10 @@ function compareSolve(a, b) {
 }
 
 // Top-N players charted in the score-over-time series (CTFd-style "top
-// players" line chart) — same cap the app's chart renders.
+// players" line chart) — same cap the app's chart renders. The leaderboard
+// page asks for every history instead (`?series=all`) and picks its own ten:
+// its ranking also counts the other modules, hint spend and team adjustments,
+// none of which the scorer knows.
 const SERIES_TOP_N = 10;
 
 // Aggregates the solves hashes into the exact GET /leaderboard shape the app's
@@ -359,10 +364,12 @@ const SERIES_TOP_N = 10;
 // distinct solved ids seen for it across all players.
 //
 // Also returns `series`: the cumulative-score-over-time history for the top
-// SERIES_TOP_N players by final score (same ranking as `entries`), for the
+// SERIES_TOP_N players by final score (same ranking as `entries`), or for
+// every player with `allSeries` (`teamSeries` likewise), for the
 // app's leaderboard line chart. Points require a rubric — without one there is
 // no per-challenge score to accumulate, so `series` is empty.
-export async function buildLeaderboard({ store, rubric, targets }) {
+export async function buildLeaderboard({ store, rubric, targets, allSeries = false }) {
+  const seriesCap = allSeries ? Infinity : SERIES_TOP_N;
   const players = new Map(); // player -> { points, lastSolveAt, perTarget: Map, solves: [] }
   const totals = new Map(); // target -> total challenge count
   for (const target of targets) {
@@ -411,7 +418,7 @@ export async function buildLeaderboard({ store, rubric, targets }) {
   const ranked = entries.map((e, i) => ({ rank: i + 1, ...e }));
 
   const series = rubric
-    ? ranked.slice(0, SERIES_TOP_N).map(({ player }) => {
+    ? ranked.slice(0, seriesCap).map(({ player }) => {
         const sorted = [...players.get(player).solves].sort(compareSolve);
         let cumulative = 0;
         return {
@@ -481,7 +488,7 @@ export async function buildLeaderboard({ store, rubric, targets }) {
   const rankedTeams = teamEntries.map((e, i) => ({ rank: i + 1, ...e }));
 
   const teamSeries = rubric
-    ? rankedTeams.slice(0, SERIES_TOP_N).map((tm) => {
+    ? rankedTeams.slice(0, seriesCap).map((tm) => {
         const sorted = [...tm._union].sort(compareSolve);
         let cumulative = 0;
         return {

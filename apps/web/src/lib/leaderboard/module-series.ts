@@ -30,11 +30,13 @@ import type { LeaderboardData, PlayerSeries, SeriesPoint, TeamSeries } from "./t
  * every module block already uses: gross in the parts, net on the row.
  *
  * TOP-TEN ONLY (issue #446). Only the final top-`SERIES_TOP_N` entries and
- * teams get a line — the cap the scorer's own series, the mock source and the
- * display board already use — so this stage reads and emits only what those
- * lines need, not every player id on the board. It runs after hint penalties and
- * organizer score adjustments, because either can move a row across the
- * top-ten boundary.
+ * teams get a line — the cap the mock source and the display board already
+ * use — so this stage reads and emits only what those lines need, not every
+ * player id on the board. The fold asks the scorer for every history, and the
+ * ten are picked here whether or not an app-side module is on: the scorer
+ * ranks its own points alone and cannot know who they are. It runs after
+ * hint penalties and organizer score adjustments, because either can move a
+ * row across the top-ten boundary.
  */
 
 /** One scoring event, before it is folded into a cumulative series.
@@ -50,8 +52,7 @@ type Earned = { moduleId: string; itemId: string; points: number; at: string };
 
 /** How many rows per view get a charted line (issue #446). The chart plots
  *  the series it is handed, so this is both the read cap and the payload
- *  cap — the same top-ten the scorer's series (`SERIES_TOP_N` in
- *  scorer/src/serve.js), the mock source and the display board already use. */
+ *  cap — the same top-ten the mock source and the display board already use. */
 export const SERIES_TOP_N = 10;
 
 /** `{points, at}` as the three stores write it. Anything malformed is dropped
@@ -207,8 +208,18 @@ export async function withModuleSeries(data: LeaderboardData): Promise<Leaderboa
   for (const team of chartedTeams) for (const member of team.members) spellings.add(member);
   if (spellings.size === 0) return data;
 
+  const seriesByPlayer = new Map((data.series ?? []).map((s) => [s.playerId.toLowerCase(), s]));
+  const teamSeriesBySlug = new Map((data.teamSeries ?? []).map((s) => [s.slug, s]));
+
   const bySpelling = await readModuleEvents([...spellings]);
-  if (bySpelling.size === 0) return data;
+  if (bySpelling.size === 0) {
+    // Nothing to merge: the charted rows keep the source's own lines.
+    return {
+      ...data,
+      series: data.series && chartedEntries.flatMap((e) => seriesByPlayer.get(e.playerId.toLowerCase()) ?? []),
+      teamSeries: data.teamSeries && chartedTeams.flatMap((t) => teamSeriesBySlug.get(t.slug) ?? []),
+    };
+  }
 
   const display = new Map<string, string>();
   const gathered = new Map<string, Earned[]>();
@@ -221,7 +232,6 @@ export async function withModuleSeries(data: LeaderboardData): Promise<Leaderboa
   // earlier time — the rule a team's union applies across its members.
   const byPlayer = new Map([...gathered].map(([playerId, events]) => [playerId, earliestPerItem(events)]));
 
-  const seriesByPlayer = new Map((data.series ?? []).map((s) => [s.playerId.toLowerCase(), s]));
   const series: PlayerSeries[] = chartedEntries.map((entry) => {
     const playerId = entry.playerId.toLowerCase();
     const existing = seriesByPlayer.get(playerId);
@@ -233,7 +243,6 @@ export async function withModuleSeries(data: LeaderboardData): Promise<Leaderboa
     };
   });
 
-  const teamSeriesBySlug = new Map((data.teamSeries ?? []).map((s) => [s.slug, s]));
   const teamSeries: TeamSeries[] = chartedTeams.map((team) => {
     const existing = teamSeriesBySlug.get(team.slug);
     return {

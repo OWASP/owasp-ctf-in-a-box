@@ -266,10 +266,10 @@ function toEntry(raw: LambdaEntry, catalog: LambdaCatalog): LeaderboardEntry {
 }
 
 export const lambdaSource: LeaderboardSource = {
-  async getLeaderboard(requireComplete = false): Promise<LeaderboardData> {
+  async getLeaderboard(requireComplete = false, allSeries = false): Promise<LeaderboardData> {
     const base = process.env.LEADERBOARD_API_URL;
     if (!base) throw new Error("LEADERBOARD_API_URL is not set");
-    const res = await fetch(`${base.replace(/\/$/, "")}/leaderboard`, {
+    const res = await fetch(`${base.replace(/\/$/, "")}/leaderboard${allSeries ? "?series=all" : ""}`, {
       cache: "no-store",
     });
     if (!res.ok) throw new Error(`Lambda leaderboard fetch failed: HTTP ${res.status}`);

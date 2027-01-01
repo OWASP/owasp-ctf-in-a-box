@@ -180,6 +180,16 @@ export function scoreAt(raw: { t: number; score: number }[], t: number): number 
   return s;
 }
 
+/** Where the readout points: `x` in the SVG's own units, and the same spot on
+ *  screen, which differs once the chart is wider than its scroll container. */
+type HoverPoint = {
+  x: number;
+  /** Pixels from the left edge of the scrolled content. */
+  left: number;
+  /** The same spot as a percentage of the part on screen. */
+  visiblePct: number;
+};
+
 /** The rendered chart with a hover crosshair + tooltip. Split out from
  *  renderChart so the hooks here always run (renderChart's degenerate branches
  *  return before reaching this), keeping the rules of hooks satisfied. */
@@ -208,7 +218,7 @@ function InteractiveChart({
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [hoverX, setHoverX] = useState<number | null>(null);
+  const [hover, setHover] = useState<HoverPoint | null>(null);
 
   // The scroll container defaults to scrolled-left, i.e. the OLDEST end of
   // the domain — and a series' oldest events are often long-dead history
@@ -241,14 +251,20 @@ function InteractiveChart({
   const x = (ms: number) => MARGIN.left + ((ms - minT) / (maxT - minT)) * PLOT_W;
   const y = (score: number) => MARGIN.top + PLOT_H - (score / maxScore) * PLOT_H;
 
-  function onMove(e: React.PointerEvent<SVGSVGElement>) {
-    const svg = svgRef.current;
-    const ctm = svg?.getScreenCTM();
-    if (!svg || !ctm) return;
+  // Runs on pointer moves and on a click. A finger drag scrolls the chart or
+  // the page, and lifting the finger fires pointerleave, so on a touch screen
+  // the click a tap ends with is what leaves the readout up.
+  function onPoint(e: React.MouseEvent<SVGSVGElement>) {
+    const box = scrollRef.current;
+    const ctm = svgRef.current?.getScreenCTM();
+    if (!box || !ctm) return;
     const local = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
-    setHoverX(Math.max(MARGIN.left, Math.min(WIDTH - MARGIN.right, local.x)));
+    const at = Math.max(MARGIN.left, Math.min(WIDTH - MARGIN.right, local.x));
+    const visible = new DOMPoint(at, 0).matrixTransform(ctm).x - box.getBoundingClientRect().left;
+    setHover({ x: at, left: visible + box.scrollLeft, visiblePct: (visible / box.clientWidth) * 100 });
   }
 
+  const hoverX = hover?.x ?? null;
   const hoverT = hoverX == null ? null : minT + ((hoverX - MARGIN.left) / PLOT_W) * (maxT - minT);
   const rows =
     hoverT == null
@@ -256,9 +272,8 @@ function InteractiveChart({
       : lines
           .map((l) => ({ key: l.key, label: l.label, color: l.color, score: scoreAt(l.raw, hoverT) }))
           .sort((a, b) => b.score - a.score);
-  // Position the tooltip on whichever side of the crosshair has room.
-  const hoverPct = hoverX == null ? 0 : (hoverX / WIDTH) * 100;
-  const tooltipLeftSide = hoverPct > 58;
+  // Position the tooltip on whichever side of the crosshair has room on screen.
+  const tooltipLeftSide = hover != null && hover.visiblePct > 58;
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-white/[0.06] bg-[#16162a] p-4">
@@ -281,9 +296,10 @@ function InteractiveChart({
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           role="img"
           aria-label={`Cumulative score over time for the top ${lines.length} ${noun}${lines.length === 1 ? "" : "s"}`}
-          className="h-auto w-full min-w-[480px] touch-none"
-          onPointerMove={onMove}
-          onPointerLeave={() => setHoverX(null)}
+          className="h-auto w-full min-w-[480px]"
+          onPointerMove={onPoint}
+          onClick={onPoint}
+          onPointerLeave={() => setHover(null)}
         >
           <title>Score over time</title>
 
@@ -385,12 +401,14 @@ function InteractiveChart({
         </svg>
 
         {/* Tooltip: HTML overlay so the readout stays crisp and easy to style;
-            positioned by the crosshair's horizontal fraction of the SVG. */}
-        {hoverX != null && hoverT != null && (
+            positioned beside the crosshair, and no wider than the visible
+            space on that side so a narrow screen cannot cut it off. */}
+        {hover != null && hoverT != null && (
           <div
-            className="pointer-events-none absolute top-2 z-10 w-max max-w-[240px] rounded-md border border-white/10 bg-[#1a1a2e]/95 px-2.5 py-2 text-xs shadow-lg"
+            className="pointer-events-none absolute top-2 z-10 w-max rounded-md border border-white/10 bg-[#1a1a2e]/95 px-2.5 py-2 text-xs shadow-lg"
             style={{
-              left: `${hoverPct}%`,
+              left: hover.left,
+              maxWidth: `min(240px, calc(${tooltipLeftSide ? hover.visiblePct : 100 - hover.visiblePct}% - 10px))`,
               transform: tooltipLeftSide ? "translateX(calc(-100% - 10px))" : "translateX(10px)",
             }}
           >

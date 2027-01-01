@@ -1262,7 +1262,9 @@ this list. The one visible trace is on an expanded leaderboard row, whose
 per-target breakdown lists only the targets that are checked now, so a
 contestant who scored on a target you then unchecked shows Secure Development
 points with no target listed for them. That is deliberate: switching a broken
-target off mid-event should not re-rank anyone. There is no per-target way
+target off mid-event should not re-rank anyone. The challenge total shown next
+to a patched count covers only the checked targets, but is never lower than
+that count. There is no per-target way
 to take those points back: **reset progress** on the Support tab (see
 [Organizer admin panel](#organizer-admin-panel)) clears everything a contestant
 has scored, on every target and in every module.

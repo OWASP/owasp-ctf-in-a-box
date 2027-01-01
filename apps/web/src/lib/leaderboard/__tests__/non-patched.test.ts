@@ -9,7 +9,7 @@
 // that live total here — the point under test is the ARITHMETIC, not what
 // this build's catalogue happens to sum to.
 import { describe, expect, it } from "vitest";
-import { challengeTotal } from "@/lib/leaderboard/non-patched";
+import { challengeTotal, liveSourceTotal } from "@/lib/leaderboard/non-patched";
 
 const ENABLED_TOTAL = 321;
 
@@ -29,5 +29,20 @@ describe("challengeTotal", () => {
   // source, a different event shape.
   it("tracks the live total when it shrinks, not a baked-in one", () => {
     expect(challengeTotal(10, 0)).toBe(10);
+  });
+});
+
+describe("liveSourceTotal", () => {
+  const live = { "juice-shop": true };
+
+  it("adds up only the targets the event runs", () => {
+    const apps = [{ app: "juice-shop" as const, total: 38 }, { app: "dvwa" as const, total: 55 }];
+    expect(liveSourceTotal({ total: 93, apps }, live)).toBe(38);
+  });
+
+  it("keeps the row's own total when the source sends no per-target blocks", () => {
+    expect(liveSourceTotal({ total: 12, apps: [] }, live)).toBe(12);
+    expect(liveSourceTotal({ total: 12 }, live)).toBe(12);
+    expect(liveSourceTotal(null, live)).toBe(0);
   });
 });

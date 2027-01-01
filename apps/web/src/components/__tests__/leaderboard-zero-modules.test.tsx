@@ -137,3 +137,44 @@ describe("a contestant row before its first solve (#585)", () => {
     expect(html).toMatch(/0 \/ 4/);
   });
 });
+
+// The scorer reports every target in its rubric on every team, whichever ones
+// the event runs, so the block must count only the live ones: the same total
+// the contestant rows and the target list under it use.
+describe("a team row on an event that runs only DVWA", () => {
+  const block = (dvwa: number, vampi: number) => {
+    const reported = {
+      dvwa: { app: "dvwa" as const, points: dvwa, maxPoints: 30, patched: dvwa, total: 3 },
+      vampi: { app: "vampi" as const, points: vampi, maxPoints: 16, patched: vampi, total: 9 },
+    };
+    const progress: ModuleProgress = {
+      points: dvwa + vampi,
+      completed: dvwa + vampi,
+      lastActivityAt: null,
+      detail: { kind: "secure-development", apps: reported },
+    };
+    const html = renderToStaticMarkup(
+      <TeamRow
+        team={{ ...team({ "secure-development": progress }), apps: reported }}
+        topPoints={0}
+        isOpen
+        onToggle={() => {}}
+        modules={[MODULES[0]]}
+        enabledApps={apps.filter((a) => a.id === "dvwa")}
+      />,
+    );
+    return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  };
+
+  it("counts DVWA's challenges and points, not the whole rubric's", () => {
+    expect(block(1, 0)).toContain("Secure Development 1 / 3 patched · 1 / 30 pts");
+  });
+
+  it("keeps patches on a target switched off, without reading more done than there is", () => {
+    expect(block(2, 9)).toContain("Secure Development 11 / 11 patched · 11 / 30 pts");
+  });
+
+  it("keeps points above the live ceiling inside the ceiling", () => {
+    expect(block(3, 40)).toContain("· 43 / 43 pts");
+  });
+});

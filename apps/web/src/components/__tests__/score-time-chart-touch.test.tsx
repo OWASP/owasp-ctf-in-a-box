@@ -29,7 +29,7 @@ class FakeDOMPoint {
   }
 }
 
-/** Calls back for every element still observed, as a browser does on a resize. */
+/** The callback of every element still observed; a test calls it to resize. */
 const observed = new Map<Element, () => void>();
 class FakeResizeObserver {
   private seen: Element[] = [];
@@ -75,6 +75,7 @@ beforeEach(() => {
   box = svg.parentElement!;
   box.getBoundingClientRect = () => new DOMRect(BOX_LEFT, 0, BOX_WIDTH, 200);
   Object.defineProperty(box, "clientWidth", { value: BOX_WIDTH });
+  setOuterWidth(BOX_WIDTH);
   const drawn = SVG_WIDTH / svg.viewBox.baseVal.width;
   svg.getScreenCTM = () => matrix(drawn, BOX_LEFT - box.scrollLeft) as unknown as DOMMatrix;
 });
@@ -84,6 +85,9 @@ afterEach(() => {
   container.remove();
   vi.unstubAllGlobals();
 });
+
+const setOuterWidth = (value: number) =>
+  Object.defineProperty(box, "offsetWidth", { value, configurable: true });
 
 /** A tap `visible` px from the left edge of the part on screen. */
 const tap = (visible: number) =>
@@ -115,10 +119,26 @@ describe("ScoreTimeChart on a touch screen", () => {
   it("clears the scores when the chart is resized, and a new tap brings them back", () => {
     tap(150);
     expect(readout()).not.toBeNull();
+    setOuterWidth(BOX_WIDTH + 200);
     act(() => observed.get(box)?.());
     expect(readout()).toBeNull();
     tap(150);
     expect(readout()).not.toBeNull();
+  });
+
+  it("keeps the scores when a scrollbar narrows the inside of the box but not the box", () => {
+    setOuterWidth(BOX_WIDTH + 200);
+    act(() => observed.get(box)?.());
+    tap(150);
+    act(() => observed.get(box)?.());
+    expect(readout()).not.toBeNull();
+  });
+
+  it("clears the scores when the chart is scrolled under the pointer", () => {
+    tap(150);
+    expect(readout()).not.toBeNull();
+    act(() => void box.dispatchEvent(new Event("scroll")));
+    expect(readout()).toBeNull();
   });
 
   it("puts the readout at the tapped spot of a scrolled chart, on the side with room on screen", () => {

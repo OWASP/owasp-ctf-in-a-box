@@ -249,11 +249,18 @@ function InteractiveChart({
   }, [minT, maxT, linesSignature]);
 
   // The readout's place is measured when the chart is pointed at, so a resize
-  // (a phone turned on its side) would leave it away from its crosshair.
+  // (a phone turned on its side) would leave it away from its crosshair. Only
+  // the outer width counts: a readout taller than the chart brings up a
+  // vertical scrollbar, and clearing on that would hide it as it appears.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => setHover(null));
+    let width = el.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.offsetWidth === width) return;
+      width = el.offsetWidth;
+      setHover(null);
+    });
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -300,7 +307,9 @@ function InteractiveChart({
           rather than a narrower one. */}
       {note && <p className="text-xs leading-relaxed text-muted">{note}</p>}
 
-      <div ref={scrollRef} className="relative w-full overflow-x-auto">
+      {/* A scroll moves the crosshair under the pointer, so the readout's side
+          and width no longer fit; the next move or tap measures them again. */}
+      <div ref={scrollRef} className="relative w-full overflow-x-auto" onScroll={() => setHover(null)}>
         <svg
           ref={svgRef}
           viewBox={`0 0 ${WIDTH} ${HEIGHT}`}

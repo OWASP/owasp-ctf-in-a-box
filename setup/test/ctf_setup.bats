@@ -1722,7 +1722,7 @@ EOF2
   run env PATH="$BATS_TEST_TMPDIR/stubs:$PATH" bash -c 'CMD=__selftest source "'"$SCRIPT"'"; DRY_RUN=0; mirror_image test-event-org ghcr.io/fixture/score:latest'
   [ "$status" -ne 0 ]
   echo "$output" | grep -qF "is arm64, not amd64"
-  echo "$output" | grep -qF "docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=\$(scripts/scorer-build-rev.sh) -t ghcr.io/test-event-org/score:latest --push scorer/"
+  echo "$output" | grep -qF "docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=\$(scripts/scorer-build-rev.sh) -t ghcr.io/test-event-org/score:latest --output type=registry,oci-mediatypes=false scorer/"
 }
 
 @test "mirror_image tags and pushes a mixed-case org's image under the lowercase name" {

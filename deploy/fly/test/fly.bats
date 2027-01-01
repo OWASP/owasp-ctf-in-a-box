@@ -1731,7 +1731,28 @@ EOF
 @test "the scorer rebuild instruction carries the platform flag" {
   # The message has to include the flag, because the command WITHOUT it is the
   # one people naturally type — and is exactly what produced the arm64 image.
-  grep -qF 'docker build --platform linux/amd64 -t $SCORE_IMAGE scorer/' "$FLY/deploy.sh"
+  [ "$(grep -cF 'scorer_revision_rebuild_hint "$SCORE_IMAGE" >&2' "$FLY/deploy.sh")" -eq 2 ]
+  grep -qF 'docker buildx build --platform linux/amd64' "$FLY/../../scripts/lib/scorer-revision.sh"
+}
+
+@test "a failed scorer mirror push names the oci-mediatypes=false rebuild" {
+  cd "$REPO"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\ncase "$1 $2" in "volumes list") echo ctf_data ;; esac\nexit 0\n' > "$BATS_TEST_TMPDIR/bin/fly"
+  cat > "$BATS_TEST_TMPDIR/bin/docker" <<'EOF'
+#!/bin/sh
+case "$*" in
+*"imagetools create"*) exit 1 ;;
+"push registry.fly.io/"*:scorer) exit 1 ;;
+esac
+exit 0
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/bin/fly" "$BATS_TEST_TMPDIR/bin/docker"
+  run env PATH="$BATS_TEST_TMPDIR/bin:$PATH" ./deploy/fly/deploy.sh \
+    --env-file "$BATS_TEST_TMPDIR/env" --from "$BATS_TEST_TMPDIR/no-such-.env"
+  [ "$status" -ne 0 ] &&
+    echo "$output" | grep -qF 'cannot push to' &&
+    echo "$output" | grep -qF 'oci-mediatypes=false'
 }
 
 @test "images are pinned by digest, not deployed by tag" {

@@ -343,6 +343,7 @@ artifact the forks pull to judge PRs, or the totals disagree. Build that image
 with `--provenance=false --sbom=false`: buildx otherwise pushes an image index
 carrying attestation manifests, Fly's registry answers the mirror's `HEAD`
 with a 400, and the mirror fails.
+Fly has also refused a single OCI manifest, so build with --output type=registry,oci-mediatypes=false instead of --push. If the mirror push fails, the deploy prints the rebuild command.
 
 After the mirror, the deploy reads the scorer's
 `org.opencontainers.image.revision` label (stamped by `SCORER_BUILD_REV`, see

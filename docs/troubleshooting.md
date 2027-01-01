@@ -302,7 +302,7 @@ policy, allow the event or exclude `.github/workflows/ctf-score.yml`.
 platform pin — GitHub's runners are amd64.
 
 **Fix.** Rebuild pinned and push:
-`docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) -t <SCORE_IMAGE> --push scorer/`
+`docker buildx build --platform linux/amd64 --provenance=false --sbom=false --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) -t <SCORE_IMAGE> --output type=registry,oci-mediatypes=false scorer/`
 (the wizard's own build step already pins this).
 
 ## Services log `NOAUTH Authentication required`

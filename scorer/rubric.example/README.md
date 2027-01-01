@@ -52,7 +52,8 @@ patch that satisfies the exact probe string without actually fixing the vuln.
 ```sh
 cp -r ./my-rubric scorer/rubric
 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
-  -t ghcr.io/<org>/score:latest --build-arg RUBRIC_DIR=rubric scorer/
+  -t ghcr.io/<org>/score:latest --build-arg RUBRIC_DIR=rubric \
+  --output type=registry,oci-mediatypes=false scorer/
 ```
 
 GitHub runners need a `linux/amd64` image (`setup/ctf-setup.sh` refuses to

@@ -52,7 +52,7 @@ commit_change() {
   echo "$output" | grep -qF "WARN: ghcr.io/org/score:latest is older than the scorer code"
   echo "$output" | grep -qF "built from ${OLD:0:12}"
   echo "$output" | grep -qF "this checkout is $new"
-  echo "$output" | grep -qF -- "--build-arg SCORER_BUILD_REV=\$(scripts/scorer-build-rev.sh) -t ghcr.io/org/score:latest --push scorer/"
+  echo "$output" | grep -qF -- "--build-arg SCORER_BUILD_REV=\$(scripts/scorer-build-rev.sh) -t ghcr.io/org/score:latest --output type=registry,oci-mediatypes=false scorer/"
 }
 
 @test "an uncommitted scorer/ edit counts: the image cannot contain it" {
@@ -87,14 +87,14 @@ commit_change() {
 
 @test "the rebuild hint turns a digest-pinned image into a writable tag" {
   run scorer_revision_rebuild_hint ghcr.io/org/score@sha256:0123abcd
-  echo "$output" | grep -qF -- "-t ghcr.io/org/score:latest --push scorer/"
+  echo "$output" | grep -qF -- "-t ghcr.io/org/score:latest --output type=registry,oci-mediatypes=false scorer/"
   echo "$output" | grep -qF "point SCORE_IMAGE at ghcr.io/org/score:latest"
   [ -z "$(echo "$output" | grep -F -- '-t ghcr.io/org/score@')" ]
 }
 
 @test "the rebuild hint keeps the tag of a tag-and-digest reference" {
   run scorer_revision_rebuild_hint registry.example:5000/org/score:v2@sha256:0123abcd
-  echo "$output" | grep -qF -- "-t registry.example:5000/org/score:v2 --push scorer/"
+  echo "$output" | grep -qF -- "-t registry.example:5000/org/score:v2 --output type=registry,oci-mediatypes=false scorer/"
 }
 
 @test "build-rev prints HEAD when scorer/ matches it" {

@@ -98,7 +98,7 @@ scorer_revision_rebuild_hint() {
       ;;
   esac
   echo "        docker buildx build --platform linux/amd64 --provenance=false --sbom=false \\"
-  echo "          --build-arg SCORER_BUILD_REV=\$(scripts/scorer-build-rev.sh) -t $target --push scorer/"
+  echo "          --build-arg SCORER_BUILD_REV=\$(scripts/scorer-build-rev.sh) -t $target --output type=registry,oci-mediatypes=false scorer/"
   echo "      (from a committed scorer/; a private-rubric image also needs --build-arg RUBRIC_DIR=rubric)"
   if [ "$target" != "$1" ]; then
     echo "      $1 is pinned by digest: after the push, point SCORE_IMAGE at $target."

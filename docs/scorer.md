@@ -411,9 +411,10 @@ point the `RUBRIC_DIR` build arg at it:
 
 ```sh
 cp -r /path/to/my-rubric scorer/rubric
-docker build --platform linux/amd64 --provenance=false --sbom=false \
+docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
   --build-arg SCORER_BUILD_REV=$(scripts/scorer-build-rev.sh) \
-  -t ghcr.io/<org>/score:latest --build-arg RUBRIC_DIR=rubric scorer/
+  -t ghcr.io/<org>/score:latest --build-arg RUBRIC_DIR=rubric \
+  --output type=registry,oci-mediatypes=false scorer/
 ```
 
 Pass `--build-arg RUBRIC_DIR=rubric.example` to bake the example rubric

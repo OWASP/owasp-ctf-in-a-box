@@ -974,7 +974,13 @@ else
       exit 1
     }
     docker tag "$SCORE_IMAGE" "$SCORER_IMAGE"
-    docker push "$SCORER_IMAGE" || { echo "FAIL: cannot push to $SCORER_IMAGE" >&2; exit 1; }
+    docker push "$SCORER_IMAGE" || {
+      echo "FAIL: cannot push to $SCORER_IMAGE" >&2
+      # Fly's registry has refused OCI manifests with a bare 400.
+      echo "      If the error above is a 400, rebuild the scorer as Docker v2 and deploy again:" >&2
+      scorer_revision_rebuild_hint "$SCORE_IMAGE" >&2
+      exit 1
+    }
   fi
 
   # ---- the mirrored image must actually run on a Fly machine ---------------
@@ -1016,8 +1022,7 @@ else
     echo "      Fly machines are amd64. An image built on Apple Silicon without" >&2
     echo "      an explicit platform is arm64 only, and this mirrors it faithfully." >&2
     echo "      Rebuild it and push again:" >&2
-    echo "        docker build --platform linux/amd64 -t $SCORE_IMAGE scorer/" >&2
-    echo "        docker push $SCORE_IMAGE" >&2
+    scorer_revision_rebuild_hint "$SCORE_IMAGE" >&2
     exit 1
   fi
 

@@ -248,6 +248,16 @@ function InteractiveChart({
     if (el) el.scrollLeft = el.scrollWidth;
   }, [minT, maxT, linesSignature]);
 
+  // The readout's place is measured when the chart is pointed at, so a resize
+  // (a phone turned on its side) would leave it away from its crosshair.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setHover(null));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const x = (ms: number) => MARGIN.left + ((ms - minT) / (maxT - minT)) * PLOT_W;
   const y = (score: number) => MARGIN.top + PLOT_H - (score / maxScore) * PLOT_H;
 

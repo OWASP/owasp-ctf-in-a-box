@@ -29,6 +29,20 @@ class FakeDOMPoint {
   }
 }
 
+/** Calls back for every element still observed, as a browser does on a resize. */
+const observed = new Map<Element, () => void>();
+class FakeResizeObserver {
+  private seen: Element[] = [];
+  constructor(private callback: () => void) {}
+  observe(el: Element) {
+    this.seen.push(el);
+    observed.set(el, this.callback);
+  }
+  disconnect() {
+    this.seen.forEach((el) => observed.delete(el));
+  }
+}
+
 let container: HTMLDivElement;
 let root: Root;
 let svg: SVGSVGElement;
@@ -36,6 +50,7 @@ let box: HTMLElement;
 
 beforeEach(() => {
   vi.stubGlobal("DOMPoint", FakeDOMPoint);
+  vi.stubGlobal("ResizeObserver", FakeResizeObserver);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -95,6 +110,15 @@ describe("ScoreTimeChart on a touch screen", () => {
     expect(readout()).not.toBeNull();
     act(() => void svg.dispatchEvent(new PointerEvent("pointerout", { bubbles: true })));
     expect(readout()).toBeNull();
+  });
+
+  it("clears the scores when the chart is resized, and a new tap brings them back", () => {
+    tap(150);
+    expect(readout()).not.toBeNull();
+    act(() => observed.get(box)?.());
+    expect(readout()).toBeNull();
+    tap(150);
+    expect(readout()).not.toBeNull();
   });
 
   it("puts the readout at the tapped spot of a scrolled chart, on the side with room on screen", () => {

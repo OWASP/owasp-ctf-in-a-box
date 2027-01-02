@@ -634,6 +634,32 @@ describe("getViewerTeam", () => {
     expect(log).toHaveBeenCalled();
     log.mockRestore();
   });
+
+  // #1021: the second pipeline (team name + roster) follows the same rule.
+  it.each([
+    ["name", [{ error: "NOAUTH" }, { result: ["octocat"] }]],
+    ["members", [{ result: "Red Team" }, { error: "WRONGTYPE" }]],
+  ])("reads an error reply on the team %s read as no team, and logs it", async (_, secondReply) => {
+    const store = await loadStore(true);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.upstashPipeline
+      .mockResolvedValueOnce([{ result: "red-team" }])
+      .mockResolvedValueOnce(secondReply);
+    expect(await store.getViewerTeam("octocat")).toBeNull();
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it("reads a thrown error on the team read as no team, and logs it", async () => {
+    const store = await loadStore(true);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.upstashPipeline
+      .mockResolvedValueOnce([{ result: "red-team" }])
+      .mockRejectedValueOnce(new Error("timeout"));
+    expect(await store.getViewerTeam("octocat")).toBeNull();
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
 });
 
 describe("listTeams", () => {

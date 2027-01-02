@@ -850,10 +850,20 @@ export async function getViewerTeam(playerId: string): Promise<TeamInfo | null> 
     return null;
   }
   if (!slug) return null;
-  const [nameRes, membersRes] = await upstashPipeline([
-    ["HGET", teamKey(slug), "name"],
-    ["SMEMBERS", membersKey(slug)],
-  ]);
+  let nameRes: { result?: unknown; error?: string };
+  let membersRes: { result?: unknown; error?: string };
+  try {
+    [nameRes, membersRes] = assertPipelineOk(
+      await upstashPipeline([
+        ["HGET", teamKey(slug), "name"],
+        ["SMEMBERS", membersKey(slug)],
+      ]),
+      "getViewerTeam",
+    );
+  } catch (err) {
+    console.error("getViewerTeam: team read failed, showing no team:", errorLabel(err));
+    return null;
+  }
   const name = typeof nameRes.result === "string" && nameRes.result ? nameRes.result : slug;
   const members = Array.isArray(membersRes.result) ? ([...(membersRes.result as string[])].sort()) : [];
   return { slug, name, members };
